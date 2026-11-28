@@ -71,12 +71,15 @@ function entryFor(agent: string, samples: readonly EvidenceSample[], nowMs: numb
   if (own.length === 0) return { agent, state: "missing", count: 0 };
 
   const inWin = own.filter((s) => inWindow(s, nowMs, windowMs));
-  const last = own.reduce((acc, s) => (Date.parse(s.ts) > Date.parse(acc.ts) ? s : acc));
+  // `lastSeen` 只取**不晚于 now** 的记录：未来时间戳会让用户看到"上次出现于明天"，
+  // 那是时钟偏差（或伪造）造成的噪声，不该混进"上次见到"这个事实里。
+  const past = own.filter((s) => Date.parse(s.ts) <= nowMs);
+  const last = past.length === 0 ? undefined : past.reduce((acc, s) => (Date.parse(s.ts) > Date.parse(acc.ts) ? s : acc));
   return {
     agent,
     state: inWin.length > 0 ? "active" : "stale",
     count: inWin.length,
-    lastSeen: last.ts,
+    ...(last === undefined ? {} : { lastSeen: last.ts }),
   };
 }
 

@@ -524,9 +524,14 @@ function readEvidenceSamples(ctx: CliCtx): EvidenceSample[] {
   return out;
 }
 
-/** 监看清单路径。 */
+/**
+ * 监看清单路径。
+ *
+ * 支持 `LLMVETO_WATCHED_JSON` 覆盖：既方便用户把清单放进受版本管理的目录，
+ * 也让测试能隔离到临时目录（否则 `cmdAudit` 的行为无法在测试里断言）。
+ */
 function globalWatchListPath(): string {
-  return join(homedir(), ".config", "llmveto", "watched.json");
+  return process.env.LLMVETO_WATCHED_JSON ?? join(homedir(), ".config", "llmveto", "watched.json");
 }
 
 /**

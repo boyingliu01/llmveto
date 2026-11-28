@@ -111,3 +111,23 @@ describe("汇总", () => {
     expect(r.hasMissing).toBe(false);
   });
 });
+
+describe("未来时间戳（delphi 走查技术席）", () => {
+  it("只有未来时间戳 → 不计入窗口，且 lastSeen 不显示未来时间", () => {
+    const r = computeCoverage(["a"], [sample("a", -1 * DAY)], { now: NOW, windowDays: 7 });
+    expect(r.entries[0]?.count).toBe(0);
+    expect(r.entries[0]?.state).toBe("stale");
+    // 关键：不把未来时间当作"上次见到"
+    expect(r.entries[0]?.lastSeen).toBeUndefined();
+  });
+
+  it("有过去记录时，lastSeen 取过去的那条（不取未来那条）", () => {
+    const r = computeCoverage(
+      ["a"],
+      [sample("a", 2 * DAY), sample("a", -5 * DAY)],
+      { now: NOW, windowDays: 7 },
+    );
+    expect(r.entries[0]?.state).toBe("active");
+    expect(Date.parse(r.entries[0]!.lastSeen!)).toBeLessThanOrEqual(NOW);
+  });
+});

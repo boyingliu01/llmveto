@@ -336,3 +336,83 @@ describe("SL-11 CLI (REQ-VETO-008)", () => {
     rmSync(d, { recursive: true, force: true });
   });
 });
+
+describe("audit 子命令（REQ-V3-02 / 设计 D-04、D-06）", () => {
+  let auditDir: string;
+  beforeAll(() => {
+    auditDir = mkdtempSync(join(tmpdir(), "llmveto-audit-state-"));
+  });
+  afterAll(() => {
+    rmSync(auditDir, { recursive: true, force: true });
+  });
+
+  function withWatchList(content: string | null): { readonly path: string; readonly cleanup: () => void } {
+    const d = mkdtempSync(join(tmpdir(), "llmveto-audit-"));
+    const path = join(d, "watched.json");
+    if (content !== null) writeFileSync(path, content, "utf8");
+    const prev = process.env.LLMVETO_WATCHED_JSON;
+    process.env.LLMVETO_WATCHED_JSON = path;
+    return {
+      path,
+      cleanup: () => {
+        if (prev === undefined) delete process.env.LLMVETO_WATCHED_JSON;
+        else process.env.LLMVETO_WATCHED_JSON = prev;
+        rmSync(d, { recursive: true, force: true });
+      },
+    };
+  }
+
+  it("清单不存在 → exit 0（未启用不是错误）并提示如何启用", async () => {
+    const w = withWatchList(null);
+    try {
+      const r = await runCli("audit", { stateDir: auditDir });
+      expect(r.exitCode).toBe(0);
+      expect(r.stdout).toContain("未启用");
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("清单损坏 → exit 1（命令失败），不是 2（检出遗漏）", async () => {
+    const w = withWatchList("{ not json");
+    try {
+      const r = await runCli("audit", { stateDir: auditDir });
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr).toContain("无法解析");
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("清单为空 → exit 0", async () => {
+    const w = withWatchList(JSON.stringify({ schema_version: 1, agents: [] }));
+    try {
+      expect((await runCli("audit", { stateDir: auditDir })).exitCode).toBe(0);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("声明了但无流量 → exit 2（检出遗漏）", async () => {
+    const w = withWatchList(JSON.stringify({ schema_version: 1, agents: ["never-used"] }));
+    try {
+      const r = await runCli("audit", { stateDir: auditDir });
+      expect(r.exitCode).toBe(2);
+      expect(r.stdout).toContain("missing");
+      expect(r.stdout).toContain("known clients in evidence");
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  it("doctor 在清单缺失时报 SKIP（不是 PASS）", async () => {
+    const w = withWatchList(null);
+    try {
+      const r = await runCli("doctor", { stateDir: auditDir });
+      expect(r.stdout).toContain("doctor.audit-watch");
+      expect(r.stdout).toContain("SKIP");
+    } finally {
+      w.cleanup();
+    }
+  });
+});

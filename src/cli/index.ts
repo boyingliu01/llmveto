@@ -331,7 +331,27 @@ function isAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-interface DoctorCheck { readonly id: string; readonly ok: boolean; readonly message: string }
+/**
+ * 单个 doctor 检查项。
+ *
+ * `skipped: true` 表示**没检查**（未启用/无数据）：它不算失败，也不显示 PASS。
+ * 二态模型里"未启用"只能映射到 true 或 false，两种都错：
+ *   - 映射 true  → 报 PASS，把"没检查"说成"检查过且没问题"
+ *   - 映射 false → 让整个 doctor 失败，用户什么都没做错却被判红灯
+ * 三态是唯一能同时避免这两件事的表示。
+ */
+interface DoctorCheck {
+  readonly id: string;
+  readonly ok: boolean;
+  readonly message: string;
+  readonly skipped?: boolean;
+}
+
+/** 检查项的展示标签：SKIP 优先于 PASS/FAIL。 */
+function doctorLabel(c: DoctorCheck): string {
+  if (c.skipped === true) return "SKIP";
+  return c.ok ? "PASS" : "FAIL";
+}
 
 /** ③ 写托管配置：先写盘，后续漂移检测才能反映写入后真实状态。
  *  写失败仅告警（AC-VETO-008-03），本项恒 PASS。 */
@@ -570,10 +590,10 @@ function cmdPolicy(ctx: CliCtx, args: readonly string[]): CliResult {
 function doctorAuditWatch(): DoctorCheck {
   const list = loadWatchList(globalWatchListPath());
   if (list.status === "absent") {
-    return { id: "doctor.audit-watch", ok: false, message: "SKIP — 未声明监看清单（未启用配置遗漏可见性）" };
+    return { id: "doctor.audit-watch", ok: true, skipped: true, message: "未声明监看清单（未启用配置遗漏可见性）" };
   }
   if (list.status === "empty") {
-    return { id: "doctor.audit-watch", ok: false, message: "SKIP — 监看清单为空" };
+    return { id: "doctor.audit-watch", ok: true, skipped: true, message: "监看清单为空" };
   }
   if (list.status === "invalid") {
     return { id: "doctor.audit-watch", ok: false, message: `清单无法解析：${list.error ?? "(unknown)"}` };
@@ -643,9 +663,10 @@ async function cmdDoctor(ctx: CliCtx, writeManaged: boolean): Promise<CliResult>
   // 配置遗漏可见性（v3）：缺声明时是 SKIP，不是 PASS
   checks.push(doctorAuditWatch());
 
-  const failing = checks.filter((c) => !c.ok);
+  // SKIP 不计入失败：没检查不等于检查出问题
+  const failing = checks.filter((c) => !c.ok && c.skipped !== true);
   const exit = failing.length === 0 ? 0 : 1;
-  const lines = checks.map((c) => `[${c.ok ? "PASS" : "FAIL"}] ${c.id}: ${c.message}`);
+  const lines = checks.map((c) => `[${doctorLabel(c)}] ${c.id}: ${c.message}`);
   return { exitCode: exit, stdout: lines.join("\n") + "\n", stderr: "" };
 }
 

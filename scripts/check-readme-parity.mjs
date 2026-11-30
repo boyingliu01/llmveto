@@ -37,6 +37,8 @@ const HEADING_PAIRS = [
   ["v1 提供什么、v2a 新增什么（必读）", "What v1 provides, what v2a adds (read this first)"],
   ["文档", "Documentation"],
   ["架构（v1）", "Architecture (v1)"],
+  // v3 TLS 拦截（2026-11-30）：实验性能力，双文件同批加入
+  ["TLS 拦截（实验性）", "TLS interception (experimental)"],
   ["分发与 runtime 承诺（两个不同的承诺，勿混用）", "Distribution and runtime promises (two different promises — do not conflate)"],
   ["快速开始（安装 · 部署 · 试用）", "Quick start (install · deploy · try)"],
   ["开发环境", "Development environment"],

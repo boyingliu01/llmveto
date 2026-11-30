@@ -74,9 +74,14 @@ describe("SL-11 CLI (REQ-VETO-008)", () => {
     expect(line).toContain("[PASS]");
   });
 
-  it("AC-04 v1 doctor 检查项集合不含 TLS/CA", async () => {
+  it("AC-04 v1 不放恒空的 TLS 检查项；v3 引入的 TLS 项必须有实质状态", async () => {
     const r = await runCli("doctor", { stateDir: dir });
-    expect(r.stdout.toLowerCase()).not.toContain("tls");
+    // v1 的约定是"不放恒 not-applicable 的空转检查项"。
+    // v3 实现了 TLS 拦截，检查项随之引入（DESIGN v1 §组件5 的原文约定），
+    // 但它必须给出**具体状态**而不是空转。
+    const tlsLine = r.stdout.split("\n").find((l) => l.includes("doctor.tls-intercept"));
+    expect(tlsLine).toBeDefined();
+    expect(tlsLine).toMatch(/not_enabled|not_configured|trust_unknown|not_trusted|active|ca_/);
     expect(r.stdout.toLowerCase()).not.toContain("ca-bundle");
   });
 

@@ -13,7 +13,8 @@ A local LLM traffic security gateway daemon — making traffic between agents an
 | | v1 baseline |
 |---|---|
 | **Provides** | Outbound credential interception (T1b, `block`) · Invisible-character detection (T2c, response-level rejection for non-streaming / stream termination for streaming) · Model **field-consistency** warning (T3a subset) · Vetting of managed paths · Upstream-failure fail-closed (502 + evidence trail, daemon survives) · Full evidence trail + `llmveto verify` |
-| **Does not provide** | Data-exfiltration detection (T1a, canaries are v2) · Tool-call **structure** judgment (T2a, RCE-grade, v2; note: tool-call **payloads** are already in the scan surface, see below) · Invisible-character coverage of the tool-call **parameter path** (T2c, covered only from v2a) · Streaming forensic offsets: streaming-hit `offsets` are not forensically usable in v1 (fixed from v2a) · Response-injection protection (T2b, v3) · Model **authenticity** proof (v2 fingerprint) · Usage reconciliation (T4x, v2) · Bypass discovery (v3) · TLS interception (v3) |
+| **Does not provide** | Data-exfiltration detection (T1a, canaries are v2) · Tool-call **structure** judgment (T2a, RCE-grade, v2; note: tool-call **payloads** are already in the scan surface, see below) · Invisible-character coverage of the tool-call **parameter path** (T2c, covered only from v2a) · Streaming forensic offsets: streaming-hit `offsets` are not forensically usable in v1 (fixed from v2a) · Response-injection protection (T2b, v3) · Model **authenticity** proof (v2 fingerprint) · Usage reconciliation (T4x, v2) · Bypass discovery (v3, see note below) · TLS interception (v3, experimental) |
+| **TLS interception (v3)** | **Experimental, off by default.** A local CA plus `LLMVETO_TLS_INTERCEPT=1` lets clients that hardcode their endpoint and only honour `HTTPS_PROXY` pass through the gateway. Requires trusting a locally generated CA. See "TLS interception" below. |
 | **Blocking granularity** | Bytes of a streaming response already forwarded are **irrevocable**; v1's streaming block = stream termination, not swallowing bytes |
 
 **v2a (0.3.0) adds** — T1a canary engine (27-character per-session canary injected into the last
@@ -73,6 +74,52 @@ Tools that cannot override baseURL  ── v3 onboarding (HTTPS_PROXY + NODE_EXT
    not against a same-privilege local adversary rewriting the whole chain; **tail truncation is also out of detection scope** —
    after deleting the last N records the remaining prefix is itself a self-consistent short chain; judging red requires external anchoring, unscheduled)  ← verified by llmveto verify
 ```
+
+## TLS interception (experimental)
+
+Some clients hardcode their endpoint and only honour `HTTPS_PROXY`, so the baseURL
+override the gateway normally relies on is unavailable. TLS interception covers
+them: the gateway accepts a `CONNECT`, presents a certificate signed by a local CA,
+terminates the client's TLS, and runs the decrypted request through the same
+scanner as every other request. The scan path is shared, not reimplemented --
+`src/tls` cannot import `checkers/` or `policy/`, so a second detection path cannot
+be written even by accident.
+
+**Why it is off by default.** A CA private key signs certificates for any hostname;
+leaking it means an attacker can impersonate any HTTPS site to every machine that
+trusts it. Enabling this is a deliberate trade, not a default.
+
+```bash
+llmveto tls init                     # generate the local CA (0600 key, 0700 dir)
+export LLMVETO_TLS_INTERCEPT=1       # enable
+export LLMVETO_TLS_ALLOWLIST=api.anthropic.com,api.openai.com
+export NODE_EXTRA_CA_CERTS=~/.llmveto/tls/ca.crt   # in the CLIENT process
+llmveto doctor                       # see whether it is actually in effect
+```
+
+**`llmveto doctor` distinguishes four outcomes**, and only the last is a pass:
+
+| state | meaning |
+|---|---|
+| `not_enabled` | switch off (SKIP) |
+| `ca_missing` | run `llmveto tls init` (SKIP) |
+| `not_trusted` | `NODE_EXTRA_CA_CERTS` points somewhere else (FAIL) |
+| `trust_unknown` | cannot confirm trust -- **FAIL, not PASS** |
+| `active` | confirmed in effect |
+
+`trust_unknown` is a failure on purpose. Whether a given client trusts a CA cannot
+be determined in general -- trust stores differ by platform and client. If the
+gateway cannot confirm it, saying nothing would leave the user believing traffic
+is protected when it may not be.
+
+**The allowlist is empty by default and empty means refuse everything.** Every
+resolved address is checked, not just the first, and private/reserved addresses are
+refused regardless of the allowlist. Ports other than 443 are refused.
+
+**Deployment note.** Each machine generating its own CA is the safer default: one
+compromised key affects one host. Distributing a single CA to a fleet is possible
+but concentrates the risk -- if that key leaks, every machine trusting it is
+exposed.
 
 ## Distribution and runtime promises (two different promises — do not conflate)
 

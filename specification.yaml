@@ -657,6 +657,27 @@ specification:
       given: rejectUnauthorized 恒为 true；TLS 版本下限 1.2
     - id: AC-V3-04j
       given: 端到端：白名单 host → 200 Connection Established；非白名单/非443 → 403
+  - id: REQ-V3-05
+    title: TLS 拦截 doctor 状态机：无法判定信任状态时报 FAIL（不是 PASS）
+    acceptance_criteria:
+    - id: AC-V3-05a
+      given: 开关关闭 → not_enabled，SKIP 不算失败
+    - id: AC-V3-05b
+      given: 白名单为空 → not_configured，SKIP
+    - id: AC-V3-05c
+      given: CA 未生成 → ca_missing，SKIP 且引导 `llmveto tls init`
+    - id: AC-V3-05d
+      given: CA 权限过宽/符号链接 → ca_bad_perms / ca_symlink，FAIL
+    - id: AC-V3-05e
+      given: NODE_EXTRA_CA_CERTS 未设置 → trust_unknown，**FAIL 不是 PASS**
+    - id: AC-V3-05f
+      given: NODE_EXTRA_CA_CERTS 指向别处 → not_trusted，FAIL
+    - id: AC-V3-05g
+      given: NODE_EXTRA_CA_CERTS 用 realpath 精确指向 ca.crt → active，PASS
+    - id: AC-V3-05h
+      given: 只有 active 才 shouldListen（非 active 不挂 CONNECT 监听）
+    - id: AC-V3-05i
+      given: 每个非 active 状态都有具体诊断文本，禁止静默
   v2bc_sprint:
     spec_id: SPEC-V2bC-001
     sprint: sprint-v2bc

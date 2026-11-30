@@ -14,6 +14,7 @@
 |---|---|
 | **提供** | 出站凭据拦截（T1b，`block`）· 隐形字符检测（T2c，非流式阻断 / 流式终止）· 模型**字段一致性**告警（T3a 子集）· 受管路径过闸 · 上游故障 fail-closed（502 + 留痕，daemon 存活）· 全量 evidence 留痕 + `llmveto verify` |
 | **不提供** | 数据外泄检测（T1a，金丝雀属 v2a）· tool-call **结构**判定（T2a，v2a；注：tool-call **载荷**已进扫描面，见下）· 响应注入防护（T2b，v3）· 模型**真实性**证明（v2 指纹）· usage 对账（T4x，v2a 起为观测类）· 旁路发现（v3）· TLS 拦截（v3） |
+| **TLS 拦截（v3）** | **实验性，默认关闭。** 本地 CA + `LLMVETO_TLS_INTERCEPT=1` 让把端点写死、只认 `HTTPS_PROXY` 的客户端也能过闸。需要信任一个本地生成的 CA。见下文「TLS 拦截」。 |
 | **阻断粒度** | 流式响应已开始转发的字节**不可撤回**；流式阻断 = 终止流，不是吞掉字节 |
 
 **v2a（0.3.0）新增** —— T1a 金丝雀引擎（受管路径向末条 user 文本注入 27 字符会话 canary；跨会话回流扫描命中 → `block`；`llmveto canary rotate` 轮换）· T2a tool-call-shape（`block`：未知工具名 / 缺必需参数 / arguments 非法 JSON）· T3a thinking 签名存在性（`warn`）· T4a usage 对账（`warn`）· 按 checker 分持的流式窗口（256 KiB 硬顶）· 按 checker 的执行预算（G1/G3）· evidence 可选顶层 `reason`（schema 仍为 **v1**）。canary registry 落盘于 `stateDir/canary-registry.json`，由 `llmveto start` 自动接线。
@@ -62,6 +63,46 @@ Claude Code / Codex / promptfoo     ── v2b-A 接入（Anthropic Messages / R
    不抵抗本机同权限对手整链重写；**尾部截断亦不在检测范围内**——删末 N 条后剩余
    前缀本身即自洽短链，判红需外部锚定，未排期）  ← llmveto verify 校验
 ```
+
+## TLS 拦截（实验性）
+
+有些客户端把端点写死在二进制里，只认 `HTTPS_PROXY`——网关平时依赖的 baseURL 覆写对它们无效。
+TLS 拦截覆盖这类客户端：网关接受 `CONNECT`，出示由本地 CA 签发的证书，终止客户端的 TLS，
+把解密后的请求交给**与其他请求完全相同**的扫描路径。
+
+扫描路径是共享的，不是重写的——`src/tls` 无法 import `checkers/` 或 `policy/`，
+所以就算误操作也写不出第二条检测路径。
+
+**为什么默认关闭。** CA 私钥能签发任意域名的证书；它一旦泄露，攻击者就能对每台信任它的机器
+冒充任何 HTTPS 站点。开启它是刻意的取舍，不是默认值。
+
+```bash
+llmveto tls init                     # 生成本地 CA（私钥 0600、目录 0700）
+export LLMVETO_TLS_INTERCEPT=1       # 启用
+export LLMVETO_TLS_ALLOWLIST=api.anthropic.com,api.openai.com
+export NODE_EXTRA_CA_CERTS=~/.llmveto/tls/ca.crt   # 设在**客户端进程**里
+llmveto doctor                       # 看它是否真的生效
+```
+
+**`llmveto doctor` 区分五种结果**，只有最后一种是通过：
+
+| 状态 | 含义 |
+|---|---|
+| `not_enabled` | 开关未开（SKIP） |
+| `ca_missing` | 需要运行 `llmveto tls init`（SKIP） |
+| `not_trusted` | `NODE_EXTRA_CA_CERTS` 指向别处（FAIL） |
+| `trust_unknown` | 无法确认信任状态——**FAIL，不是 PASS** |
+| `active` | 确认生效 |
+
+`trust_unknown` 判为失败是刻意的。某个客户端是否信任一个 CA 在一般情况下无法判定——
+信任库位置随平台与客户端而异。网关若无法确认，保持沉默会让用户以为流量在保护下，
+而实际可能没有。
+
+**白名单默认为空，而空等于全拒绝。** 解析出的**每一个**地址都会被校验，不是只查第一个；
+私网/保留地址一律拒绝，白名单也不能豁免。非 443 端口拒绝。
+
+**部署取舍。** 每台机器各自生成 CA 是更安全的默认：一把私钥泄露只影响一台主机。
+把一个 CA 分发到整个机群是可行的，但会集中风险——那把私钥一旦泄露，所有信任它的机器都暴露。
 
 ## 分发与 runtime 承诺（两个不同的承诺，勿混用）
 

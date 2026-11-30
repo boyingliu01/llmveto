@@ -25,6 +25,7 @@ import { loadPolicyConfig, renewPolicyRisk } from "../policy/config.ts";
 import { type CoverageEntry, type EvidenceSample, computeCoverage } from "../audit/coverage.ts";
 import { loadWatchList } from "../audit/watch-list.ts";
 import { ensureCa } from "../tls/ca.ts";
+import { probeTlsState } from "../tls/state.ts";
 
 /**
  * @test REQ-VETO-008
@@ -612,6 +613,35 @@ function cmdPolicy(ctx: CliCtx, args: readonly string[]): CliResult {
 }
 
 /**
+ * TLS 拦截检查项。
+ *
+ * **无法判定信任状态 = FAIL**（设计 D-04）：用户开了开关却不知道是否生效，
+ * 是最危险的"以为在保护"。宁可误报一次让他去确认。
+ */
+function doctorTls(): DoctorCheck {
+  const env = process.env;
+  const r = probeTlsState({
+    enabled: env.LLMVETO_TLS_INTERCEPT === "1" || (env.LLMVETO_TLS_INTERCEPT ?? "").toLowerCase() === "true",
+    allowlist: readTlsAllowlist(),
+    caDir: join(homedir(), ".llmveto", "tls"),
+    env,
+  });
+  return {
+    id: "doctor.tls-intercept",
+    // SKIP 不算失败；FAIL 才算（三态模型，见 DoctorCheck）
+    ok: r.severity !== "fail",
+    ...(r.severity === "skip" ? { skipped: true } : {}),
+    message: `${r.status} — ${r.detail}`,
+  };
+}
+
+/** 读 TLS 白名单（环境变量，逗号分隔）。 */
+function readTlsAllowlist(): readonly string[] {
+  const raw = process.env.LLMVETO_TLS_ALLOWLIST ?? "";
+  return raw.split(",").map((s) => s.trim()).filter((s) => s !== "");
+}
+
+/**
  * 配置遗漏可见性检查项。
  *
  * **缺声明是 SKIP 不是 PASS**（设计 D-04）：PASS 意味着"检查过且没问题"，
@@ -692,6 +722,8 @@ async function cmdDoctor(ctx: CliCtx, writeManaged: boolean): Promise<CliResult>
   checks.push(doctorPolicyConfig());
   // 配置遗漏可见性（v3）：缺声明时是 SKIP，不是 PASS
   checks.push(doctorAuditWatch());
+  // TLS 拦截（v3 实验性）：无法判定信任状态时报 FAIL，不报 PASS
+  checks.push(doctorTls());
 
   // SKIP 不计入失败：没检查不等于检查出问题
   const failing = checks.filter((c) => !c.ok && c.skipped !== true);

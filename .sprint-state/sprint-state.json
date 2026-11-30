@@ -1,17 +1,17 @@
 {
   "_schema_version": 1,
   "evidence_schema_version": 2,
-  "id": "sprint-20261127-12",
-  "task_description": "v3 审计缺口检测：发现未过闸流量（外部活跃标记 + 会话头双路径）",
+  "id": "sprint-20261130-34",
+  "task_description": "v3 TLS 拦截：CONNECT 隧道 + 动态证书签发（NODE_EXTRA_CA_CERTS 路线）",
   "phase": 1,
   "status": "in_progress",
-  "started_at": "2026-11-27T16:01:57.714Z",
+  "started_at": "2026-11-30T08:27:16.595Z",
   "phase_history": [
     {
       "phase": 1,
       "name": "PREP",
       "status": "in_progress",
-      "started_at": "2026-11-27T16:01:57.714Z"
+      "started_at": "2026-11-30T08:27:16.595Z"
     }
   ],
   "isolation": {

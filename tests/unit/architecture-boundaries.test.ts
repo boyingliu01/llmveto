@@ -74,7 +74,12 @@ describe("architecture boundaries (TEST 契约 #2)", () => {
   });
 
   it("所有 src 层 import 路径落在 LAYER_ALLOW 白名单内", () => {
-    const importRe = /from\s+["'](\.\.?\/[^"']+)["']/g;
+    // 三种导入形态都要覆盖（2026-11-30 delphi 设计评审可行席指出）：
+    //   静态 `from "./x"`、动态 `import("./x")`、CommonJS `require("./x")`。
+    // 原实现只有第一种——实测 `await import("../checkers/a.ts")` 与
+    // `require("../checkers/a.ts")` 都能绕过层边界。这不只影响 TLS 功能，
+    // 是**所有层的边界**都漏了这个口子。
+    const importRe = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](\.\.?\/[^"']+)["']/g;
     const violations: string[] = [];
     for (const f of allSrcFiles) {
       const fposix = f.replace(/\\/g, "/");

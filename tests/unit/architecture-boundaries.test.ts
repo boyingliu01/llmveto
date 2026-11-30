@@ -50,7 +50,7 @@ const LAYER_ALLOW: Record<string, string[]> = {
   // 物理上无法复制一份扫描逻辑，只能走 gateway/core.ts 的 handleChatCompletions。
   // 用路径解析而非源码正则：后者实测可被 import * as / 别名 / 动态 import 绕过。
   "src/tls": ["../shared", "../gateway", "./"],
-  "src/cli":       ["../shared", "../checkers", "../policy", "../evidence", "../adapters", "../gateway", "../fingerprint", "../audit", "../cli", "./"],
+  "src/cli":       ["../shared", "../checkers", "../policy", "../evidence", "../adapters", "../gateway", "../fingerprint", "../audit", "../tls", "../cli", "./"],
 };
 
 function layerOf(file: string): string | null {

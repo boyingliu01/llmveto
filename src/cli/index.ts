@@ -24,6 +24,7 @@ import { ProbeScheduler } from "../fingerprint/scheduler.ts";
 import { loadPolicyConfig, renewPolicyRisk } from "../policy/config.ts";
 import { type CoverageEntry, type EvidenceSample, computeCoverage } from "../audit/coverage.ts";
 import { loadWatchList } from "../audit/watch-list.ts";
+import { ensureCa } from "../tls/ca.ts";
 
 /**
  * @test REQ-VETO-008
@@ -31,7 +32,7 @@ import { loadWatchList } from "../audit/watch-list.ts";
  *         AC-VETO-008-01 严禁注册 report / canary 等 stub。
  */
 
-export type CliCommand = "start" | "stop" | "status" | "doctor" | "verify" | "canary" | "fingerprint" | "policy" | "audit";
+export type CliCommand = "start" | "stop" | "status" | "doctor" | "verify" | "canary" | "fingerprint" | "policy" | "audit" | "tls";
 
 export interface CliResult {
   readonly exitCode: number;
@@ -90,6 +91,7 @@ const HANDLERS: Readonly<Record<CliCommand, (ctx: CliCtx, args: readonly string[
   fingerprint: (ctx, args) => cmdFingerprint(ctx, args),
   policy: (ctx, args) => cmdPolicy(ctx, args),
   audit: (ctx) => cmdAudit(ctx),
+  tls: (ctx, args) => cmdTls(ctx, args),
 };
 
 /** 命令名从 HANDLERS 的键派生——两处各写一遍时它们必然漂移（见 HANDLERS 注释）。 */
@@ -482,6 +484,34 @@ function doctorFingerprint(ctx: CliCtx): DoctorCheck {
   const store = new FingerprintStore(join(stateDir(ctx), "fingerprint.jsonl"));
   const v = doctorFingerprintCheck(store);
   return { id: "doctor.fingerprint", ok: v.ok, message: v.message };
+}
+
+/**
+ * `tls` 子命令：CA 管理。
+ *
+ * 用户必须显式运行 `llmveto tls init` 才会生成 CA——
+ * **绝不自动生成，更绝不自动装进系统信任库**。CA 私钥能签发任意域名证书，
+ * 泄露即可冒充任何 HTTPS 站点；把这件事做成隐式自动化是不可接受的。
+ */
+function cmdTls(ctx: CliCtx, args: readonly string[]): CliResult {
+  // `ctx` 用于将来指定非默认 CA 目录；当前只支持默认位置
+  void ctx;
+  if (args[0] !== "init") {
+    return { exitCode: 2, stdout: "", stderr: "tls init — 生成 TLS 拦截用的本地 CA\n" };
+  }
+  const dir = join(homedir(), ".llmveto", "tls");
+  const r = ensureCa(dir);
+  if (r.status === "openssl_missing") {
+    return { exitCode: 1, stdout: "", stderr: `需要 openssl：${r.detail ?? ""}\n` };
+  }
+  if (r.status !== "ok") {
+    return { exitCode: 1, stdout: "", stderr: `CA 生成失败：${r.status} ${r.detail ?? ""}\n` };
+  }
+  return {
+    exitCode: 0,
+    stdout: `CA 已就绪：${join(dir, "ca.crt")}\n指纹：${r.fingerprint ?? "?"}\n\n如需启用 TLS 拦截，请在你的客户端进程里设置：\n  NODE_EXTRA_CA_CERTS=${join(dir, "ca.crt")}\n注意：需重启客户端才能继承该环境变量。\n`,
+    stderr: "",
+  };
 }
 
 /**

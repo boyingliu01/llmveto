@@ -29,7 +29,7 @@ export interface ValidateOptions {
   readonly port: number;
   readonly allowlist: readonly string[];
   /** DNS 解析；测试注入。默认用 `dns.lookup(all:true)`。 */
-  readonly resolve?: (host: string) => readonly string[];
+  readonly resolve?: (host: string) => readonly string[] | Promise<readonly string[]>;
 }
 
 /**
@@ -69,7 +69,7 @@ function checkAddresses(addresses: readonly string[], host: string): ValidateRes
  * 顺序刻意固定：端口 → 白名单 → 地址。先做便宜的字符串判断，
  * 且**白名单在 DNS 之前**——不在白名单的域名不该触发解析（减少信息泄露面）。
  */
-export function validateTarget(opts: ValidateOptions): ValidateResult {
+export async function validateTarget(opts: ValidateOptions): Promise<ValidateResult> {
   if (opts.port !== CONNECT_PORT) return reject("bad_port", `只允许 ${CONNECT_PORT}，收到 ${opts.port}`);
 
   const host = normalizeHost(opts.host);
@@ -81,16 +81,21 @@ export function validateTarget(opts: ValidateOptions): ValidateResult {
 
   try {
     const resolve = opts.resolve ?? defaultResolve;
-    return checkAddresses(resolve(host), host);
+    return checkAddresses(await resolve(host), host);
   } catch (err) {
     return reject("resolve_failed", `${host} 解析失败：${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
-/** 默认 DNS 解析：取全部地址（不只第一个，否则多地址绕过就成立）。 */
-function defaultResolve(host: string): readonly string[] {
-  // 延迟 require 避免在不需要 TLS 功能时引入 dns 依赖链
-  const { lookup } = require("node:dns") as typeof import("node:dns");
-  // `lookupSync` 在 Node 20+ 才有；用 all:true 的同步变体，失败自然抛出
-  return (lookup as unknown as (h: string, o: { all: true }) => { address: string }[])(host, { all: true }).map((r) => r.address);
+/**
+ * 默认 DNS 解析：取**全部**地址（不只第一个，否则多地址绕过就成立）。
+ *
+ * `dns.lookup` 是异步 API，没有同步版本——这里必须 `await`。
+ * （初版曾按"有同步变体"写，实测报 `callback argument must be a function`，
+ * TLS 路径上表现为所有 CONNECT 都被判 `resolve_failed`。）
+ */
+async function defaultResolve(host: string): Promise<readonly string[]> {
+  const { lookup } = await import("node:dns/promises");
+  const results = await lookup(host, { all: true });
+  return results.map((r) => r.address);
 }

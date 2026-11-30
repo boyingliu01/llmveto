@@ -634,6 +634,29 @@ specification:
       given: src/tls 只能 import shared/gateway（架构边界强制唯一扫描路径）
     - id: AC-V3-03i
       given: 隧道未实现时拒绝（502），不静默放行
+  - id: REQ-V3-04
+    title: TLS 拦截隧道：本地 CA、按 host 签发证书、上游 TLS 固定 IP + 原主机名校验
+    acceptance_criteria:
+    - id: AC-V3-04a
+      given: CA 目录 0700、私钥 0600；权限不对 → bad_perms
+    - id: AC-V3-04b
+      given: CA 文件是符号链接 → 拒绝（TOCTOU 防护）
+    - id: AC-V3-04c
+      given: openssl 缺失 → openssl_missing，不静默降级
+    - id: AC-V3-04d
+      given: 签发证书含 SAN（现代客户端只认 SAN，不认 CN）
+    - id: AC-V3-04e
+      given: 并发签同一 host → 内容一致，无竞态
+    - id: AC-V3-04f
+      given: host 含路径穿越字符 → 拒绝
+    - id: AC-V3-04g
+      given: 上游连接：host=校验过的 IP，servername=原主机名
+    - id: AC-V3-04h
+      given: checkServerIdentity 用原主机名校验证书（不是 IP）
+    - id: AC-V3-04i
+      given: rejectUnauthorized 恒为 true；TLS 版本下限 1.2
+    - id: AC-V3-04j
+      given: 端到端：白名单 host → 200 Connection Established；非白名单/非443 → 403
   v2bc_sprint:
     spec_id: SPEC-V2bC-001
     sprint: sprint-v2bc

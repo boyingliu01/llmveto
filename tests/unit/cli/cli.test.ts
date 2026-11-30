@@ -28,8 +28,8 @@ describe("SL-11 CLI (REQ-VETO-008)", () => {
   beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "llmveto-cli-")); });
   afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
 
-  it("AC-01 命令集合封闭枚举：+ audit（v3 扩展 8→9）", () => {
-    expect([...COMMANDS].sort()).toEqual(["audit", "canary", "doctor", "fingerprint", "policy", "start", "status", "stop", "verify"]);
+  it("AC-01 命令集合封闭枚举：+ audit + tls（v3 扩展 9→10）", () => {
+    expect([...COMMANDS].sort()).toEqual(["audit", "canary", "doctor", "fingerprint", "policy", "start", "status", "stop", "tls", "verify"]);
     expect(() => assertNoV2Stubs()).not.toThrow();
   });
 

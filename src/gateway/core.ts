@@ -82,6 +82,8 @@ export interface GatewayConfig {
    * 见 docs/plans/2026-11-30-v3-tls-interception-design.md §Q5。
    */
   readonly tlsAllowlist?: readonly string[];
+  /** TLS 拦截的 CA 目录（默认 `~/.llmveto/tls`）。测试与多用户场景可覆盖。 */
+  readonly tlsCaDir?: string;
   readonly clientHeaderName?: string; // 客户端身份头，默认 x-llmveto-client
   readonly providerId?: string;
   /**

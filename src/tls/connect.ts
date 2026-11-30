@@ -49,10 +49,10 @@ export function parseConnectTarget(authority: string): { readonly host: string; 
  * 抽成纯函数而不是内联在 socket 回调里：socket 逻辑不可测，
  * 而"放行了哪个地址"是本功能最该被断言的东西。
  */
-export function checkConnectTarget(authority: string, opts: ConnectOptions): CheckResult {
+export async function checkConnectTarget(authority: string, opts: ConnectOptions): Promise<CheckResult> {
   const target = parseConnectTarget(authority);
   if (target === null) return { ok: false, reason: "bad_authority", detail: `无法解析 CONNECT 目标：${authority}` };
-  return validateTarget({ host: target.host, port: target.port, allowlist: opts.allowlist });
+  return await validateTarget({ host: target.host, port: target.port, allowlist: opts.allowlist });
 }
 
 /** 统一的校验结果：拒绝原因集合是 guard 的 ∪ CONNECT 特有的。 */

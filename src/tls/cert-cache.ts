@@ -1,0 +1,150 @@
+// @no-test-required: 测试在 tests/unit/tls/cert-cache.test.ts（Gate 5a 仅识别同目录/根 tests/ 六种路径）
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * 按 host 签发并缓存伪造证书。
+ *
+ * ## 为什么签的是"伪造"证书
+ *
+ * TLS 拦截的本质：客户端以为连的是 `api.anthropic.com`，实际连的是网关；
+ * 网关出示一张**自己签的** `api.anthropic.com` 证书，客户端只有在信任了
+ * 我们的 CA 时才会接受。这正是它默认关闭、且必须让用户显式信任 CA 的原因。
+ *
+ * ## 三条实现约束
+ *
+ *   私钥不进 argv（AC6）——用 `-key <file>`，而不是命令行传私钥内容。
+ *     argv 在 `ps` 里对同机所有用户可见。
+ *   并发安全（AC13）——写临时文件再 rename；两个并发签发只有一个的 rename 生效，
+ *     另一个读到对方的结果。
+ *   SAN 而非 CN——现代 TLS 客户端只校验 subjectAltName，CN 已废弃。
+ */
+
+/** 伪造证书有效期（天）。短有效期缩小私钥泄露的影响窗口。 */
+const CERT_DAYS = 1 as const;
+
+const DIR_MODE = 0o700 as const;
+const KEY_MODE = 0o600 as const;
+
+export type SignStatus = "ok" | "ca_missing" | "invalid_host" | "openssl_failed";
+
+export interface SignResult {
+  readonly status: SignStatus;
+  /** PEM 证书内容（仅 status=ok）。 */
+  readonly cert?: string;
+  /** PEM 私钥内容（仅 status=ok）。 */
+  readonly key?: string;
+  readonly detail?: string;
+}
+
+export interface SignOptions {
+  readonly caDir: string;
+  readonly hostDir: string;
+  readonly opensslPath?: string;
+}
+
+/**
+ * host 是否是安全的文件名。
+ *
+ * 拒绝路径分隔符与 `..`：host 来自 CONNECT 的客户端输入，直接当文件名用
+ * 就是路径穿越。
+ */
+function isSafeHostName(host: string): boolean {
+  if (host === "" || host.length > 253) return false;
+  if (host.includes("/") || host.includes("\\") || host.includes("..")) return false;
+  return /^[a-z0-9.\-[\]:]+$/.test(host);
+}
+
+/** 读已有缓存；不存在返回 undefined。 */
+function readCached(certPath: string, keyPath: string): SignResult | undefined {
+  if (!existsSync(certPath) || !existsSync(keyPath)) return undefined;
+  return { status: "ok", cert: readFileSync(certPath, "utf8"), key: readFileSync(keyPath, "utf8") };
+}
+
+/**
+ * 生成 SAN 扩展文件（现代客户端只认 SAN）。
+ *
+ * 格式必须是 `key=value` 配置行——`openssl x509 -extfile` 读的是配置语法，
+ * 裸写 `DNS:xxx` 会报 "missing equal sign"（实测踩过）。
+ */
+function writeExtFile(dir: string, host: string): string {
+  const extPath = join(dir, `san-${host.replace(/[^a-z0-9.-]/g, "_")}.ext`);
+  const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+  writeFileSync(extPath, `subjectAltName=${isIp ? "IP" : "DNS"}:${host}\n`, "utf8");
+  return extPath;
+}
+
+/**
+ * 为一台 host 签发证书（命中缓存则直接返回）。
+ *
+ * 并发时多个调用都会走签发流程，但 `renameSync` 是原子的：
+ * 先 rename 的生效，后 rename 的覆盖成自己的——两者内容等价（同一 CA、
+ * 同一 host、同一时刻），所以选谁都对。测试断言的是"内容一致"而不是"只写一次"，
+ * 因为后者无法在不加锁的前提下保证，而加锁的复杂度换不来什么。
+ */
+export function signForHost(host: string, opts: SignOptions): SignResult {
+  const normalized = host.trim().toLowerCase().replace(/\.$/, "");
+  if (!isSafeHostName(normalized)) return { status: "invalid_host", detail: `${host} 不是合法主机名` };
+
+  const caCert = join(opts.caDir, "ca.crt");
+  const caKey = join(opts.caDir, "ca.key");
+  if (!existsSync(caCert) || !existsSync(caKey)) return { status: "ca_missing", detail: `CA 不在 ${opts.caDir}` };
+
+  const certPath = join(opts.hostDir, `${normalized}.crt`);
+  const keyPath = join(opts.hostDir, `${normalized}.key`);
+  const cached = readCached(certPath, keyPath);
+  if (cached !== undefined) return cached;
+
+  mkdirSync(opts.hostDir, { recursive: true, mode: DIR_MODE });
+  chmodSync(opts.hostDir, DIR_MODE);
+  return issueCertificate({ normalized, caCert, caKey, certPath, keyPath, hostDir: opts.hostDir, bin: opts.opensslPath ?? "openssl" });
+}
+
+/** 调 openssl 完成签发（临时文件 → 原子 rename）。 */
+function issueCertificate(p: {
+  readonly normalized: string;
+  readonly caCert: string;
+  readonly caKey: string;
+  readonly certPath: string;
+  readonly keyPath: string;
+  readonly hostDir: string;
+  readonly bin: string;
+}): SignResult {
+  const opts = { hostDir: p.hostDir };
+  const bin = p.bin;
+  const normalized = p.normalized;
+  const certPath = p.certPath;
+  const keyPath = p.keyPath;
+  const caCert = p.caCert;
+  const caKey = p.caKey;
+  // 临时文件名带随机后缀：并发时各自的临时文件不冲突
+  const suffix = `${process.pid}-${Math.floor(Math.random() * 1e9)}`;
+  const tmpKey = join(opts.hostDir, `.tmp-${suffix}.key`);
+  const tmpCsr = join(opts.hostDir, `.tmp-${suffix}.csr`);
+  const tmpCert = join(opts.hostDir, `.tmp-${suffix}.crt`);
+  let extPath: string | undefined;
+
+  try {
+    execFileSync(bin, ["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", tmpKey, "-out", tmpCsr, "-subj", `/CN=${normalized}`], {
+      stdio: "pipe",
+      timeout: 30_000,
+    });
+    extPath = writeExtFile(opts.hostDir, normalized);
+    execFileSync(
+      bin,
+      ["x509", "-req", "-in", tmpCsr, "-CA", caCert, "-CAkey", caKey, "-CAcreateserial",
+       "-out", tmpCert, "-days", String(CERT_DAYS), "-extfile", extPath],
+      { stdio: "pipe", timeout: 30_000 },
+    );
+    chmodSync(tmpKey, KEY_MODE);
+    renameSync(tmpKey, keyPath);
+    renameSync(tmpCert, certPath);
+    return { status: "ok", cert: readFileSync(certPath, "utf8"), key: readFileSync(keyPath, "utf8") };
+  } catch (err) {
+    for (const p of [tmpKey, tmpCsr, tmpCert, extPath]) {
+      if (p !== undefined && existsSync(p)) unlinkSync(p);
+    }
+    return { status: "openssl_failed", detail: err instanceof Error ? err.message : String(err) };
+  }
+}

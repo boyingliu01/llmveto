@@ -1,6 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
-import { checkConnectTarget, rejectSocket } from "../tls/connect.ts";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { checkConnectTarget, parseConnectTarget, rejectSocket } from "../tls/connect.ts";
+import { createMitmServer } from "../tls/mitm.ts";
 import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -509,20 +512,45 @@ function tlsInterceptEnabled(): boolean {
  *
  * 返回 null 表示白名单为空（功能未配置）：不挂监听，而不是挂一个拒绝一切的空壳。
  */
-function createTlsConnectHandler(_core: GatewayCore, cfg: GatewayConfig): ((req: IncomingMessage, socket: Socket, head: Buffer) => void) | null {
+function createTlsConnectHandler(core: GatewayCore, cfg: GatewayConfig): ((req: IncomingMessage, socket: Socket, head: Buffer) => void) | null {
   const allowlist = cfg.tlsAllowlist ?? [];
   // 空白名单 = 未配置。不挂监听：让"功能没开"与"开了但全拒绝"可区分
   if (allowlist.length === 0) return null;
   return (req, socket, _head) => {
-    const r = checkConnectTarget(req.url ?? "", { allowlist });
+    void handleConnect(req, socket, allowlist, core, cfg);
+  };
+}
+
+/** CONNECT 的实际处理（异步：需要 DNS 解析）。 */
+async function handleConnect(req: IncomingMessage, socket: Socket, allowlist: readonly string[], core: GatewayCore, cfg: GatewayConfig): Promise<void> {
+  {
+    const r = await checkConnectTarget(req.url ?? "", { allowlist });
     if (!r.ok) {
       rejectSocket(socket, 403, r.detail);
       return;
     }
-    // 完整的 TLS 隧道建立属后续切片；当前只做守门与拒绝路径。
-    // 明确不假装成功：未实现的部分一律拒绝，不是静默放行。
-    // `_core` 在隧道实现时会用来调 handleChatCompletions（唯一扫描路径，AC18）。
-    rejectSocket(socket, 502, "TLS 隧道尚未实现（实验性功能，见设计文档）");
+    // 守门通过 → 建 MITM 服务器接管这条 socket。
+    // 扫描走 handleChatCompletions（唯一路径）；本层只做 TLS 终止与 HTTP 解析。
+    try {
+      const target = parseConnectTarget(req.url ?? "");
+      if (target === null) {
+        rejectSocket(socket, 403, "无法解析 CONNECT 目标");
+        return;
+      }
+      const mitm = createMitmServer({
+        host: target.host,
+        caDir: cfg.tlsCaDir ?? join(homedir(), ".llmveto", "tls"),
+        hostDir: join(cfg.tlsCaDir ?? join(homedir(), ".llmveto", "tls"), "hosts"),
+        core,
+        // 与 server 的派生规则一致：无会话头时按请求派生
+        identify: () => ({ requestId: `tls-${Date.now().toString(36)}`, sessionId: "s-tls", turnId: "t1" }),
+      });
+      mitm.emit("connection", socket);
+      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    } catch (err) {
+      // 签发失败等：明确拒绝，不静默挂死
+      rejectSocket(socket, 502, err instanceof Error ? err.message : String(err));
+    }
   };
 }
 

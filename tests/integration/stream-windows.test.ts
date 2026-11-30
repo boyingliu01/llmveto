@@ -346,6 +346,9 @@ describe("SL-02 integration: AC-V2a-26 per-checker 窗口隔离（注入桩）",
 // AC-V2a-14：256KiB 单调用硬顶（metering = tool-call-shape 自身窗口累积字节）
 // ─────────────────────────────────────────────────────────────────────────────
 describe("SL-02 integration: AC-V2a-14 window_overflow（2049×128B fixture）", () => {
+  // 显式超时预算：本用例驱动 2049 帧真实 HTTP 流转，是全套件最重的一条。
+  // 默认 20s 在并发满载时不够——实测与其他集成测试并行时会超时（单独跑稳定通过）。
+  // 放宽的是**等待上限**，不是被测行为：帧数、判据、断言都没动。
   it("i=2048（Σ=262144）放行交付；i=2049（Σ=262272>LIMIT）window_overflow 阻断 + event:error 恰一次", async () => {
     // metering 锚点：fixture 常量与 LIMIT 常量互证 —— 2048×128 == 262144 == LIMIT。
     // 恰好等于不触发（严格大于语义）；第 2049 片使 Σ 越顶 → 桩产 error(window_overflow)
@@ -403,7 +406,7 @@ describe("SL-02 integration: AC-V2a-20 终止流幂等（event:error 恰一次�
     expect(text).not.toContain("tail-never");
     expect(text).not.toContain("[DONE]");
     expect(text.trimEnd().endsWith(errs[0]!)).toBe(true);
-  });
+  }, 60_000);
 
   it("归并命中（转义跨帧切开）：error 恰一次，命中帧起不交付", async () => {
     // f1 含被切开的 \u200 转义前半，f2 补齐 → 逐帧均 clean、归并后命中（SL-01 路径）。

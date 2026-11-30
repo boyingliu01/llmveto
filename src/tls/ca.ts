@@ -79,13 +79,34 @@ export function ensureCa(dir: string, opts: EnsureOptions = {}): CaInfo {
 
   const certPath = join(dir, "ca.crt");
   const keyPath = join(dir, "ca.key");
-  if (existsSync(certPath) && existsSync(keyPath)) {
-    return inspectCa(dir, opts);
-  }
+  if (existsSync(certPath) && existsSync(keyPath)) return inspectCa(dir, opts);
 
+  const dirProblem = prepareDir(dir);
+  if (dirProblem !== null) return dirProblem;
+  return generateCa(dir, bin);
+}
+
+/**
+ * 准备 CA 目录：拒绝符号链接祖先、创建、收紧权限。
+ *
+ * 抽出来是因为这三步必须**在任何写盘之前**全部完成——顺序错了，
+ * 私钥会先落进一个不安全的位置。
+ */
+function prepareDir(dir: string): CaInfo | null {
+  // 目录（或任一祖先）是符号链接 → 拒绝：私钥会写进链接指向的位置
+  if (hasSymlinkAncestor(dir)) {
+    return { status: "symlink", detail: `CA 目录或其祖先目录是符号链接：${dir}` };
+  }
   mkdirSync(dir, { recursive: true, mode: DIR_MODE });
   // mkdirSync 的 mode 受 umask 影响，显式 chmod 一次保证生效
   chmodSync(dir, DIR_MODE);
+  return null;
+}
+
+/** 调 openssl 生成 CA（临时文件 → 原子 rename）。 */
+function generateCa(dir: string, bin: string): CaInfo {
+  const certPath = join(dir, "ca.crt");
+  const keyPath = join(dir, "ca.key");
 
   const tmpKey = join(dir, "ca.key.tmp");
   const tmpCert = join(dir, "ca.crt.tmp");
@@ -107,7 +128,31 @@ export function ensureCa(dir: string, opts: EnsureOptions = {}): CaInfo {
     }
     return { status: "invalid", detail: `生成 CA 失败：${err instanceof Error ? err.message : String(err)}` };
   }
-  return inspectCa(dir, opts);
+  return inspectCa(dir, { opensslPath: bin });
+}
+
+/**
+ * 目录路径本身（或其祖先）是否是符号链接。
+ *
+ * **这是实测发现的真实漏洞**：只检查 `ca.key` 不是符号链接是不够的——
+ * 如果 CA **目录**被换成指向攻击者控制的路径的链接，私钥会直接写进去。
+ * 实测：`ensureCa` 在目录是符号链接时返回 ok，私钥 1704 字节落在攻击者目录。
+ *
+ * 逐级检查到根：任何一层是链接都拒绝。`~/.llmveto/tls` 的正常部署里
+ * 这些层都是真目录。
+ */
+function hasSymlinkAncestor(path: string): boolean {
+  const parts = path.split("/").filter((s) => s !== "");
+  let current = path.startsWith("/") ? "" : ".";
+  for (const part of parts) {
+    current = `${current}/${part}`;
+    try {
+      if (lstatSync(current).isSymbolicLink()) return true;
+    } catch {
+      // 不存在的层跳过：它会在 mkdirSync 时被创建为真目录
+    }
+  }
+  return false;
 }
 
 /** 私钥文件是否是符号链接（防 TOCTOU 替换）。 */
@@ -135,7 +180,10 @@ function isPemCertificate(path: string): boolean {
  * 因为指向的目标可以被换掉。
  */
 /** 文件层面的检查（存在/符号链接/权限/PEM）；全部通过返回 null。 */
-function inspectFiles(certPath: string, keyPath: string): CaInfo | null {
+function inspectFiles(dir: string, certPath: string, keyPath: string): CaInfo | null {
+  // 目录是符号链接优先于"文件不存在"：链接本身就说明环境被动了手脚，
+  // 此时报 absent 会把用户引向"去生成 CA"，而生成会写进链接目标
+  if (hasSymlinkAncestor(dir)) return { status: "symlink", detail: `CA 目录或其祖先目录是符号链接：${dir}` };
   if (!existsSync(certPath) || !existsSync(keyPath)) return { status: "absent" };
   // 符号链接优先于权限：一个 0600 的符号链接仍然危险，指向的目标可以被换掉
   if (isSymlink(keyPath) || isSymlink(certPath)) {
@@ -154,7 +202,7 @@ export function inspectCa(dir: string, opts: EnsureOptions = {}): CaInfo {
   const certPath = join(dir, "ca.crt");
   const keyPath = join(dir, "ca.key");
 
-  const fileProblem = inspectFiles(certPath, keyPath);
+  const fileProblem = inspectFiles(dir, certPath, keyPath);
   if (fileProblem !== null) return fileProblem;
   if (!opensslAvailable(bin)) return { status: "openssl_missing", detail: `${bin} 不可用` };
 

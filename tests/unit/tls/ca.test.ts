@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -101,5 +101,29 @@ describe("openssl 缺失（AC8）", () => {
   it("探测不到 openssl → status=openssl_missing（不是静默失败）", () => {
     const r = ensureCa(tempDir(), { opensslPath: "/nonexistent/openssl" });
     expect(r.status).toBe("openssl_missing");
+  });
+});
+
+describe("目录符号链接漏洞（2026-11-30 走查发现，已修）", () => {
+  it("CA 目录本身是符号链接 → 拒绝，私钥不写进链接目标", () => {
+    const d = tempDir();
+    const attackerDir = join(d, "attacker");
+    require("node:fs").mkdirSync(attackerDir);
+    const tlsDir = join(d, "tls");
+    symlinkSync(attackerDir, tlsDir);
+
+    const r = ensureCa(tlsDir);
+    expect(r.status).toBe("symlink");
+    // 关键断言：私钥没有落入攻击者控制的目录
+    expect(existsSync(join(attackerDir, "ca.key"))).toBe(false);
+  });
+
+  it("inspectCa 对目录符号链接也报 symlink", () => {
+    const d = tempDir();
+    const attackerDir = join(d, "attacker");
+    require("node:fs").mkdirSync(attackerDir);
+    const tlsDir = join(d, "tls");
+    symlinkSync(attackerDir, tlsDir);
+    expect(inspectCa(tlsDir).status).toBe("symlink");
   });
 });

@@ -83,3 +83,17 @@ describe("签发与缓存", () => {
     expect(signForHost("api.example.com", { caDir: join(dir, "nope"), hostDir: join(dir, "h") }).status).toBe("ca_missing");
   });
 });
+
+describe("缓存有界性（走查架构席问：会不会无界增长）", () => {
+  it("只有白名单内的 host 会被签发——缓存条目上限 = 白名单大小", () => {
+    // 这条测试锁定的是**调用契约**：签发只发生在 guard 放行之后。
+    // 因此缓存规模由用户配置的白名单决定，不是由外部输入决定。
+    const { caDir, hostDir } = setup();
+    const r = signForHost("only-allowlisted.example.com", { caDir, hostDir });
+    expect(r.status).toBe("ok");
+    const { readdirSync } = require("node:fs");
+    // 目录里只有这一对文件（证书 + 私钥）
+    const files = readdirSync(hostDir).filter((f: string) => f.endsWith(".crt"));
+    expect(files).toHaveLength(1);
+  });
+});

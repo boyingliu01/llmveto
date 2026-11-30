@@ -40,11 +40,16 @@ const LAYER_ALLOW: Record<string, string[]> = {
   "src/policy":    ["../shared", "../checkers", "../policy", "./"],
   "src/evidence":  ["../shared", "../evidence", "./"],
   "src/adapters":  ["../shared", "../adapters", "./"],
-  "src/gateway":   ["../shared", "../checkers", "../policy", "../evidence", "../canary", "../gateway", "./"],
+  "src/gateway":   ["../shared", "../checkers", "../policy", "../evidence", "../canary", "../tls", "../gateway", "./"],
   // v2b-C：fingerprint 是独立功能层，只依赖 shared；不得 import gateway/adapters（探针不经过反代核）
   "src/fingerprint": ["../shared", "../fingerprint", "./"],
   // v3：audit 只读落盘数据（watched 声明 + evidence），不参与流量路径，故不 import gateway
   "src/audit": ["../shared", "../audit", "./"],
+  // v3 TLS 拦截：**只能依赖 shared 与 gateway**。
+  // 这条是 AC18 的主防线——禁止 import checkers/policy 意味着 TLS 路径
+  // 物理上无法复制一份扫描逻辑，只能走 gateway/core.ts 的 handleChatCompletions。
+  // 用路径解析而非源码正则：后者实测可被 import * as / 别名 / 动态 import 绕过。
+  "src/tls": ["../shared", "../gateway", "./"],
   "src/cli":       ["../shared", "../checkers", "../policy", "../evidence", "../adapters", "../gateway", "../fingerprint", "../audit", "../cli", "./"],
 };
 

@@ -75,6 +75,13 @@ export interface GatewayConfig {
    * 这种缺陷再次隐身。
    */
   readonly acceptedRules?: readonly string[];
+  /**
+   * TLS 拦截的白名单（v3，实验性）。空/未设 = 功能未配置，不挂 CONNECT 监听。
+   *
+   * **默认拒绝**：反过来（默认允许）会让"开启开关"本身成为危险操作。
+   * 见 docs/plans/2026-11-30-v3-tls-interception-design.md §Q5。
+   */
+  readonly tlsAllowlist?: readonly string[];
   readonly clientHeaderName?: string; // 客户端身份头，默认 x-llmveto-client
   readonly providerId?: string;
   /**

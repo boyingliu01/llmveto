@@ -613,6 +613,27 @@ specification:
       given: 空 evidence → 全部 missing（不是 stale）
     - id: AC-V3-02h
       given: 审计结果不写 evidence 链
+  - id: REQ-V3-03
+    title: TLS 拦截入站守门：白名单默认拒绝 + SSRF 校验（私网/mapped IPv6/多地址）
+    acceptance_criteria:
+    - id: AC-V3-03a
+      given: 空白名单 → 全拒绝（不是全允许）
+    - id: AC-V3-03b
+      given: 非 443 端口 → 拒绝
+    - id: AC-V3-03c
+      given: 私网/回环/链路本地地址 → 拒绝，白名单也不能豁免
+    - id: AC-V3-03d
+      given: IPv4-mapped IPv6（::ffff:10.0.0.1）→ 识别为私网
+    - id: AC-V3-03e
+      given: 多地址时全部校验，任一私网即整体拒绝
+    - id: AC-V3-03f
+      given: DNS 解析失败/空结果 → 拒绝（fail-closed）
+    - id: AC-V3-03g
+      given: 字面 IP 不做 DNS；白名单里的私网 IP 仍拒绝
+    - id: AC-V3-03h
+      given: src/tls 只能 import shared/gateway（架构边界强制唯一扫描路径）
+    - id: AC-V3-03i
+      given: 隧道未实现时拒绝（502），不静默放行
   v2bc_sprint:
     spec_id: SPEC-V2bC-001
     sprint: sprint-v2bc

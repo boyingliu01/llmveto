@@ -1,4 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { Socket } from "node:net";
+import { checkConnectTarget, rejectSocket } from "../tls/connect.ts";
 import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -48,6 +50,7 @@ export async function startGateway(opts: StartOptions): Promise<{ server: Return
       handleDispatchFailure(req, res, opts.config, err, fwd);
     });
   });
+  mountTlsIntercept(server, core, opts.config);
   await new Promise<void>((resolve) => server.listen(opts.port ?? 0, host, () => resolve()));
   const addr = server.address() as AddressInfo;
   const url = `http://${host}:${addr.port}`;
@@ -473,6 +476,53 @@ function resolveIdentity(route: RouteInfo, headers: Readonly<Record<string, stri
     requestId,
     sessionId: firstDefined(headers["x-llmveto-session-id"]) ?? "s-" + requestId.slice(0, 8),
     turnId: firstDefined(headers["x-llmveto-turn-id"]) ?? "t-" + requestId.slice(0, 8),
+  };
+}
+
+/**
+ * 按开关挂载 TLS 拦截的 CONNECT 监听。
+ *
+ * 抽成独立函数是为了让 `startGateway` 保持线性：开关判断、处理器构造、
+ * 挂载三个分支挤在主流程里会把它的复杂度推过棘轮阈值，而它们与本函数
+ * 的职责（启动网关）没有关系。
+ */
+function mountTlsIntercept(server: ReturnType<typeof createServer>, core: GatewayCore, cfg: GatewayConfig): void {
+  // 默认关闭——当前零受益者（5 个已接入客户端全部可覆写端点），
+  // 且它引入本机 MITM 能力与新的监听端口。见 docs/plans/2026-11-30-v3-tls-interception-design.md
+  if (!tlsInterceptEnabled()) return;
+  const handler = createTlsConnectHandler(core, cfg);
+  if (handler !== null) server.on("connect", handler);
+}
+
+/** TLS 拦截是否启用（默认关闭；只有显式设 1/true 才开）。 */
+function tlsInterceptEnabled(): boolean {
+  const raw = process.env.LLMVETO_TLS_INTERCEPT;
+  return raw === "1" || (raw ?? "").toLowerCase() === "true";
+}
+
+/**
+ * CONNECT 处理器：校验后建立隧道。
+ *
+ * **只做协议转换**（TLS 解密 + HTTP 解析），扫描走 `handleChatCompletions`。
+ * 这一点由架构边界强制（`src/tls/` 无法 import checkers/policy），
+ * 不是靠约定——见 tests/unit/architecture-boundaries.test.ts。
+ *
+ * 返回 null 表示白名单为空（功能未配置）：不挂监听，而不是挂一个拒绝一切的空壳。
+ */
+function createTlsConnectHandler(_core: GatewayCore, cfg: GatewayConfig): ((req: IncomingMessage, socket: Socket, head: Buffer) => void) | null {
+  const allowlist = cfg.tlsAllowlist ?? [];
+  // 空白名单 = 未配置。不挂监听：让"功能没开"与"开了但全拒绝"可区分
+  if (allowlist.length === 0) return null;
+  return (req, socket, _head) => {
+    const r = checkConnectTarget(req.url ?? "", { allowlist });
+    if (!r.ok) {
+      rejectSocket(socket, 403, r.detail);
+      return;
+    }
+    // 完整的 TLS 隧道建立属后续切片；当前只做守门与拒绝路径。
+    // 明确不假装成功：未实现的部分一律拒绝，不是静默放行。
+    // `_core` 在隧道实现时会用来调 handleChatCompletions（唯一扫描路径，AC18）。
+    rejectSocket(socket, 502, "TLS 隧道尚未实现（实验性功能，见设计文档）");
   };
 }
 

@@ -59,6 +59,13 @@ Net at 512KB prose: 8.25ms → 1.03ms, below the 2.05ms pre-fix baseline. What r
 is eight cheap misses over a 512KB string — the price of the six-of-nine false-negative fix,
 and still cheaper than letting the full regexes run.
 
+The credential rule's own prefilter turned out to be the residual: nine literal
+`includes` calls cost ~0.63ms on a 512KB string because a *miss* still scans the whole
+buffer. Natural language puts a space after the full stop; `.env` and `.ssh` do not. One
+lookahead regex (`/\.(?=[a-z])/i`, ~0.35ms) rejects the prose class first and lets the
+literal checks run only on text that could plausibly contain a dotfile. 512KB is now
+1.03ms → 0.63ms against a 0.50ms pre-fix baseline.
+
 The local machine could not reproduce CI's absolute numbers (concurrent sessions held load at
 3–14; increments here are under 1ms against CI's). The ratio was measured in-process over nine
 alternating rounds taking the minimum, and is reported as such rather than as a CI prediction.

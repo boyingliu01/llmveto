@@ -55,6 +55,12 @@ interface Rule {
    * 文本规则无法保证零误报，给它们阻断权会把正常开发会话整条 502 掉（2026-11-24 实测）。
    */
   readonly blocking?: boolean;
+  /**
+   * 在 `prefilter` 之前跑的**更便宜**的闸门（可选）。用于某个规则的 prefilter 字面量表
+   * 在长文本上本身就很贵的情形：先用一次正则排除整类文本，再走字面量检查。
+   * 必须是命中集合的**必要条件**（真则可能命中，假则必然不命中）。
+   */
+  readonly dotfileGate?: RegExp;
 }
 
 /**
@@ -144,7 +150,15 @@ const RULES: readonly Rule[] = [
     // 这条路不经过模型参数读取界面，是凭据出境的实际形态之一。
     // 只认「文件读取工具/命令 + 凭据文件路径」，不认路径单独出现（文档、配置示例常见）。
     id: "credential-file-read",
-    prefilter: [".ssh/", ".aws/", ".npmrc", ".pypirc", ".netrc", ".git-credentials", ".gnupg", ".env", "secret"],
+    // 首筛是**点号文件名标记**，因为散文里几乎不长这样：`.ssh` / `.env` 形态是
+    // 「`.` 紧跟字母」，而普通散文是「`.` 紧跟空格」。多字符字面量在此最便宜
+    // （`.e` ~0.075ms@512KB），比动词表（~0.92ms）快一个数量级。
+    // 动词（cat/head/…）由正则本身承担：它在同一趟里检查，不必单独预筛两次。
+    prefilter: [".ssh/", ".aws/", ".npmrc", ".pypirc", ".netrc", ".git-credentials", ".gnupg", ".env", "secrets."],
+    // 上表的 9 次 includes 在 512KB 上仍要 ~0.63ms（未命中也要扫完）。先用一次
+    // 「点号紧跟字母」的正则把整类散文排除：自然语言里句号后是空格，`.env` 这类
+    // 文件名才是「. + 字母」。实测该正则 ~0.35ms，且能正确区分两者。
+    dotfileGate: /\.(?=[a-z])/i,
     // 语义封闭 → 唯一允许阻断的规则（见 Rule.blocking）。
     blocking: true,
     // 命中集合全部以字面 "." 起头：前缀字符类展开后必然以非空白收尾，不存在空匹配。
@@ -466,29 +480,27 @@ const ANY_RULE_MARKERS: readonly string[] = Object.freeze(["|", "$", "<", "(", "
  * 故 `.` 的位置是"按规则"，不是"全局"。
  */
 function mayHitAnyRule(text: string): boolean {
-  if (ANY_RULE_MARKERS.some((m) => text.includes(m))) return true;
-  // credential-file-read 的裸点号分支：命中时未必含 / 或 -（`{"command":"cat .env"}`），
-  // 只能靠它自己的 prefilter 放行。这里给它一个专用入口，不污染其它规则的预筛。
-  //
-  // 闸门顺序是实测出来的（G2 512KB 档）：先查**读取动词/字段名**，再查点号文件名。
-  //   - 直接 some(DOTFILE_MARKERS)：散文里每个 `dog.` 都含 `.`，闸门挡不住，5 次长词
-  //     扫描全串合计 0.91ms —— 这是该档回退的主因。
-  //   - 读取动词（`cat `/`type `/`"file_path":` 等）是规则命中的**必要条件**：
-  //     credential-file-read 的正则要求「读取工具/命令 + 凭据路径」，没有前者不可能命中。
-  //     散文不含这些动词，一次 includes 即可排除（0.085ms vs 0.91ms）。
-  // `.` 仍是必要条件，放在第二道：点号文件名不以 `.` 起头就不可能是该分支。
-  return CRED_VERB_MARKERS.some((m) => text.includes(m)) && text.includes(".") && DOTFILE_MARKERS.some((m) => text.includes(m));
+  return ANY_RULE_MARKERS.some((m) => text.includes(m));
 }
 
-/** credential-file-read 命中必需的一部分：读取工具/命令或参数名（见其正则首组）。 */
-const CRED_VERB_MARKERS: readonly string[] = Object.freeze(["cat", "head", "tail", "less", "more", "type", "path\":", "path':"]);
-
-/** credential-file-read 的裸点号文件名标记（与其 prefilter 同源，避免两处各写一份）。 */
-const DOTFILE_MARKERS: readonly string[] = Object.freeze([".env", ".npmrc", ".netrc", ".pypirc", "secrets."]);
-
 /** 文本是否可能命中该规则（常数级预筛；无 prefilter 时恒真）。 */
-function mayMatch(text: string, rule: Rule): boolean {
-  const keys = rule.prefilter;
+function mayMatch(text: string, rule: Rule, gate: readonly boolean[] | undefined, i: number): boolean {
+  if (!gatePasses(gate, i) || !passDotfileGate(text, rule)) return false;
+  return anyLiteral(text, rule.prefilter);
+}
+
+/** 全局闸门按投影判定；规则自带必要条件（gate 为 undefined）时不适用。 */
+function gatePasses(gate: readonly boolean[] | undefined, i: number): boolean {
+  return gate === undefined || gate[i] === true;
+}
+
+/** 可选的更便宜闸门：未登记则该规则直接进入字面量预筛。 */
+function passDotfileGate(text: string, rule: Rule): boolean {
+  return rule.dotfileGate === undefined || rule.dotfileGate.test(text);
+}
+
+/** 规则级字面量预筛：无 prefilter 视为"不排除"。 */
+function anyLiteral(text: string, keys: readonly string[] | undefined): boolean {
   if (keys === undefined) return true;
   for (const key of keys) if (text.includes(key)) return true;
   return false;
@@ -530,8 +542,18 @@ function spansForProjection(ctx: ScanContext, i: number): readonly StructuredSpa
  * 早期实现把它写在 flatMap 里，于是它对每条规则各算一次——10 条规则 × 每份投影的全串
  * 扫描。G2 512KB 实测：8.5ms 的扫描成本里，绝大部分是这个重复计算，不是正则本身。
  */
-function hitsForRule(texts: readonly string[], anyRule: readonly boolean[], rule: Rule, withOffsets: boolean, ctx: ScanContext): readonly RuleHit[] {
-  return texts.flatMap((text, i) => (anyRule[i] === true && mayMatch(text, rule) ? hitsInProjection(text, rule, i, withOffsets, ctx) : []));
+function hitsForRule(texts: readonly string[], gate: readonly boolean[] | undefined, rule: Rule, withOffsets: boolean, ctx: ScanContext): readonly RuleHit[] {
+  return texts.flatMap((text, i) => (mayMatch(text, rule, gate, i) ? hitsInProjection(text, rule, i, withOffsets, ctx) : []));
+}
+
+/**
+ * 该规则是否适用全局闸门。
+ * credential-file-read 的裸点号分支不含 ANY_RULE_MARKERS 里的任何字符
+ * （`{"command":"cat .env"}` 既无 `/` 也无 `-`），对它套全局闸门会整类漏报；
+ * 它自己的 dotfileGate + prefilter 才是它的必要条件判据。
+ */
+function gateFor(rule: Rule, anyRule: readonly boolean[]): readonly boolean[] | undefined {
+  return rule.blocking === true ? undefined : anyRule;
 }
 
 /** 单份投影上一条规则的命中：span 只查一次，复用于"是否执行"与"是否结构化"。 */
@@ -551,7 +573,7 @@ function hitsInProjection(text: string, rule: Rule, i: number, withOffsets: bool
 function scanTextsWithText(texts: readonly string[], withOffsets: boolean, ctx: ScanContext): readonly RuleHit[] {
   // 全局预筛对每份投影只算一次：它是"任一规则可能命中"的判据，与规则无关。
   const anyRule = texts.map(mayHitAnyRule);
-  const ruleHits = RULES.flatMap((rule) => hitsForRule(texts, anyRule, rule, withOffsets, ctx));
+  const ruleHits = RULES.flatMap((rule) => hitsForRule(texts, gateFor(rule, anyRule), rule, withOffsets, ctx));
   // 下载规则走**自己的**预筛（mayDownload，命令名是必要条件），不借用 mayHitAnyRule：
   // 后者是"任一规则可能命中"的全局闸门，对本文本为真不代表下载规则可能命中。
   // 实测（G2 512KB）：借用全局闸门会让 download-then-execute 的正则对整段散文执行 ~1ms。

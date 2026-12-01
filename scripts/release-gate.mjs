@@ -11,6 +11,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hasReleaseBody } from "./changelog-section.ts";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -400,40 +401,11 @@ function mustRun(cmd, args, label) {
   };
 }
 
-/**
- * 用 CI 的同一判据取本版 CHANGELOG 正文：`## [<version>]` 起到下一个 `## ` 止，去掉空白后非空。
- *
- * 为什么必须逐字复刻 `awk` 那一段而不是"看起来差不多"：这条判据是 GitHub Release 正文的
- * **唯一**来源，CI 在打 tag 之后才跑它，失败时 tag 已经推出去且不可变。v0.12.3 就是这么红的
- * （`CHANGELOG.md has no section '## [0.12.3]' -> fail-closed`）。本地多一道同语义的检查，
- * 失败就从"tag 之后发现"提前到"tag 之前发现"。
- *
- * 与 CI 的差异只有一处且更严格：CI 用 `index($0, sec) == 1` 做前缀匹配，所以 `## [0.16.3]`
- * 也会命中 `## [0.16.30]`。这里要求紧随其后的字符是 `]`，不会把 0.16.30 的节当成 0.16.3 的。
- */
-function changelogSection(version) {
-  const lines = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8").split(/\r?\n/);
-  const heading = `## [${version}]`;
-  const out = [];
-  let inside = false;
-  for (const line of lines) {
-    if (!inside) {
-      // heading 已含收尾 `]`，所以只需确认 `]` 之后是行尾或分隔符——这样 `## [0.16.3]`
-      // 不会把 `## [0.16.30] - ...` 当成自己的节（CI 的 awk 前缀匹配会，这是本地更严的一点）。
-      if (line.startsWith(heading) && /^(\s|$)/.test(line.slice(heading.length))) inside = true;
-      continue;
-    }
-    if (line.startsWith("## ")) break;
-    out.push(line);
-  }
-  return out.join("\n");
-}
-
 /** CHANGELOG 节检查（对齐 .github/workflows/release.yml 的 GitHub Release 步判据）。 */
 function changelogStep() {
   const { version } = readPkg();
-  const body = changelogSection(version);
-  if (body.replace(/\s/g, "").length === 0) {
+  const text = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
+  if (!hasReleaseBody(text, version)) {
     fail(
       `CHANGELOG.md 缺 '## [${version}]' 节或该节为空`,
       [

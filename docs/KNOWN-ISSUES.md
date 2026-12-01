@@ -576,6 +576,44 @@ not tested in CI. Use the npm distribution for production.
 
 ---
 
+## Release Tooling Limitations
+
+### `release:gate` cannot be re-run once the version is on npm
+
+- **What happens**: `npm run release:gate` ends with a `publish-dry-run` step. Once the current
+  `package.json` version is already on the registry, that step fails with
+  `EPREEXIST: You cannot publish over the previously published versions`.
+- **Consequence**: the gate is a **once-per-version** check. Running it on a tree whose version has
+  already shipped shows a red `publish-dry-run` that does not mean anything is broken. Every step
+  before it (install, clean, build, test, typecheck, changelog, pack, install-tarball, smoke) still
+  runs and reports normally.
+- **Measured 2026-12-01** on 0.16.3 after its release: unmodified script, same failure, so this
+  predates the `changelog` step and is not a regression from it.
+- **What to do instead**: to re-verify a tree that already shipped, bump the version (with its
+  CHANGELOG section) or run the individual steps. Do not read the red `publish-dry-run` as a defect
+  in the build.
+- **Not fixed on purpose**: making the step tolerate `EPREEXIST` would also tolerate it in the case
+  that matters — a genuine attempt to publish over an existing version — so the fail-closed
+  behaviour stays. Anyone who wants a re-runnable gate needs to separate "validate the tarball"
+  from "is this version publishable", which is a design change rather than a patch.
+
+### A missing CHANGELOG section is now caught before the tag
+
+- **What changed (2026-12-01)**: the judgement that used to live only in CI — the GitHub Release
+  step's `CHANGELOG.md has no section '## [<version>]' -> fail-closed` — is now step 7 of
+  `release:gate`, with the same semantics (the body between `## [<version>]` and the next `## `
+  must be non-empty once whitespace is removed).
+- **Why it mattered**: v0.12.3 and the four versions before 0.16.3 shipped without entries. The CI
+  check runs *after* the tag is pushed, and tags are immutable, so the only fix was a new version.
+- **One deliberate difference, stricter on the local side**: CI matches the heading with a plain
+  prefix (`index($0, sec) == 1`), so `## [0.16.3]` also matches a `## [0.16.30]` heading. The local
+  check requires the closing `]` to be followed by whitespace or end of line.
+- **Boundary**: the check only verifies that a section exists and is non-empty. It cannot tell
+  whether the entry describes what actually changed — that remains a human judgement, and the
+  releases before 0.11 are evidence that it does get skipped.
+
+---
+
 ## Reporting New Issues
 
 1. **Check existing issues**: [GitHub Issues](https://github.com/boyingliu01/llmveto/issues)

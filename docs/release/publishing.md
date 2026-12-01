@@ -9,17 +9,17 @@
 |---|---|---|
 | 1 | NPM_TOKEN 已入 GitHub secret | Settings → Secrets and variables → Actions 存在 `NPM_TOKEN`；token 类型与权限见 §3 |
 | 2 | npm 账号 2FA | npmjs.com → Account Settings → Two-Factor Authentication = enabled |
-| 3 | 版本三点一致 | tag 名 = `v` + package.json `version`（严格同值，workflow 硬校验）；CHANGELOG.md 存在 `## [<version>]` 节 |
+| 3 | 版本三点一致 | tag 名 = `v` + package.json `version`（严格同值，workflow 硬校验）；CHANGELOG.md 存在 `## [<version>]` 节。**后者已前移为 `release:gate` 第 7 步**（2026-12-01），本地门链过即意味着 CI 的 Release 正文非空 |
 | 4 | main 全绿 | test workflow（含覆盖率门）最近一次 run PASS |
-| 5 | 门链本机过 | `npm run release:gate` PASS（本机演练，不触 registry） |
+| 5 | 门链本机过 | `npm run release:gate` PASS（本机演练，不触 registry）。**注意：版本一旦发布到 npm，此步必在 `publish-dry-run` 报 `EPREEXIST`**，见 KNOWN-ISSUES「Release Tooling Limitations」——那是"这一版已发过"，不是构建坏了 |
 | 6 | 本地无 publish token | `npm whoami` 未登录或非 publish token（见 §3 绕过面口径） |
 
 ## 1. 正常发布路径
 
 1. `git tag v0.2.0 && git push origin v0.2.0`
-2. workflow 依次执行：install → build → test → **release:gate（权威门链：pack → install-tarball →
-   smoke（PATH 剥离 Bun）→ publish-dry-run）** → tag↔package.json 一致性 → publish（幂等前置）→
-   GitHub Release（正文 = CHANGELOG 该版本节）
+2. workflow 依次执行：install → build → test → **release:gate（权威门链：typecheck → changelog →
+   pack → install-tarball → smoke（PATH 剥离 Bun）→ publish-dry-run）** → tag↔package.json
+   一致性 → publish（幂等前置）→ GitHub Release（正文 = CHANGELOG 该版本节）
 3. 发布后核验：`npm view llmveto@<version>` 在架；GitHub Releases 页出现该版本且正文为对应节；
    `npm i -g llmveto` 真装烟测通过
 4. 部分失败按 §2 情形表处置；真装烟测失败按 §4 决策树处置

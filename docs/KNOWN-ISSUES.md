@@ -653,7 +653,7 @@ not tested in CI. Use the npm distribution for production.
   behaviour stays. Anyone who wants a re-runnable gate needs to separate "validate the tarball"
   from "is this version publishable", which is a design change rather than a patch.
 
-### `release:gate` uninstalls the machine's global `llmveto` install
+### `release:gate` uninstalled the machine's global `llmveto` install (fixed 2026-12-01)
 
 - **What happens**: the gate's teardown runs `npm rm -g --ignore-scripts llmveto`
   (`scripts/release-gate.mjs`). That is correct for a build machine — it removes the package the
@@ -679,15 +679,41 @@ not tested in CI. Use the npm distribution for production.
   succeeded (`Result=success`, new PID, `NRestarts=0`, metrics answering). Evidence chain
   `verify` after the restart: 4687 records, unbroken. **The restore must happen before any
   restart**, because until then a restart is exactly the silent failure described above.
-- **Workaround until this is fixed**: do not run `npm run release:gate` on a machine that serves
-  `llmveto` globally. Run it on a build/CI machine, or re-run
-  `npm i -g llmveto@<version>` afterwards and confirm `llmveto status` and
-  `systemctl --user is-active llmveto.service` afterwards.
-- **Why it is registered rather than patched**: the teardown is deliberate (a gate that leaves a
-  global package behind on CI is its own defect), so narrowing it to "only remove what this run
-  installed" needs a marker the gate can trust — recording the pre-existing install state before
-  the smoke step and restoring it after. That is a behaviour change to the gate, not a one-line fix,
-  and it deserves its own review.
+- **Fixed 2026-12-01 16:35**. The teardown no longer removes the global package
+  unconditionally. `captureGlobalInstall()` records the real pre-existing state **before**
+  `install-tarball` overwrites it, and `restoreGlobalInstall()` acts on that record:
+
+  | pre-existing state | teardown action |
+  |---|---|
+  | `present` (version readable) | `npm i -g` that version back — from the **local workspace** when the recorded version equals the repo version (the common case, since the version under test is usually not in the registry yet), otherwise from the registry |
+  | `absent` | `npm rm -g` — CI semantics preserved, the gate still leaves nothing behind |
+  | `unknown` | **delete nothing**, warn loudly with the manual command |
+
+  The `unknown` branch is deliberately fail-safe in the opposite direction from the original bug:
+  leaving a stray package behind costs disk, deleting the user's service dependency costs a
+  postponed outage.
+
+- **Two traps found while fixing it**, both worth knowing before touching this code:
+  1. `npm i -g llmveto@<version>` **fails with `ETARGET`** for a version that has not been
+     published — which is exactly the version the gate just built. The first version of the fix
+     did this and left the machine without a global install (caught immediately, restored by hand).
+     Restoring from the local workspace is what makes the common case work.
+  2. `npm ls -g --json <pkg>` prints `{"name":"lib"}` (valid JSON, exit 1) when the package is
+     **absent**, but prints **nothing at all** when npm itself cannot run. Treating "empty stdout"
+     as "absent" would therefore delete on a broken npm; the two cases are distinguished by
+     inspecting stderr for loader/module errors.
+  3. The pre-existing `npmCliJs()` helper derives the npm CLI path as
+     `dirname(process.execPath)/node_modules/npm/bin/npm-cli.js`, which **does not exist** on this
+     machine (node is `/usr/bin/node`, npm's CLI is `/usr/lib/node_modules/npm/bin/npm-cli.js`,
+     reached via the `/usr/bin/npm` symlink). Both `llmvetoEntry()` and the new capture code now
+     invoke the `npm` command instead of reconstructing its path.
+
+- **Verified 2026-12-01 16:35**: `node scripts/release-gate.mjs` → 11/11 gates pass and logs
+  `已还原本机原有的全局 llmveto@0.16.4（取自本地工作区）`; the global package is present
+  afterwards, and `systemctl --user restart llmveto` comes back clean (`Result=success`, new PID,
+  `NRestarts=0`, metrics answering). The failure mode described above no longer reproduces.
+- ~~**Workaround until this is fixed**~~ (obsolete as of 2026-12-01): do not run
+  `npm run release:gate` on a machine that serves `llmveto` globally. No longer necessary.
 
 ### A missing CHANGELOG section is now caught before the tag
 

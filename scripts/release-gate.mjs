@@ -112,11 +112,15 @@ function npmCliJs() {
 let llmvetoEntryCache = null;
 function llmvetoEntry() {
   if (llmvetoEntryCache) return llmvetoEntryCache;
-  const r = spawnSync(process.execPath, [npmCliJs(), "prefix", "-g"], {
+  // 同 captureGlobalInstall：走 `npm` 命令，不拼 npm-cli.js 路径。
+  // 原写法 `dirname(process.execPath)/node_modules/npm/bin/npm-cli.js` 在 node 装于
+  // /usr/bin、npm 实际在 /usr/lib/node_modules 的机器上必然失败（实测本机即是）。
+  const r = spawnSync("npm", ["prefix", "-g"], {
     encoding: "utf8",
     cwd: ROOT,
     timeout: 60_000,
     windowsHide: true,
+    shell: IS_WIN,
   });
   if (r.status !== 0) fail("release-gate: `npm prefix -g` 失败，无法定位全局 llmveto 入口", [tail(r.stderr)]);
   const p = join(String(r.stdout).trim(), "node_modules", "llmveto", "dist", "cli", "index.js");
@@ -293,6 +297,53 @@ function packStep(ctx) {
   if (bad.length) fail("pack: tarball 含白名单之外的内容", bad.slice(0, 20));
 }
 
+/**
+ * 记录本机**原有**全局 llmveto 安装的状态，供 teardown 精确还原。
+ *
+ * 为什么需要（实测缺陷，见 docs/KNOWN-ISSUES.md「release:gate uninstalls the machine's
+ * global llmveto install」）：install-tarball 用 `npm i -g <tgz>` 覆盖全局包，teardown
+ * 再用 `npm rm -g` 删掉。在只做构建的机器上这没问题，但在**用户正用全局安装跑网关**
+ * 的机器上，这次删除与"卸载用户的东西"不可区分——而服务进程已载入内存，unit 仍显示
+ * active，直到下次重启才静默失败。
+ *
+ * 判据不是"猜用户装没装"，而是在动手前**读一次真实状态**：有全局包就把版本记下来，
+ * 收尾时按版本装回去；本来没有就照旧删干净。这样 CI 与工作站两种语义各自正确，
+ * 且不需要可信标记文件（标记会被上一次失败的运行污染）。
+ */
+function captureGlobalInstall() {
+  // 用 `npm` 命令而非拼 npm-cli.js 路径：本机 node 装在 /usr/bin，npm 的
+  // cli 实际在 /usr/lib/node_modules/npm/bin（/usr/bin/npm 是符号链接），
+  // 因此 `dirname(process.execPath) + node_modules/npm` 这类推导会指向不存在的路径。
+  const r = spawnSync("npm", ["ls", "-g", "--depth=0", "--json", "llmveto"], {
+    encoding: "utf8",
+    cwd: ROOT,
+    timeout: 60_000,
+    windowsHide: true,
+    shell: IS_WIN,
+  });
+  // npm ls 在"包不存在"时返回非 0，这是正常状态而非失败：按"原本没有"处理。
+  // 只有拿不到任何 JSON 时才当作未知——未知不能当作"没有"，否则又会误删。
+  const raw = String(r.stdout ?? "").trim();
+  if (!raw) {
+    // 空输出有两种可能：包不存在（npm ls 会报 "empty"），或根本无法执行 npm。
+    // 用 stderr 区分：执行不了时 stderr 会有 loader/module 一类错误。
+    const err = String(r.stderr ?? "");
+    if (/Cannot find module|ENOENT|not found/i.test(err)) {
+      return { state: "unknown", detail: `npm 无法执行：${err.split("\n")[0]}` };
+    }
+    return { state: "absent" };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { state: "unknown", detail: "npm ls -g 输出无法解析" };
+  }
+  const dep = parsed?.dependencies?.llmveto;
+  if (!dep) return { state: "absent" };
+  return { state: "present", version: typeof dep.version === "string" ? dep.version : null };
+}
+
 function installTarballStep(ctx) {
   const r = run("npm", ["i", "-g", ctx.tgz]);
   if (r.code !== 0) fail("install-tarball (npm i -g)", [tail(r.stdout), tail(r.stderr)]);
@@ -318,7 +369,15 @@ function bestEffort(label, fn) {
   }
 }
 
-/** 清理：停 daemon、卸全局包、删临时目录。任何一步失败都不影响门链结论。 */
+/**
+ * 清理：停 daemon、**还原/删除**全局包、删临时目录。任何一步失败都不影响门链结论。
+ *
+ * 全局包一律走这里而不是无条件 `npm rm -g`：见 captureGlobalInstall 的说明。
+ * 行为矩阵：
+ *   - prior.state === "present"  → 按记录版本 `npm i -g llmveto@<version>` 装回（保留用户环境）
+ *   - prior.state === "absent"   → `npm rm -g`（CI 语义：不留下本门自己装的东西）
+ *   - prior.state === "unknown"  → **不删**，并大声告知：宁可留一个包，也不能删用户的东西
+ */
 function teardown(ctx) {
   const canStop = Boolean(ctx.smokeEnv && ctx.stateDir);
   if (canStop) {
@@ -326,10 +385,51 @@ function teardown(ctx) {
       run("llmveto", ["stop"], { env: { ...ctx.smokeEnv, LLMVETO_STATE_DIR: ctx.stateDir }, timeout: 30_000 }),
     );
   }
-  bestEffort("npm rm -g", () => run("npm", ["rm", "-g", "--ignore-scripts", "llmveto"], { timeout: 120_000 }));
+  restoreGlobalInstall(ctx.globalInstall);
   for (const p of [ctx.stateDir, ctx.ws]) {
     if (p) bestEffort(`rm ${p}`, () => rmSync(p, { recursive: true, force: true }));
   }
+}
+
+function restoreGlobalInstall(prior) {
+  if (prior?.state === "present") {
+    if (!prior.version) {
+      console.warn(
+        "[release-gate] ⚠️ 本机原有全局 llmveto，但版本号读不到，无法自动还原。\n" +
+          "  请手工执行： npm i -g llmveto@<原版本>",
+      );
+      return;
+    }
+    // 还原**必须优先用本地包**：门链跑在待发布的版本上，而该版本通常**尚未进 registry**
+    // （实测 0.16.4 未发布时 `npm i -g llmveto@0.16.4` 报 ETARGET）。先试本地工作区，
+    // 版本号一致时它就是要还原的东西；不一致（本地是下一个待发布版本）才回退到 registry。
+    const localVersion = readPkg().version;
+    const useLocal = localVersion === prior.version;
+    const args = useLocal ? ["i", "-g", ROOT] : ["i", "-g", `llmveto@${prior.version}`];
+    const r = run("npm", args, { timeout: 300_000 });
+    if (r.code === 0) {
+      console.log(
+        `[release-gate] 已还原本机原有的全局 llmveto@${prior.version}` + (useLocal ? "（取自本地工作区）" : ""),
+      );
+    } else {
+      console.warn(
+        `[release-gate] ⚠️ 还原全局 llmveto@${prior.version} 失败，请手工执行：\n` +
+          `  npm i -g ${useLocal ? "<本仓库路径>" : `llmveto@${prior.version}`}\n` +
+          `  然后确认： systemctl --user is-active llmveto.service && llmveto status`,
+        [tail(r.stderr)],
+      );
+    }
+    return;
+  }
+  if (prior?.state === "unknown") {
+    console.warn(
+      "[release-gate] ⚠️ 无法判定本机是否原本装有全局 llmveto，**未删除**全局包。\n" +
+        `  原因：${prior.detail ?? "未知"}\n` +
+        "  若这台机器本不该有全局包，请手工执行： npm rm -g llmveto",
+    );
+    return;
+  }
+  bestEffort("npm rm -g", () => run("npm", ["rm", "-g", "--ignore-scripts", "llmveto"], { timeout: 120_000 }));
 }
 
 function preflight() {
@@ -423,9 +523,11 @@ async function main() {
     fail("递归保护触发：release-gate 正在运行中（publish-dry-run 的 hook 再次进入本门）");
   }
   preflight();
-  const ctx = { ws: null, stateDir: null, tgz: null, gatewayUrl: null, smokeEnv: null };
+  const ctx = { ws: null, stateDir: null, tgz: null, gatewayUrl: null, smokeEnv: null, globalInstall: null };
   ctx.ws = mkdtempSync(join(tmpdir(), "llmveto-gate-"));
   ctx.stateDir = join(ctx.ws, "state");
+  // 在任何 `npm i -g` 之前抓一次原始状态——这是 install-tarball 覆盖全局包之前的唯一机会。
+  ctx.globalInstall = captureGlobalInstall();
 
   const steps = [
     // 链序注：D-01 原文为 clean → install，但 fresh checkout 下 rimraf 尚未安装（CI 能跑通仅因

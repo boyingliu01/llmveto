@@ -18,6 +18,36 @@
 它们的共同问题是：看见了问题却没有权力阻止。本项目的价值在于那条权力，以及为它
 付出的代价——误报会打断用户正在做的事，所以每条有阻断权的规则都要能解释为什么它值得。
 
+## 代码在哪里
+
+目录按**职责分层**，不是按技术分类。架构边界由测试强制（见下文），所以这个布局
+不只是约定——违反它会红。
+
+| 目录 | 职责 | 依赖谁 |
+|---|---|---|
+| `src/gateway/` | 反代核：接请求、切扫描单元、调 checker、执行 action、写 evidence | 下面全部 |
+| `src/checkers/` | 检测逻辑：输入扫描单元，输出 verdict | `shared` |
+| `src/policy/` | `verdict → action` 的确定性映射 | `shared` / `checkers` |
+| `src/evidence/` | append-only 证据链与 `verify` | `shared` |
+| `src/adapters/` | 各客户端的配置读写与漂移检测 | `shared` |
+| `src/canary/` | 金丝雀注入与会话键派生 | `shared` |
+| `src/fingerprint/` | provider 指纹巡检（探针、基线、熔断） | `shared` |
+| `src/audit/` | 配置遗漏可见性（只读落盘数据） | `shared` / `evidence` |
+| `src/tls/` | TLS 拦截（CONNECT、CA、MITM） | `shared` / `gateway` |
+| `src/cli/` | 命令入口与 doctor | 下面全部 |
+| `src/shared/` | 类型、词汇表、扫描单元定义 | 无（最底层） |
+
+**`src/tls` 只能依赖 `shared` 与 `gateway`**——这是刻意的：它拿不到 `checkers/`，
+所以就算想写第二条扫描路径也写不出。同类约束见 `tests/unit/architecture-boundaries.test.ts`。
+
+测试分三层：`tests/unit/`（模块行为）、`tests/integration/`（真实网关 + mock upstream）、
+`tests/e2e/`（黑盒 CLI）。**集成测试驱动真实 socket，这是发现接线错误的地方**——
+纯单元测试看不到"参数没传下去"这类缺陷。
+
+文档分布在 `docs/issues/`（需求、设计、路线图、测试契约，编号即议题号）与
+`docs/*.md`（能力边界、已知问题、快速上手）。设计文档给维护者看，
+README 与 KNOWN-ISSUES 给用户看——**边界说明要写在用户会看的地方**。
+
 ## 交付原则
 
 **功能与文档同批。** 一个能力上线时，README 的能力表、KNOWN-ISSUES 的边界说明、

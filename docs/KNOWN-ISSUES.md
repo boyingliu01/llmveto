@@ -597,6 +597,34 @@ not tested in CI. Use the npm distribution for production.
   behaviour stays. Anyone who wants a re-runnable gate needs to separate "validate the tarball"
   from "is this version publishable", which is a design change rather than a patch.
 
+### `release:gate` uninstalls the machine's global `llmveto` install
+
+- **What happens**: the gate's teardown runs `npm rm -g --ignore-scripts llmveto`
+  (`scripts/release-gate.mjs`). That is correct for a build machine — it removes the package the
+  gate itself installs for its smoke test — but it is **indistinguishable from the global install
+  the user is actually running**. On a machine where `llmveto` is installed globally and served by a
+  user unit, running `npm run release:gate` leaves:
+
+  - the global binary is gone (`command not found: llmveto`);
+  - the systemd service still **active**, because it already loaded the process into memory, and
+    `Restart=always` only matters once that process exits.
+
+- **Consequence**: the gateway keeps protecting traffic until the next stop/restart or reboot, at
+  which point it fails to come back — a delayed, silent failure on exactly the machine the gate was
+  run on to verify a release.
+- **Measured 2026-12-01** on this machine while verifying the `changelog` step: global binary and
+  package directory both removed, `llmveto.service` still `active`. The install was restored by
+  `npm i -g llmveto@0.16.3`; the service did not need a restart because its process was untouched.
+- **Workaround until this is fixed**: do not run `npm run release:gate` on a machine that serves
+  `llmveto` globally. Run it on a build/CI machine, or re-run
+  `npm i -g llmveto@<version>` afterwards and confirm `llmveto status` and
+  `systemctl --user is-active llmveto.service` afterwards.
+- **Why it is registered rather than patched**: the teardown is deliberate (a gate that leaves a
+  global package behind on CI is its own defect), so narrowing it to "only remove what this run
+  installed" needs a marker the gate can trust — recording the pre-existing install state before
+  the smoke step and restoring it after. That is a behaviour change to the gate, not a one-line fix,
+  and it deserves its own review.
+
 ### A missing CHANGELOG section is now caught before the tag
 
 - **What changed (2026-12-01)**: the judgement that used to live only in CI — the GitHub Release

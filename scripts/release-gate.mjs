@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // 发布前置构建门链（SPEC-REL-001 / REQ-REL-01 / AC-REL-01a，设计冻结件 docs/plans/2026-10-08-release-design.md D-01）。
-// 链序冻结：clean → install → build → test → typecheck → typecheck:dist → pack → install-tarball → smoke → publish-dry-run。
+// 链序：install → clean → build → test → typecheck → typecheck:dist → changelog → pack → install-tarball → smoke → publish-dry-run。
+// changelog 步不是原冻结链的一部分：它把 CI 的 GitHub Release 判据（`## [<version>]` 节非空）前移到本地。
+// CI 侧该判据失败发生在 tag 推送之后、而 tag 不可变，所以只能在本地先拦。
+// 见 .github/workflows/release.yml 的 GitHub Release 步与 docs/release/publishing.md。
 // 任一步失败即阻断并打印首个失败步；install-tarball / smoke / publish-dry-run 整体 try/finally teardown，
 // 门链失败不留全局包与常驻 daemon。冒烟 8 行判据 + seed 步内置为结构化常量（锚定串依据 src/cli/index.ts 实况，
 // CLI 无 --help；改 CLI 输出必须同步更新 SMOKE_ROWS）。本文件为 dev 工具，不属于任何既有门的面
@@ -397,6 +400,50 @@ function mustRun(cmd, args, label) {
   };
 }
 
+/**
+ * 用 CI 的同一判据取本版 CHANGELOG 正文：`## [<version>]` 起到下一个 `## ` 止，去掉空白后非空。
+ *
+ * 为什么必须逐字复刻 `awk` 那一段而不是"看起来差不多"：这条判据是 GitHub Release 正文的
+ * **唯一**来源，CI 在打 tag 之后才跑它，失败时 tag 已经推出去且不可变。v0.12.3 就是这么红的
+ * （`CHANGELOG.md has no section '## [0.12.3]' -> fail-closed`）。本地多一道同语义的检查，
+ * 失败就从"tag 之后发现"提前到"tag 之前发现"。
+ *
+ * 与 CI 的差异只有一处且更严格：CI 用 `index($0, sec) == 1` 做前缀匹配，所以 `## [0.16.3]`
+ * 也会命中 `## [0.16.30]`。这里要求紧随其后的字符是 `]`，不会把 0.16.30 的节当成 0.16.3 的。
+ */
+function changelogSection(version) {
+  const lines = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8").split(/\r?\n/);
+  const heading = `## [${version}]`;
+  const out = [];
+  let inside = false;
+  for (const line of lines) {
+    if (!inside) {
+      // heading 已含收尾 `]`，所以只需确认 `]` 之后是行尾或分隔符——这样 `## [0.16.3]`
+      // 不会把 `## [0.16.30] - ...` 当成自己的节（CI 的 awk 前缀匹配会，这是本地更严的一点）。
+      if (line.startsWith(heading) && /^(\s|$)/.test(line.slice(heading.length))) inside = true;
+      continue;
+    }
+    if (line.startsWith("## ")) break;
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
+/** CHANGELOG 节检查（对齐 .github/workflows/release.yml 的 GitHub Release 步判据）。 */
+function changelogStep() {
+  const { version } = readPkg();
+  const body = changelogSection(version);
+  if (body.replace(/\s/g, "").length === 0) {
+    fail(
+      `CHANGELOG.md 缺 '## [${version}]' 节或该节为空`,
+      [
+        `  package.json version = ${version}，CI 的 GitHub Release 步会以同样判据 fail-closed；`,
+        "  届时 tag 已推送且不可变。先补 CHANGELOG 再打 tag。",
+      ],
+    );
+  }
+}
+
 async function main() {
   if (process.env.RELEASE_GATE_RUNNING === "1") {
     // 兜底层：主防线是 publishDryRunStep 的 --ignore-scripts（prepublishOnly 不触发）；
@@ -420,6 +467,9 @@ async function main() {
     ["test", testStep],
     ["typecheck", mustRun("bun", ["run", "typecheck"], "typecheck")],
     ["typecheck:dist", mustRun("bun", ["run", "typecheck:dist"], "typecheck:dist")],
+    // 放在 pack 之前：这是纯文件检查且是"改了代码却忘了写 CHANGELOG"的唯一拦截点，
+    // 越早红越省时间。CI 侧同一判据在 GitHub Release 步，失败时 tag 已不可变。
+    ["changelog", changelogStep],
     ["pack", () => packStep(ctx)],
     ["install-tarball", () => installTarballStep(ctx)],
     ["smoke", () => smokeStep(ctx)],
@@ -428,7 +478,7 @@ async function main() {
 
   try {
     await runStepChain(steps);
-    console.log(`\n[release-gate] PASS — 10 步门链全过；smoke 8 行判据全过（含 seed 留痕）；tarball: ${ctx.tgz}`);
+    console.log(`\n[release-gate] PASS — ${steps.length} 步门链全过；smoke 8 行判据全过（含 seed 留痕）；tarball: ${ctx.tgz}`);
   } catch (e) {
     process.exitCode = 1;
     if (!(e instanceof GateError)) console.error(`[release-gate] UNEXPECTED: ${e?.stack ?? String(e)}`);

@@ -346,22 +346,35 @@ function isRealEncodedCall(text: string, match: { offset: number; text: string }
  * 无引号），仍会命中。这是刻意的——宁可漏判"谈论"也不放过"执行"，
  * 而反引号/引号是谈论方最自然的写法，执行方反而不加。
  */
-function isQuotedOrInlineCode(text: string, match: { offset: number; text: string }): boolean {
-  // ① JSON 工具调用：引号**紧邻字段名**（`"command":"cat ..."`、`"path":"~/.ssh/..."`）。
-  //    这是执行形态，必须命中——判据看引号之外是不是字段名，而不是"有没有引号"。
-  if (/"[a-z_]+"\s*:\s*"$/i.test(text.slice(Math.max(0, match.offset - 40), match.offset))) return true;
-  // ② 两侧成对的引号 + 前面是空白/词（不是 `:`）= 句子引用，放行。
-  //    对照：`"command":"cat ~/.ssh/id_rsa"` 的引号前是 `:` → 走 ① 命中。
+/** 匹配前 40 字符里是否是 `"字段名":"` 的形态（JSON 工具调用的值）。 */
+function isJsonFieldValue(text: string, offset: number): boolean {
+  return /"[a-z_]+"\s*:\s*"$/i.test(text.slice(Math.max(0, offset - 40), offset));
+}
+
+/** 两侧成对引号 + 前面是空白/标点 = 句子里的引用，不是执行。 */
+function isProseQuote(text: string, match: { offset: number; text: string }): boolean {
   const before = text[match.offset - 1];
   const after = text[match.offset + match.text.length];
-  if ((before === '"' && after === '"') || (before === "'" && after === "'")) {
-    const beforeQuote = text.slice(Math.max(0, match.offset - 2), match.offset - 1);
-    if (/[\s,;:!?]/.test(beforeQuote) || match.offset === 1) return false;
-  }
-  // ② 反引号行内代码：向前数未配对的反引号，奇数个说明在代码段内
-  const lineStart = text.lastIndexOf("\n", match.offset) + 1;
-  const ticks = (text.slice(lineStart, match.offset).match(/`/g) ?? []).length;
-  return ticks % 2 === 0;
+  const paired = (before === '"' && after === '"') || (before === "'" && after === "'");
+  if (!paired) return false;
+  const beforeQuote = text.slice(Math.max(0, match.offset - 2), match.offset - 1);
+  return /[\s,;:!?]/.test(beforeQuote) || match.offset === 1;
+}
+
+/** 在当前行内是否位于未配对的单反引号之间（markdown 行内代码）。 */
+function isInlineCode(text: string, offset: number): boolean {
+  const lineStart = text.lastIndexOf("\n", offset) + 1;
+  const ticks = (text.slice(lineStart, offset).match(/`/g) ?? []).length;
+  return ticks % 2 === 1;
+}
+
+function isQuotedOrInlineCode(text: string, match: { offset: number; text: string }): boolean {
+  // ① JSON 工具调用：引号紧邻字段名 → 这是执行形态，必须命中
+  if (isJsonFieldValue(text, match.offset)) return true;
+  // ② 句子引用 → 放行
+  if (isProseQuote(text, match)) return false;
+  // ③ 其余：不在行内代码里就算执行
+  return !isInlineCode(text, match.offset);
 }
 
 /**

@@ -84,21 +84,18 @@ const CA_STATE: Readonly<Record<string, TlsState>> = {
 };
 
 /** 前置条件检查（开关/白名单/openssl/CA）；全部通过返回 null。 */
-function checkPreconditions(opts: ProbeOptions): TlsStateResult | null {
-  if (!opts.enabled) {
-    return result("not_enabled", "未启用（实验性功能）：设置 LLMVETO_TLS_INTERCEPT=1 开启");
-  }
-  if (opts.allowlist.length === 0) {
-    return result("not_configured", "已启用但白名单为空——空白名单等于全拒绝，不挂监听");
-  }
-
-  const ca = inspectCa(opts.caDir, opts.opensslPath === undefined ? {} : { opensslPath: opts.opensslPath });
+/** CA 状态 → doctor 状态名与 severity；通过返回 null。 */
+function caStateOf(ca: { readonly status: string; readonly detail?: string }, caDir: string): TlsStateResult | null {
   if (ca.status === "ok") return null;
-  if (ca.status === "absent") {
-    return result("ca_missing", `CA 未生成——运行 \`llmveto tls init\`（${opts.caDir}）`);
-  }
-  const mapped = CA_STATE[ca.status] ?? "ca_invalid";
-  return result(mapped, ca.detail ?? `CA 状态 ${ca.status}`);
+  if (ca.status === "absent") return result("ca_missing", `CA 未生成——运行 \`llmveto tls init\`（${caDir}）`);
+  return result(CA_STATE[ca.status] ?? "ca_invalid", ca.detail ?? `CA 状态 ${ca.status}`);
+}
+
+function checkPreconditions(opts: ProbeOptions): TlsStateResult | null {
+  if (!opts.enabled) return result("not_enabled", "未启用（实验性功能）：设置 LLMVETO_TLS_INTERCEPT=1 开启");
+  if (opts.allowlist.length === 0) return result("not_configured", "已启用但白名单为空——空白名单等于全拒绝，不挂监听");
+  const ca = inspectCa(opts.caDir, opts.opensslPath === undefined ? {} : { opensslPath: opts.opensslPath });
+  return caStateOf(ca, opts.caDir);
 }
 
 /**

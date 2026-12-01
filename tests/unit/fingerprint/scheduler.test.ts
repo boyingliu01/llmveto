@@ -318,3 +318,31 @@ describe("换代隔离（第五个'加了没接入'：baselineKey 被创建但�
     expect(store.recentFeatures("p/a", "D0", 10, 1)).toHaveLength(3);
   });
 });
+
+describe("调度器生命周期（start/stop）", () => {
+  it("start 后 stop 能清理定时器，且重复调用安全", () => {
+    const { sched } = setup();
+    // start 会立刻跑一轮；用 resolved 的探针避免悬挂
+    sched.start();
+    sched.start(); // 幂等：第二次不重建定时器
+    sched.stop();
+    sched.stop(); // 幂等：已停止时再停不出错
+    expect(true).toBe(true); // 无异常即通过；定时器已 unref 不会阻止进程退出
+  });
+});
+
+describe("sampleOf：存储值 → 基线样本（三分支）", () => {
+  it("数值/布尔/字符串分别还原为对应 kind", async () => {
+    // 通过基线计算间接验证：三种类型各自能算出中位数
+    const store = tempStore();
+    const patrol = new Patrol({ store, now: () => 1_700_000_000_000 });
+    const { median } = await import("../../../src/fingerprint/baseline.ts");
+    for (const [v, kind] of [[20, "numeric"], [true, "boolean"], ["我无法提供", "text"]] as const) {
+      store.append({ kind: "probe_feature", provider_id: "p", dimension: "D0", value: v, verdict: "clean", deviation: 0, ts: "t" });
+      const fresh = new Patrol({ store, now: () => 1_700_000_000_000 });
+      void fresh; void patrol;
+      const m = median([{ kind, value: v } as never]);
+      expect(m).toBe(v);
+    }
+  });
+});

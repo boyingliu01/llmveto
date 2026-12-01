@@ -101,23 +101,23 @@ export const ACK_MIN_REASON_LENGTH = 10;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
 /** 豁免登记是否合法（AC-2/AC-3）。返回错误串或 null。 */
+/** 校验 `expires_at` 的形态与时效；通过返回 null。 */
+function validateExpiry(ack: AcknowledgedRisk, nowMs: number): string | null {
+  const prefix = `acknowledged_risks[${ack.rule_id}]`;
+  if (typeof ack.expires_at !== "string") return `${prefix}: expires_at is required`;
+  if (!ISO_UTC.test(ack.expires_at)) return `${prefix}: expires_at 必须是 ISO-8601 UTC（如 2026-12-31T00:00:00Z）`;
+  const expiry = Date.parse(ack.expires_at);
+  if (Number.isNaN(expiry)) return `${prefix}: expires_at 不是合法时间`;
+  if (expiry <= nowMs) return `${prefix}: expired at ${ack.expires_at}`;
+  if (expiry - nowMs > ACK_MAX_DAYS * DAY_MS) return `${prefix}: expires_at 超过 ${ACK_MAX_DAYS} 天上限`;
+  return null;
+}
+
 function validateAck(ack: AcknowledgedRisk, nowMs: number): string | null {
   if (typeof ack.reason !== "string" || ack.reason.trim().length < ACK_MIN_REASON_LENGTH) {
     return `acknowledged_risks[${ack.rule_id}]: reason 至少 ${ACK_MIN_REASON_LENGTH} 个字符（说明为什么承担这个风险）`;
   }
-  if (typeof ack.expires_at !== "string") {
-    return `acknowledged_risks[${ack.rule_id}]: expires_at is required`;
-  }
-  if (!ISO_UTC.test(ack.expires_at)) {
-    return `acknowledged_risks[${ack.rule_id}]: expires_at 必须是 ISO-8601 UTC（如 2026-12-31T00:00:00Z）`;
-  }
-  const expiry = Date.parse(ack.expires_at);
-  if (Number.isNaN(expiry)) return `acknowledged_risks[${ack.rule_id}]: expires_at 不是合法时间`;
-  if (expiry <= nowMs) return `acknowledged_risks[${ack.rule_id}]: expired at ${ack.expires_at}`;
-  if (expiry - nowMs > ACK_MAX_DAYS * DAY_MS) {
-    return `acknowledged_risks[${ack.rule_id}]: expires_at 超过 ${ACK_MAX_DAYS} 天上限`;
-  }
-  return null;
+  return validateExpiry(ack, nowMs);
 }
 
 /** 校验整份配置的形状（schema_version / finding_action 合法性）。 */
@@ -160,20 +160,25 @@ function collectDegraded(config: PolicyConfigFile, nowMs: number): { degraded: s
  *
  * @param now 时钟注入——有效期判定不该依赖不可测的真实时间。
  */
+/** 读并解析策略配置；失败返回错误串。 */
+function readPolicyFile(path: string): { readonly config: PolicyConfigFile } | { readonly error: string } {
+  try {
+    return { config: JSON.parse(readFileSync(path, "utf8")) as PolicyConfigFile };
+  } catch (err) {
+    return { error: `配置无法解析：${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
 export function loadPolicyConfig(path: string, opts: { readonly now?: () => number } = {}): PolicyConfig {
   if (!existsSync(path)) return OK; // 没有配置 = 默认策略，不是错误
 
-  let parsed: PolicyConfigFile;
-  try {
-    parsed = JSON.parse(readFileSync(path, "utf8")) as PolicyConfigFile;
-  } catch (err) {
-    return rejected(`配置无法解析：${err instanceof Error ? err.message : String(err)}`);
-  }
+  const read = readPolicyFile(path);
+  if ("error" in read) return rejected(read.error);
 
-  const shapeError = validateShape(parsed);
+  const shapeError = validateShape(read.config);
   if (shapeError !== null) return rejected(shapeError);
 
-  const result = collectDegraded(parsed, (opts.now ?? Date.now)());
+  const result = collectDegraded(read.config, (opts.now ?? Date.now)());
   if ("error" in result) return rejected(result.error);
   return { status: "ok", degraded: result.degraded, acceptedRisks: result.acceptedRisks, fallback: false };
 }

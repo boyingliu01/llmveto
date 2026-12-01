@@ -523,37 +523,43 @@ function createTlsConnectHandler(core: GatewayCore, cfg: GatewayConfig): ((req: 
 
 /** CONNECT 的实际处理（异步：需要 DNS 解析）。 */
 async function handleConnect(req: IncomingMessage, socket: Socket, allowlist: readonly string[], core: GatewayCore, cfg: GatewayConfig): Promise<void> {
-  {
-    const r = await checkConnectTarget(req.url ?? "", { allowlist });
-    if (!r.ok) {
-      rejectSocket(socket, 403, r.detail);
-      return;
-    }
-    // 守门通过 → 建 MITM 服务器接管这条 socket。
-    // 扫描走 handleChatCompletions（唯一路径）；本层只做 TLS 终止与 HTTP 解析。
-    try {
-      const target = parseConnectTarget(req.url ?? "");
-      if (target === null) {
-        rejectSocket(socket, 403, "无法解析 CONNECT 目标");
-        return;
-      }
-      const mitm = createMitmServer({
-        host: target.host,
-        caDir: cfg.tlsCaDir ?? join(homedir(), ".llmveto", "tls"),
-        hostDir: join(cfg.tlsCaDir ?? join(homedir(), ".llmveto", "tls"), "hosts"),
-        core,
-        // 与 server 的派生规则一致：无会话头时按请求派生
-        identify: () => ({ requestId: `tls-${Date.now().toString(36)}`, sessionId: "s-tls", turnId: "t1" }),
-      });
-      mitm.emit("connection", socket);
-      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-    } catch (err) {
-      // 签发失败等：明确拒绝，不静默挂死
-      rejectSocket(socket, 502, err instanceof Error ? err.message : String(err));
-    }
-  };
+  const authority = req.url ?? "";
+  const checked = await checkConnectTarget(authority, { allowlist });
+  if (!checked.ok) {
+    rejectSocket(socket, 403, checked.detail);
+    return;
+  }
+  establishTunnel({ authority, socket, core, cfg });
 }
 
+/**
+ * 守门通过后建立 MITM 隧道。
+ *
+ * 扫描走 `handleChatCompletions`（唯一路径）；本层只做 TLS 终止与 HTTP 解析。
+ * 任何失败都必须明确拒绝——静默挂死会让客户端一直等到超时，且看不出原因。
+ */
+function establishTunnel(p: { authority: string; socket: Socket; core: GatewayCore; cfg: GatewayConfig }): void {
+  const target = parseConnectTarget(p.authority);
+  if (target === null) {
+    rejectSocket(p.socket, 403, "无法解析 CONNECT 目标");
+    return;
+  }
+  const caDir = p.cfg.tlsCaDir ?? join(homedir(), ".llmveto", "tls");
+  try {
+    const mitm = createMitmServer({
+      host: target.host,
+      caDir,
+      hostDir: join(caDir, "hosts"),
+      core: p.core,
+      // 与 server 的派生规则一致：无会话头时按请求派生
+      identify: () => ({ requestId: `tls-${Date.now().toString(36)}`, sessionId: "s-tls", turnId: "t1" }),
+    });
+    mitm.emit("connection", p.socket);
+    p.socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+  } catch (err) {
+    rejectSocket(p.socket, 502, err instanceof Error ? err.message : String(err));
+  }
+}
 /** fail-closed：无任何路由可解析 → 502，不转发，evidence 记录 router finding。 */
 function respondNoUpstreamRoute(
   res: ServerResponse,

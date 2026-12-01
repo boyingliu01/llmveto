@@ -421,3 +421,61 @@ describe("audit 子命令（REQ-V3-02 / 设计 D-04、D-06）", () => {
     }
   });
 });
+
+describe("policy：risk acceptance 的降级、续期与可见性（REQ-V3-01）", () => {
+  let policyDir: string;
+  beforeAll(() => { policyDir = mkdtempSync(join(tmpdir(), "llmveto-policy-cli-")); });
+  afterAll(() => { rmSync(policyDir, { recursive: true, force: true }); });
+
+  function withPolicy(content: string | null): () => void {
+    const path = join(policyDir, "policy.json");
+    if (content === null) rmSync(path, { force: true });
+    else writeFileSync(path, content, "utf8");
+    const prev = process.env.LLMVETO_POLICY_JSON;
+    process.env.LLMVETO_POLICY_JSON = path;
+    return () => {
+      if (prev === undefined) delete process.env.LLMVETO_POLICY_JSON;
+      else process.env.LLMVETO_POLICY_JSON = prev;
+    };
+  }
+
+  it("无子命令 → exit 2 + 用法", async () => {
+    const r = await runCli("policy", { stateDir: policyDir });
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr).toContain("policy renew");
+  });
+
+  it("缺 --rule → exit 2", async () => {
+    const restore = withPolicy(null);
+    try {
+      expect((await runCli("policy", { stateDir: policyDir, args: ["renew", "--days", "30"] })).exitCode).toBe(2);
+    } finally { restore(); }
+  });
+
+  it("--days 非数字 → exit 2", async () => {
+    const restore = withPolicy(null);
+    try {
+      const r = await runCli("policy", { stateDir: policyDir, args: ["renew", "--rule", "x", "--days", "abc"] });
+      expect(r.exitCode).toBe(2);
+    } finally { restore(); }
+  });
+
+  it("续期一个不存在的 rule → exit 1", async () => {
+    const restore = withPolicy(JSON.stringify({ schema_version: 1, overrides: [], acknowledged_risks: [] }));
+    try {
+      const r = await runCli("policy", { stateDir: policyDir, args: ["renew", "--rule", "nope", "--days", "10"] });
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr).toContain("renew failed");
+    } finally { restore(); }
+  });
+});
+
+describe("tls：CA 管理（REQ-V3-04）", () => {
+  it("无子命令 → exit 2 + 用法", async () => {
+    const d = mkdtempSync(join(tmpdir(), "llmveto-tls-cli-"));
+    const r = await runCli("tls", { stateDir: d });
+    rmSync(d, { recursive: true, force: true });
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr).toContain("tls init");
+  });
+});

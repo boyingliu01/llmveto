@@ -62,25 +62,30 @@ function agentsOf(raw: unknown): { readonly agents: string[] } | { readonly erro
 }
 
 /** 解析并校验一份配置文本。 */
-function parse(text: string): WatchList {
+/** 解析 JSON 并校验顶层形状（对象 + schema_version）；失败返回错误串。 */
+function parseObject(text: string): { readonly obj: Record<string, unknown> } | { readonly error: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch (err) {
-    return notOk("invalid", `JSON 无法解析：${err instanceof Error ? err.message : String(err)}`);
+    return { error: `JSON 无法解析：${err instanceof Error ? err.message : String(err)}` };
   }
-  if (parsed === null || typeof parsed !== "object") return notOk("invalid", "配置必须是 JSON 对象");
-
+  if (parsed === null || typeof parsed !== "object") return { error: "配置必须是 JSON 对象" };
   const obj = parsed as Record<string, unknown>;
-  if (obj.schema_version !== 1) return notOk("invalid", `不支持的 schema_version: ${String(obj.schema_version)}`);
+  if (obj.schema_version !== 1) return { error: `不支持的 schema_version: ${String(obj.schema_version)}` };
+  return { obj };
+}
 
-  const agents = agentsOf(obj.agents);
+function parse(text: string): WatchList {
+  const head = parseObject(text);
+  if ("error" in head) return notOk("invalid", head.error);
+
+  const agents = agentsOf(head.obj.agents);
   if ("error" in agents) return notOk("invalid", agents.error);
   if (agents.agents.length === 0) return notOk("empty");
 
-  const days = windowDaysOf(obj.window_days);
+  const days = windowDaysOf(head.obj.window_days);
   if ("error" in days) return notOk("invalid", days.error);
-
   return { status: "ok", agents: agents.agents, windowDays: days.days };
 }
 

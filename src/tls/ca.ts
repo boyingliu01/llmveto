@@ -180,21 +180,28 @@ function isPemCertificate(path: string): boolean {
  * 因为指向的目标可以被换掉。
  */
 /** 文件层面的检查（存在/符号链接/权限/PEM）；全部通过返回 null。 */
-function inspectFiles(dir: string, certPath: string, keyPath: string): CaInfo | null {
-  // 目录是符号链接优先于"文件不存在"：链接本身就说明环境被动了手脚，
-  // 此时报 absent 会把用户引向"去生成 CA"，而生成会写进链接目标
-  if (hasSymlinkAncestor(dir)) return { status: "symlink", detail: `CA 目录或其祖先目录是符号链接：${dir}` };
-  if (!existsSync(certPath) || !existsSync(keyPath)) return { status: "absent" };
-  // 符号链接优先于权限：一个 0600 的符号链接仍然危险，指向的目标可以被换掉
-  if (isSymlink(keyPath) || isSymlink(certPath)) {
-    return { status: "symlink", detail: "CA 文件是符号链接，可能是替换攻击" };
-  }
+/** 权限检查；通过返回 null。符号链接优先于权限——一个 0600 的链接仍然危险。 */
+function checkPerms(keyPath: string): CaInfo | null {
   const keyMode = lstatSync(keyPath).mode & 0o777;
   if (keyMode !== KEY_MODE) {
     return { status: "bad_perms", detail: `${keyPath} 权限为 ${keyMode.toString(8)}，应为 ${KEY_MODE.toString(8)}` };
   }
-  if (!isPemCertificate(certPath)) return { status: "invalid", detail: `${certPath} 不是合法 PEM 证书` };
   return null;
+}
+
+/** 文件层的三项检查（存在/符号链接/权限）；通过返回 null。 */
+function checkFileShape(keyPath: string, certPath: string): CaInfo | null {
+  if (!existsSync(certPath) || !existsSync(keyPath)) return { status: "absent" };
+  if (isSymlink(keyPath) || isSymlink(certPath)) return { status: "symlink", detail: "CA 文件是符号链接，可能是替换攻击" };
+  return checkPerms(keyPath);
+}
+
+function inspectFiles(dir: string, certPath: string, keyPath: string): CaInfo | null {
+  // 目录是符号链接优先于"文件不存在"，否则提示"去生成"会把用户引向写进链接目标
+  if (hasSymlinkAncestor(dir)) return { status: "symlink", detail: `CA 目录或其祖先目录是符号链接：${dir}` };
+  const shapeProblem = checkFileShape(keyPath, certPath);
+  if (shapeProblem !== null) return shapeProblem;
+  return isPemCertificate(certPath) ? null : { status: "invalid", detail: `${certPath} 不是合法 PEM 证书` };
 }
 
 export function inspectCa(dir: string, opts: EnsureOptions = {}): CaInfo {

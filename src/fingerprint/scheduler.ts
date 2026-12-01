@@ -141,27 +141,55 @@ export class ProbeScheduler {
    * 补齐受与常规探针**相同的退避约束**（D-04a）：退避中就完全不补。
    */
   private async catchUp(providerId: string, baseUrl: string, degraded: ReturnType<typeof dimensionFor>): Promise<void> {
-    const planner = this.planner;
-    if (!planner.shouldCatchUp(providerId, this.opts.patrol)) return;
-    planner.recordCatchUp(providerId);
+    if (!this.planner.shouldCatchUp(providerId, this.opts.patrol)) return;
+    this.planner.recordCatchUp(providerId);
 
-    const samples: { dimension: ReturnType<typeof dimensionFor>; degraded: boolean }[] = [];
-    const send = this.opts.probe ?? sendProbe;
-    for (const dim of planner.planFor(degraded)) {
-      // 串行、带间隔（R5 CAVEAT-2：三连发本身就是突发指纹）
-      await new Promise((r) => setTimeout(r, this.opts.catchUpGapMs ?? CATCHUP_SERIES_GAP_MS));
-      const res = await send(baseUrl, buildProbeBody(dim, this.modelFor(providerId)));
-      if (!res.ok || res.body === undefined) continue;
-      const f = extractFeature(dim, res.body);
-      if (f.kind === "missing") continue;
-      const base = this.baselineFor(providerId, dim);
-      const v = verdictFor({ kind: f.kind, baseValue: base, observed: f.value, modelChanged: false });
-      samples.push({ dimension: dim, degraded: v.verdict === "finding" });
-    }
+    const samples = await this.collectCatchUpSamples(providerId, baseUrl, degraded);
     if (samples.length === 0) return;
 
-    const verdict = planner.interpret(degraded, samples);
+    const verdict = this.planner.interpret(degraded, samples);
     if (verdict.kind !== "inconsistent_degradation") return;
+    this.recordInconsistent(providerId, verdict);
+  }
+
+  /**
+   * 串行补测其余维度并收集结果。
+   *
+   * 串行 + 间隔是刻意的（R5 CAVEAT-2）：三连发本身就是突发指纹，
+   * 比补齐本身更容易被上游识别。
+   */
+  private async collectCatchUpSamples(
+    providerId: string,
+    baseUrl: string,
+    degraded: ReturnType<typeof dimensionFor>,
+  ): Promise<{ dimension: ReturnType<typeof dimensionFor>; degraded: boolean }[]> {
+    const samples: { dimension: ReturnType<typeof dimensionFor>; degraded: boolean }[] = [];
+    const send = this.opts.probe ?? sendProbe;
+    for (const dim of this.planner.planFor(degraded)) {
+      await new Promise((r) => setTimeout(r, this.opts.catchUpGapMs ?? CATCHUP_SERIES_GAP_MS));
+      const sample = await this.probeOneDimension(providerId, baseUrl, dim, send);
+      if (sample !== undefined) samples.push(sample);
+    }
+    return samples;
+  }
+
+  /** 补测单个维度；采集失败或缺失时返回 undefined（不当作"正常"）。 */
+  private async probeOneDimension(
+    providerId: string,
+    baseUrl: string,
+    dim: ReturnType<typeof dimensionFor>,
+    send: typeof sendProbe,
+  ): Promise<{ dimension: ReturnType<typeof dimensionFor>; degraded: boolean } | undefined> {
+    const res = await send(baseUrl, buildProbeBody(dim, this.modelFor(providerId)));
+    if (!res.ok || res.body === undefined) return undefined;
+    const f = extractFeature(dim, res.body);
+    if (f.kind === "missing") return undefined;
+    const v = verdictFor({ kind: f.kind, baseValue: this.baselineFor(providerId, dim), observed: f.value, modelChanged: false });
+    return { dimension: dim, degraded: v.verdict === "finding" };
+  }
+
+  /** 落一条分片信号（强证据，值得单独记录）。 */
+  private recordInconsistent(providerId: string, verdict: { readonly degraded_dimension: ReturnType<typeof dimensionFor>; readonly healthy_dimensions: readonly ReturnType<typeof dimensionFor>[] }): void {
     this.opts.store.append({
       kind: "inconsistent_degradation",
       provider_id: providerId,

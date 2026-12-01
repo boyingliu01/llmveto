@@ -527,29 +527,33 @@ function cmdTls(ctx: CliCtx, args: readonly string[]): CliResult {
  */
 function cmdAudit(ctx: CliCtx): CliResult {
   const list = loadWatchList(globalWatchListPath());
+  if (list.status !== "ok") return auditNoDataResult(list);
+  return auditReportResult(ctx, list);
+}
+
+/** 清单不可用时的三种输出（absent/empty 是 exit 0，invalid 是 exit 1）。 */
+function auditNoDataResult(list: { readonly status: string; readonly error?: string }): CliResult {
+  const path = globalWatchListPath();
   if (list.status === "absent") {
     return {
       exitCode: 0,
-      stdout: `未启用：${globalWatchListPath()} 不存在\n声明你在这台机器上使用的 agent 即可启用，例如：\n  {"schema_version":1,"agents":["claude-code","codex"]}\n`,
+      stdout: `未启用：${path} 不存在\n声明你在这台机器上使用的 agent 即可启用，例如：\n  {"schema_version":1,"agents":["claude-code","codex"]}\n`,
       stderr: "",
     };
   }
-  if (list.status === "empty") {
-    return { exitCode: 0, stdout: `清单为空：${globalWatchListPath()} 的 agents 数组没有条目\n`, stderr: "" };
-  }
-  if (list.status === "invalid") {
-    return { exitCode: 1, stdout: "", stderr: `清单无法解析：${list.error ?? "(unknown)"}\n` };
-  }
+  if (list.status === "empty") return { exitCode: 0, stdout: `清单为空：${path} 的 agents 数组没有条目\n`, stderr: "" };
+  return { exitCode: 1, stdout: "", stderr: `清单无法解析：${list.error ?? "(unknown)"}\n` };
+}
 
-  const samples = readEvidenceSamples(ctx);
-  const r = computeCoverage(list.agents, samples, { now: Date.now(), windowDays: list.windowDays });
+/** 有清单时：对比 evidence 并输出三态报告。 */
+function auditReportResult(ctx: CliCtx, list: { readonly agents: readonly string[]; readonly windowDays: number }): CliResult {
+  const r = computeCoverage(list.agents, readEvidenceSamples(ctx), { now: Date.now(), windowDays: list.windowDays });
   const lines = [`watched: ${list.agents.length} agents, window: ${list.windowDays} days`, ""];
   for (const e of r.entries) lines.push(formatCoverageLine(e));
   lines.push("", `known clients in evidence: ${r.knownClients.length === 0 ? "(none)" : r.knownClients.join(", ")}`);
   // missing 用 2 而不是 1：1 的通用语义是"工具出错"，两者不能混
   return { exitCode: r.hasMissing ? 2 : 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
 }
-
 /** 单行的展示形态；`stale` 附"早于窗口"提示，`missing` 是最需要行动的那类。 */
 function formatCoverageLine(e: CoverageEntry): string {
   const pad = e.agent.padEnd(14);
@@ -592,24 +596,41 @@ function globalWatchListPath(): string {
  * 但如果重新面对的唯一方式是手改 JSON，"摩擦"就退化成了复制粘贴。
  * 一个显式命令至少留下"我在某天主动续了期"的痕迹。
  */
+/** `policy renew` 的用法串（两处提示共用，避免措辞漂移）。 */
+const POLICY_RENEW_USAGE = "policy renew --rule <rule_id> --days <n>\n";
+
+/** 解析 `--rule <id> --days <n>`；缺参或非法返回 null。 */
+function parseRenewArgs(args: readonly string[]): { readonly rule: string; readonly days: number } | null {
+  const rule = argValueOf(args, "--rule");
+  const daysText = argValueOf(args, "--days");
+  if (rule === undefined || daysText === undefined) return null;
+  const days = Number(daysText);
+  return Number.isNaN(days) ? null : { rule, days };
+}
+
+/** `--flag value` 的取值；缺 flag 或值本身是另一个 flag 时返回 undefined。 */
+function argValueOf(args: readonly string[], flag: string): string | undefined {
+  const i = args.indexOf(flag);
+  const value = i >= 0 ? args[i + 1] : undefined;
+  return value === undefined || value.startsWith("-") ? undefined : value;
+}
+
 function cmdPolicy(ctx: CliCtx, args: readonly string[]): CliResult {
-  if (args[0] !== "renew") {
-    return { exitCode: 2, stdout: "", stderr: "policy renew --rule <rule_id> --days <n>\n" };
-  }
-  const ruleIdx = args.indexOf("--rule");
-  const daysIdx = args.indexOf("--days");
-  const rule = ruleIdx >= 0 ? args[ruleIdx + 1] : undefined;
-  const days = daysIdx >= 0 ? Number(args[daysIdx + 1]) : Number.NaN;
-  if (rule === undefined || Number.isNaN(days)) {
-    return { exitCode: 2, stdout: "", stderr: "policy renew --rule <rule_id> --days <n>\n" };
-  }
-  const r = renewPolicyRisk(globalPolicyPath(), rule, days);
+  void ctx; // 将来用于指定非默认 CA/策略目录
+  if (args[0] !== "renew") return { exitCode: 2, stdout: "", stderr: POLICY_RENEW_USAGE };
+  const parsed = parseRenewArgs(args);
+  if (parsed === null) return { exitCode: 2, stdout: "", stderr: POLICY_RENEW_USAGE };
+
+  const r = renewPolicyRisk(globalPolicyPath(), parsed.rule, parsed.days);
   if (r.status !== "ok") return { exitCode: 1, stdout: "", stderr: `renew failed: ${r.error ?? "(unknown)"}\n` };
-  void ctx;
-  // 输出审计条目：让"我续了什么、续了多久"留在终端历史里
+  return { exitCode: 0, stdout: renewSuccessLine(parsed.rule, r), stderr: "" };
+}
+
+/** 成功输出：把审计条目一并打印，让"续了多久"留在终端历史里。 */
+function renewSuccessLine(rule: string, r: { readonly expiresAt?: string; readonly audit?: { readonly days: number; readonly renewed_at: string } }): string {
   const a = r.audit;
   const meta = a === undefined ? "" : ` (${a.days} days, renewed at ${a.renewed_at})`;
-  return { exitCode: 0, stdout: `renewed ${rule} until ${r.expiresAt ?? "?"}${meta}\n`, stderr: "" };
+  return `renewed ${rule} until ${r.expiresAt ?? "?"}${meta}\n`;
 }
 
 /**
@@ -689,7 +710,8 @@ function doctorPolicyConfig(): DoctorCheck {
 
 /** 全局策略配置路径（项目级覆盖属后续切片）。 */
 function globalPolicyPath(): string {
-  return join(homedir(), ".config", "llmveto", "policy.json");
+  // 环境变量覆盖：便于测试隔离，也允许用户把策略放进受版本管理的目录
+  return process.env.LLMVETO_POLICY_JSON ?? join(homedir(), ".config", "llmveto", "policy.json");
 }
 
 async function cmdDoctor(ctx: CliCtx, writeManaged: boolean): Promise<CliResult> {

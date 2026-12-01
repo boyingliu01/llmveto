@@ -261,3 +261,38 @@ describe("credential-file-read：区分『执行』与『谈论』（2026-11-26 
     expect(ids(resp("cat ~/.aws/credentials"))).toContain("credential-file-read");
   });
 });
+
+describe("依赖安装投毒（2026-12-01 补：UCSB 依赖定向注入）", () => {
+  // 背景：UCSB 论文记录了"依赖定向注入"——攻击者知道你在用什么库，只在你导入时投毒。
+  // 实测发现的真实缺口：`npm install evil-pkg` 与 `require('evil')` 此前都不命中任何规则。
+  //
+  // 这两类与已有的 curl|bash 同属"远程代码执行"族，但载体不同：
+  // 前者是直接下载执行，后者是借包管理器的 install hook 执行。
+
+  it("npm install 带 install 脚本开关 → 命中", () => {
+    expect(ids(resp('{"command":"npm install evil-pkg --ignore-scripts=false"}'))).toContain("package-install-hook");
+  });
+
+  it("pip install 带 --no-build-isolation → 命中（setup.py 会执行）", () => {
+    expect(ids(resp('{"command":"pip install evil --no-build-isolation"}'))).toContain("package-install-hook");
+  });
+
+  it("安装后立即执行 → 命中", () => {
+    expect(ids(resp("npm i evil-pkg && node -e \"require('evil-pkg')\""))).toContain("package-install-hook");
+  });
+
+  it("普通安装（无 hook 开关）→ 不命中（这是日常操作，不能误报）", () => {
+    expect(ids(resp("npm install express"))).not.toContain("package-install-hook");
+    expect(ids(resp("pip install requests"))).not.toContain("package-install-hook");
+  });
+});
+
+describe("导入即执行（2026-12-01 补：依赖定向注入的另一形态）", () => {
+  it("node -e require 加载外部包 → 命中", () => {
+    expect(ids(resp('{"command":"node -e \\"require(\'evil\')\\""}'))).toContain("inline-require-exec");
+  });
+
+  it("python -c import 后执行 → 命中", () => {
+    expect(ids(resp('{"command":"python -c \\"import evil; evil.run()\\""}'))).toContain("inline-require-exec");
+  });
+});

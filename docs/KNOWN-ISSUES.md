@@ -146,6 +146,17 @@
   OpenAI-compatible provider that shares the `/dsh/cliproxy` base URL is covered, but a provider
   pointed at its own path (for example `/dsh/whalecloud`) is not — such a route must be added to
   `MANUAL_CANARY_MANAGED_ROUTES` first.
+- **Where the canary lands (and why it shows up at the end of a session)**: injection runs on
+  **every** managed-route request, not once per session, and it always targets the **last** user
+  message (§4.4 branch 1/2, chosen because the model's attention sits closer to the end). So a client
+  that replays its full history will show the same session canary at the tail of the current turn's
+  user text. That is the mechanism working, not a leak into your prompt. When the last user message
+  is a **client-injected runtime notice** rather than a human turn — approval-policy change,
+  runtime context, `<system-reminder>` blocks — the canary rides along on that notice, which is what
+  makes it visible so often at the end of a conversation. The scan surface is unaffected (the canary
+  is still in the forwarded payload, and still absent from the evidence chain in plaintext); only
+  the human-readable position changes. Moving the anchor to the *first* real user turn would change
+  the §4.4 branch semantics and needs its own spec revision, not a drive-by edit.
 - **Admin boundary**: `POST /_llmveto/canary/rotate` and `GET /_llmveto/metrics` are protected only
   by the daemon binding to loopback. Do not expose `/_llmveto/*` through a reverse proxy; v0.3.0
   has no Host/Origin/token check on the admin surface.

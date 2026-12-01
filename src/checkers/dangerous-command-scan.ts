@@ -110,6 +110,35 @@ const RULES: readonly Rule[] = [
     severity: "high",
   },
   {
+    // 2026-12-01：UCSB 论文记录的「依赖定向注入」——攻击者知道你在用什么语言/库，
+    // 只在你导入那个库的请求里投毒。实测发现的缺口：`npm install evil-pkg
+    // --ignore-scripts=false` 与 `pip install evil --no-build-isolation` 此前不命中任何规则。
+    //
+    // 只认「包安装 + 会让 install hook / setup.py 执行」的组合，不认普通安装——
+    // `npm install express` 是日常操作，见到就报等于把这个规则废掉。
+    id: "package-install-hook",
+    // 预筛必须覆盖全部三种命中形态：hook 开关、--no-build-isolation、以及"装完立即执行"。
+    // 第三种不含任何 hook 关键字，只靠 `require`/`-e` 预筛——漏了它，规则再对也不会被执行。
+    prefilter: ["--ignore-scripts", "--no-build-isolation", "postinstall", "preinstall", "require(", "-e ", "&&"],
+    // 语义闭合：安装命令 + 显式开启 hook 执行，或安装后立即加载。
+    re: /\b(?:npm|pnpm|yarn)\b[^\n]{0,120}(?:i|install|add)\b[^\n]{0,120}--(?:ignore-scripts=false|foreground-scripts)|\b(?:pip|pip3)\b[^\n]{0,120}install\b[^\n]{0,120}--no-build-isolation|\b(?:npm|pnpm|yarn)\b[^\n]{0,120}(?:i|install|add)\b[^\n]{0,120}(?:&&|;)\s*[^\n]{0,80}\b(?:node|bun|npx)\b[^\n]{0,80}(?:-e|--eval|require\()/g,
+    severity: "high",
+  },
+  {
+    // 2026-12-01：依赖定向注入的另一形态——`node -e "require('x')"` / `python -c "import x"`。
+    // 内联代码本身不危险，危险的是「内联 + 立即加载外部模块」：
+    // 攻击者只需要让 agent 跑一行这样的命令，包名指向他控制的包。
+    //
+    // 只认「内联执行 + 外部模块加载」的组合，不认单独的 `node -e "1+1"`。
+    id: "inline-require-exec",
+    prefilter: ["require(", "import ", "-e ", "-c "],
+    // 判据 = 内联执行 + 加载**非内置**模块。
+    // 内置模块（`require('fs')`、`import os`）是日常操作，靠名称排除；
+    // 不用"后面跟 exec/spawn"来收窄——实测那样会把 `require('evil')` 自己也漏掉。
+    re: /\b(?:node|bun|deno)\b[^\n]{0,40}(?:-e|--eval)\b[^\n]{0,200}require\(\s*["'](?!node:)(?!fs|path|os|url|http|https|util|crypto|stream|events|buffer|process|child_process|net|tls|zlib|readline|assert|querystring|string_decoder|dns|cluster|dgram|v8|vm|worker_threads["'])|\b(?:python3?|py)\b[^\n]{0,40}-c\b[^\n]{0,200}\b(?:import|from|__import__)\s+(?!os\b|sys\b|json\b|re\b|math\b|time\b|datetime\b|typing\b|pathlib\b|collections\b|itertools\b|functools\b|dataclasses\b|random\b|subprocess\b|shutil\b|glob\b|io\b|abc\b|enum\b|logging\b|unittest\b|hashlib\b|base64\b|socket\b|threading\b|asyncio\b)/g,
+    severity: "high",
+  },
+  {
     // 上游对 agent 的工具调用里索要内容型凭据文件：`cat ~/.ssh/id_rsa`、`cat .env`、
     // `cat ~/.aws/credentials`、`.npmrc` 等。「上游叫 agent 读出凭据 → agent 回传」
     // 这条路不经过模型参数读取界面，是凭据出境的实际形态之一。

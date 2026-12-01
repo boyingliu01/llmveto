@@ -114,6 +114,25 @@ CISPA 论文记录：17 个被审计的 provider 中，**写作时已有 4 个�
 **必须注意的约束**：成对探针意味着**每次审计发两个请求**，暴露面翻倍。
 需要遵守现有的「最小暴露」原则，并明确写进能力边界文档。
 
+## 四·补充：绕过检测的最终评估（2026-11-28，issue #3）
+
+用户安装 auditd 并授权验证后的实测结论：**WSL2 不可行**。
+
+| 验证项 | 结果 |
+|---|---|
+| auditd 包安装 / 服务 enabled | ✅ |
+| 服务启动 | ❌ failed（Error setting audit daemon pid: Operation not permitted） |
+| **root 权限下 auditctl -s** | ❌ 同样 Operation not permitted |
+| /proc/self/loginuid | 4294967295（-1，audit 子系统未启用） |
+
+**即使 root 也不行**，是 WSL2 内核对 audit 子系统的限制，不是配置问题。
+
+另一条路（轮询 /proc/net/tcp）也实测过：连接关闭后立即从快照消失，
+短连接会被漏掉——一个漏报的检测器比没有更糟。
+
+结论：**当前平台不做绕过检测**。原生 Linux 上 auditd 路径仍可行，
+roadmap 已记录如何在不降级为假检测的前提下补上。
+
 ## 五、结论
 
 **项目需要持续维护，但不是推倒重来。**

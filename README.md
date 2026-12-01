@@ -42,6 +42,7 @@ It runs on loopback, you point your agent at it instead of at the relay, and it:
 | **Blocks** | invisible-character tracking (zero-width watermarks), on both raw and escape-sequence forms |
 | **Warns** | model substitution, by response-field consistency and by periodic fingerprint probes |
 | **Warns** | usage misreporting, comparing the relay's token counts against a local estimate |
+| **Warns** | dependency-targeted injection — install hooks forced on, or inline code loading a package you did not ask for |
 | **Records** | every request and response into an append-only hash chain you can `llmveto verify` |
 
 It is **fail-closed** on the blocked paths: a checker that crashes or times out blocks
@@ -56,9 +57,15 @@ Being clear about this is more useful than a feature list.
 - **A fingerprint can be spoofed** by an adversary who reads this source.
 - **Clients you have not onboarded are entirely unprotected.** Only managed
   configurations are covered; `llmveto doctor` shows which.
-- **It does not verify reasoning effort** — a relay can rewrite the effort parameter and
-  the usage fields and this gateway would not notice.
-  ([arXiv:2611.35912](https://arxiv.org/abs/2611.35912))
+- **It cannot verify reasoning effort, and this is not fixable here.** A relay can rewrite
+  the effort parameter and the usage fields. The published audit method for this
+  ([arXiv:2611.35912](https://arxiv.org/abs/2611.35912)) compares a paid-effort request
+  against a lower-effort control, which assumes the relay cannot tell a probe from real
+  traffic. It can. A relay that behaves only when observed passes the audit and downgrades
+  everyone else. Recorded as a known gap rather than papered over.
+- **It cannot see past the first hop.** CacheTracer measured a 7-layer resale chain.
+- **It cannot tell whether your data was used for training.** That is not observable from
+  the traffic, by anyone.
 
 The full boundary list is in [KNOWN-ISSUES](docs/KNOWN-ISSUES.md).
 [LANDSCAPE-2026-12](docs/LANDSCAPE-2026-12.md) reviews where the field stands and what

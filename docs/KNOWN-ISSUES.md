@@ -671,6 +671,14 @@ not tested in CI. Use the npm distribution for production.
 - **Measured 2026-12-01** on this machine while verifying the `changelog` step: global binary and
   package directory both removed, `llmveto.service` still `active`. The install was restored by
   `npm i -g llmveto@0.16.3`; the service did not need a restart because its process was untouched.
+- **Reproduced again 2026-12-01 16:23**, confirming the failure is not a one-off: running
+  `node scripts/release-gate.mjs` while `llmveto.service` serves the global install left
+  `/home/bull/.npm-global/lib/node_modules/llmveto` **absent** while the unit stayed `active` with
+  its already-loaded process. Restored with `npm install -g .` (0.16.4, matching the unit's
+  `ExecStart`), then verified the dangerous half explicitly — `systemctl --user restart llmveto`
+  succeeded (`Result=success`, new PID, `NRestarts=0`, metrics answering). Evidence chain
+  `verify` after the restart: 4687 records, unbroken. **The restore must happen before any
+  restart**, because until then a restart is exactly the silent failure described above.
 - **Workaround until this is fixed**: do not run `npm run release:gate` on a machine that serves
   `llmveto` globally. Run it on a build/CI machine, or re-run
   `npm i -g llmveto@<version>` afterwards and confirm `llmveto status` and

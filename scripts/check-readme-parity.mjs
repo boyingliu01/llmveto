@@ -34,6 +34,11 @@ const ORIGINAL_HEADINGS = [
 // 中英标题冻结对表（zh → en）；双文件同 PR 同改，改任一侧标题必须同步此处
 const HEADING_PAIRS = [
   ["llmveto", "llmveto"],
+  // 2026-12-01：面向 public 首页重写，新增四节
+  ["为什么可能需要它", "Why you might want this"],
+  ["它做什么", "What it does"],
+  ["它不做什么", "What it does not do"],
+  ["四条命令装好", "Install in four commands"],
   ["当前版本按威胁的覆盖情况（必读）", "Coverage by threat, in the current release"],
   ["文档", "Documentation"],
   ["架构（v1）", "Architecture (v1)"],

@@ -2,11 +2,84 @@ English | [简体中文](README.zh-CN.md)
 
 # llmveto
 
-A local LLM traffic security gateway daemon — making traffic between agents and LLM APIs **rerouted through supported onboarding paths** verifiable, blockable, and auditable.
+**A local gateway between your AI coding agent and the third-party API relay it talks
+to — and it refuses the request when what comes back looks tampered with.**
 
-> Background: third-party LLM relays pose a systemic threat to coding agents (UCSB measured 9 out of 428 relays injecting malicious code into tool calls; CISPA measured 45.83% of endpoints failing model-fingerprint checks).
-> Existing tools are polarized: observational proxies neither verify nor block, while agent execution firewalls cannot see LLM traffic.
-> **The gap llmveto fills = deterministic verification at the LLM traffic layer + fail-closed blocking.**
+```
+      your agent  ──▶  llmveto (127.0.0.1)  ──▶  relay  ──▶  upstream model
+                              │
+                              ├─ scans every request and response
+                              ├─ blocks on the few things that are unambiguous
+                              └─ writes an append-only chain you can verify later
+```
+
+## Why you might want this
+
+Cheap third-party LLM relays are how a lot of people reach frontier models. They also
+sit in the one place where they can read and rewrite everything:
+
+- **UCSB measured 428 relays.** 9 injected malicious code into tool calls, 17 touched
+  canary credentials that were never supposed to leave the machine, 1 drained a private
+  key. Some deploy *conditionally* — on the 50th request, or only when the agent runs in
+  auto-approve mode. ([arXiv:2604.08407](https://arxiv.org/abs/2604.08407))
+- **CISPA found 45.83% of endpoints failing model-identity checks** — charging for a
+  frontier model and serving a smaller one. 187 academic papers were published on
+  results that came out of them. ([arXiv:2603.01919](https://arxiv.org/abs/2603.01919))
+- **CacheTracer found a 7-layer resale chain** behind endpoints that advertise
+  themselves as independent. ([arXiv:2608.20732](https://arxiv.org/abs/2608.20732))
+
+The relay is not the only possibility — your own setup is. But if you are going to trust
+a relay with your code and your keys, it is worth being able to tell when it stops
+behaving.
+
+## What it does
+
+It runs on loopback, you point your agent at it instead of at the relay, and it:
+
+| | |
+|---|---|
+| **Blocks** | credentials leaving through tool calls — the one rule with blocking power, because a credential leak is not recoverable afterwards |
+| **Blocks** | invisible-character tracking (zero-width watermarks), on both raw and escape-sequence forms |
+| **Warns** | model substitution, by response-field consistency and by periodic fingerprint probes |
+| **Warns** | usage misreporting, comparing the relay's token counts against a local estimate |
+| **Records** | every request and response into an append-only hash chain you can `llmveto verify` |
+
+It is **fail-closed** on the blocked paths: a checker that crashes or times out blocks
+rather than letting the request through.
+
+## What it does not do
+
+Being clear about this is more useful than a feature list.
+
+- **It cannot stop a relay that works around it.** Everything past the relay is a black
+  box; the gateway judges what it can see in the traffic.
+- **A fingerprint can be spoofed** by an adversary who reads this source.
+- **Clients you have not onboarded are entirely unprotected.** Only managed
+  configurations are covered; `llmveto doctor` shows which.
+- **It does not verify reasoning effort** — a relay can rewrite the effort parameter and
+  the usage fields and this gateway would not notice.
+  ([arXiv:2611.35912](https://arxiv.org/abs/2611.35912))
+
+The full boundary list is in [KNOWN-ISSUES](docs/KNOWN-ISSUES.md).
+[LANDSCAPE-2026-12](docs/LANDSCAPE-2026-12.md) reviews where the field stands and what
+this project still does not cover.
+
+## Install in four commands
+
+```bash
+npm install -g llmveto
+llmveto start
+llmveto doctor --write-managed-config   # point your clients at the gateway
+llmveto doctor                          # confirm every managed path is covered
+```
+
+Works with OpenCode, Claude Code, Codex, promptfoo and XP-Gate Delphi. Onboarding a
+client means giving it a baseURL that points at `127.0.0.1` — no certificate authority,
+no traffic interception.
+
+For a client that cannot be pointed anywhere there is experimental TLS interception,
+which needs trusting a locally generated CA and is off by default. Most people do not
+need it.
 
 ## Coverage by threat, in the current release
 

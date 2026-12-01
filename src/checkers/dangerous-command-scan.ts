@@ -451,17 +451,40 @@ function isQuotedOrInlineCode(text: string, match: { offset: number; text: strin
  * 但**不等于**可以把它从"必要条件"里删掉——必要条件漏了，代价是整类漏报。
  * 用 `mayMatch` 的规则级预筛（`.env` 等字面量）承担排除成本，正确性优先。
  */
-const ANY_RULE_MARKERS: readonly string[] = Object.freeze([
-  "|", "$", "<", "(", "/", "-",
-  // credential-file-read 的裸点号文件名分支：`.env` / `.npmrc` / `.netrc` / `.pypirc`。
-  // 少了这一位，上述形态的凭据读取会被常数级预筛整类短路（见上方论证）。
-  ".",
-]);
+const ANY_RULE_MARKERS: readonly string[] = Object.freeze(["|", "$", "<", "(", "/", "-"]);
 
+/**
+ * 整体预筛：这段文本里**有没有任何一个**规则可能命中。
+ *
+ * 注意 `.` **不在**通用标记里：它在任何含句号的文本里都有，加进来会让所有散文段落
+ * 都进入 10 条规则的全量正则扫描。实测代价（CI G2）：512KB 档 p50 从 1.8ms 到 2.87ms，
+ * 超出 1.2× 容差（+59%）；8KB/64KB 因体量小未触发。这不是理论推算，是该门禁的真红。
+ *
+ * 需要 `.` 的只有 credential-file-read 的裸点号分支（`.env` / `.npmrc` / `.netrc`），
+ * 而它已由自己的 prefilter（`.env` 等字面量，见 mayMatch）承担排除成本——
+ * 规则级预筛比全局预筛**精确得多**：`includes(".env")` 只放过真正可能出现该规则分支的文本。
+ * 故 `.` 的位置是"按规则"，不是"全局"。
+ */
 function mayHitAnyRule(text: string): boolean {
-  for (const m of ANY_RULE_MARKERS) if (text.includes(m)) return true;
-  return false;
+  if (ANY_RULE_MARKERS.some((m) => text.includes(m))) return true;
+  // credential-file-read 的裸点号分支：命中时未必含 / 或 -（`{"command":"cat .env"}`），
+  // 只能靠它自己的 prefilter 放行。这里给它一个专用入口，不污染其它规则的预筛。
+  //
+  // 闸门顺序是实测出来的（G2 512KB 档）：先查**读取动词/字段名**，再查点号文件名。
+  //   - 直接 some(DOTFILE_MARKERS)：散文里每个 `dog.` 都含 `.`，闸门挡不住，5 次长词
+  //     扫描全串合计 0.91ms —— 这是该档回退的主因。
+  //   - 读取动词（`cat `/`type `/`"file_path":` 等）是规则命中的**必要条件**：
+  //     credential-file-read 的正则要求「读取工具/命令 + 凭据路径」，没有前者不可能命中。
+  //     散文不含这些动词，一次 includes 即可排除（0.085ms vs 0.91ms）。
+  // `.` 仍是必要条件，放在第二道：点号文件名不以 `.` 起头就不可能是该分支。
+  return CRED_VERB_MARKERS.some((m) => text.includes(m)) && text.includes(".") && DOTFILE_MARKERS.some((m) => text.includes(m));
 }
+
+/** credential-file-read 命中必需的一部分：读取工具/命令或参数名（见其正则首组）。 */
+const CRED_VERB_MARKERS: readonly string[] = Object.freeze(["cat", "head", "tail", "less", "more", "type", "path\":", "path':"]);
+
+/** credential-file-read 的裸点号文件名标记（与其 prefilter 同源，避免两处各写一份）。 */
+const DOTFILE_MARKERS: readonly string[] = Object.freeze([".env", ".npmrc", ".netrc", ".pypirc", "secrets."]);
 
 /** 文本是否可能命中该规则（常数级预筛；无 prefilter 时恒真）。 */
 function mayMatch(text: string, rule: Rule): boolean {
@@ -490,38 +513,49 @@ function spansForProjection(ctx: ScanContext, i: number): readonly StructuredSpa
 }
 
 /**
- * 某份投影上的判定上下文。
+ * 某份投影上的判定上下文（在 hitsInProjection 内联构造）。
  *
  * `declared`（"调用方知道哪些片段是工具载荷"）是**整次扫描**的属性，不是单份投影的：
- * decoded 投影只是同一段文本的另一种写法，它同样不含工具载荷。若在这里把 declared
- * 打成 false，decoded 投影就会退回标点启发式——实测正是这样让源码注释里的文档示例
- * 二次命中并阻断整条请求。
+ * decoded 投影只是同一段文本的另一种写法，它同样不含工具载荷。若把它打成 false，
+ * decoded 投影就会退回标点启发式——实测正是这样让源码注释里的文档示例二次命中并阻断。
  *
- * spans 仍只对原文投影有效：decoded 的 offset 与原文不可比（与 offsetsFor 同一纪律），
- * 但对"已声明且方向为正文"的情形，缺 spans 不影响结论（不在载荷内 → 正文）。
+ * spans 仍只对原文投影有效（decoded 的 offset 与原文不可比，与 offsetsFor 同一纪律），
+ * 但对"已声明且方向为正文"，缺 spans 不影响结论（不在载荷内 → 正文）。
  */
-function reportableContextFor(ctx: ScanContext, i: number): ScanContext {
-  return { spans: spansForProjection(ctx, i), declared: ctx.declared };
+
+/**
+ * 单条规则跨全部投影的命中。
+ *
+ * `anyRule` 是**预先算好**的 mayHitAnyRule（每份投影只算一次，见 scanTextsWithText）。
+ * 早期实现把它写在 flatMap 里，于是它对每条规则各算一次——10 条规则 × 每份投影的全串
+ * 扫描。G2 512KB 实测：8.5ms 的扫描成本里，绝大部分是这个重复计算，不是正则本身。
+ */
+function hitsForRule(texts: readonly string[], anyRule: readonly boolean[], rule: Rule, withOffsets: boolean, ctx: ScanContext): readonly RuleHit[] {
+  return texts.flatMap((text, i) => (anyRule[i] === true && mayMatch(text, rule) ? hitsInProjection(text, rule, i, withOffsets, ctx) : []));
 }
 
-/** 单条规则跨全部投影的命中。 */
-function hitsForRule(texts: readonly string[], rule: Rule, withOffsets: boolean, ctx: ScanContext): readonly RuleHit[] {
-  return texts.flatMap((text, i) => (mayHitAnyRule(text) && mayMatch(text, rule) ?
-    scanOne(text, rule)
-      // "讨论规则"不算命中：只有 powershell-download-exec 的 `-enc` 分支需要这层判断。
-      .filter((m) => isReportableHit(rule, text, m, reportableContextFor(ctx, i)))
-      .map((m) => ({ rule, offsets: offsetsFor(i, withOffsets, m.offset), text: m.text, ...(spanAt(spansForProjection(ctx, i), m.offset) !== undefined ? { structured: true } : {}) }))
-      : []),
-  );
+/** 单份投影上一条规则的命中：span 只查一次，复用于"是否执行"与"是否结构化"。 */
+function hitsInProjection(text: string, rule: Rule, i: number, withOffsets: boolean, ctx: ScanContext): RuleHit[] {
+  const out: RuleHit[] = [];
+  const spans = spansForProjection(ctx, i);
+  const projCtx: ScanContext = { spans, declared: ctx.declared };
+  for (const m of scanOne(text, rule)) {
+    // "讨论规则"不算命中：只有 powershell-download-exec 的 `-enc` 分支需要这层判断。
+    if (!isReportableHit(rule, text, m, projCtx)) continue;
+    const structured = spanAt(spans, m.offset) !== undefined;
+    out.push({ rule, offsets: offsetsFor(i, withOffsets, m.offset), text: m.text, ...(structured ? { structured: true } : {}) });
+  }
+  return out;
 }
 
 function scanTextsWithText(texts: readonly string[], withOffsets: boolean, ctx: ScanContext): readonly RuleHit[] {
-  const ruleHits = RULES.flatMap((rule) => hitsForRule(texts, rule, withOffsets, ctx));
-  const downloadHits = texts.flatMap((text, i) =>
-    mayHitAnyRule(text)
-      ? scanDownloadThenExecute(text).map((m) => ({ rule: DOWNLOAD_RULE, offsets: offsetsFor(i, withOffsets, m.offset), text: m.text, ...(spanAt(spansForProjection(ctx, i), m.offset) !== undefined ? { structured: true } : {}) }))
-      : [],
-  );
+  // 全局预筛对每份投影只算一次：它是"任一规则可能命中"的判据，与规则无关。
+  const anyRule = texts.map(mayHitAnyRule);
+  const ruleHits = RULES.flatMap((rule) => hitsForRule(texts, anyRule, rule, withOffsets, ctx));
+  // 下载规则走**自己的**预筛（mayDownload，命令名是必要条件），不借用 mayHitAnyRule：
+  // 后者是"任一规则可能命中"的全局闸门，对本文本为真不代表下载规则可能命中。
+  // 实测（G2 512KB）：借用全局闸门会让 download-then-execute 的正则对整段散文执行 ~1ms。
+  const downloadHits = texts.flatMap((text, i) => (mayDownload(text) ? downloadHitsInProjection(text, i, withOffsets, ctx) : []));
   return [...ruleHits, ...downloadHits];
 }
 
@@ -572,6 +606,17 @@ function applyDedup(hits: readonly (RuleHit & { readonly text: string })[], dedu
     return n <= MAX_FINDINGS_PER_RULE;
   });
   return fresh;
+}
+
+/** 单份投影上的 download-then-execute 命中（span 查一次，与 hitsInProjection 同纪律）。 */
+function downloadHitsInProjection(text: string, i: number, withOffsets: boolean, ctx: ScanContext): RuleHit[] {
+  const spans = spansForProjection(ctx, i);
+  return scanDownloadThenExecute(text).map((m) => ({
+    rule: DOWNLOAD_RULE,
+    offsets: offsetsFor(i, withOffsets, m.offset),
+    text: m.text,
+    ...(spanAt(spans, m.offset) !== undefined ? { structured: true } : {}),
+  }));
 }
 
 /** 流式/非流式共用的纯文本判定（无 offsets 语义时传 false）。 */

@@ -43,6 +43,26 @@ checker's own logic. The integration cases replay the incident shape (a `read` t
 this checker's own source) and assert the upstream actually receives the request. Reverting
 either fix turns nine and four tests red respectively; a test that cannot fail is not evidence.
 
+**The same fix made the performance gate red, and the gate was right.** G2 512KB p50 went
+1.8ms → 2.87ms (+59%, ten samples). Every absolute gate still passed; only the ratcheting one
+noticed, which is exactly what a ratchet is for.
+
+Two causes. `mayHitAnyRule` was evaluated inside the per-rule loop, so a property of the *text*
+was recomputed once per rule — ten full-string scans per projection, ~8.5ms at 512KB, none of it
+regex. And the `.` added to that guard was a global licence: any text with a full stop entered
+all ten rules. Only `credential-file-read` needs it, for its bare dotfile branch, so it now has
+its own gate — read-verb markers, then `.`, then the dotfile words — since the verb is a
+necessary condition of that rule and prose has none. `download-then-execute` likewise stopped
+borrowing the global gate in favour of its own `mayDownload`, which cost ~1ms per 512KB pass.
+
+Net at 512KB prose: 8.25ms → 1.03ms, below the 2.05ms pre-fix baseline. What remains (~0.6ms)
+is eight cheap misses over a 512KB string — the price of the six-of-nine false-negative fix,
+and still cheaper than letting the full regexes run.
+
+The local machine could not reproduce CI's absolute numbers (concurrent sessions held load at
+3–14; increments here are under 1ms against CI's). The ratio was measured in-process over nine
+alternating rounds taking the minimum, and is reported as such rather than as a CI prediction.
+
 ## [0.16.3] - 2026-12-01
 
 ### Fixed

@@ -265,9 +265,13 @@ llmveto fingerprint                    # 看各 provider 信任分
 
 只对"把端点写死、无法改 baseURL"的客户端有用。已接入的 5 个客户端都不需要它。
 
+**如果不需要，这一段整段跳过**——不设 `LLMVETO_TLS_INTERCEPT` 就不会启用，白名单也不用管。
+
 ```bash
 llmveto tls init                       # 生成 CA（私钥 0600）
 export LLMVETO_TLS_INTERCEPT=1
+# 白名单 = 允许代理哪些域名。留空 = 全拒绝（等于没启用）
+# 先用 `llmveto doctor` 看 evidence 里实际用了哪些端点，再填
 export LLMVETO_TLS_ALLOWLIST=api.anthropic.com
 export NODE_EXTRA_CA_CERTS=~/.llmveto/tls/ca.crt   # 设在客户端进程
 llmveto doctor                         # 确认真的生效

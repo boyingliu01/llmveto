@@ -4,6 +4,83 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.16.3] - 2026-12-01
+
+### Fixed
+
+**A symlinked CA directory wrote the private key to the attacker's path** (security).
+`ensureCa` rejected symlinked `ca.key` and `ca.crt` files and stopped there. Pointing the CA
+*directory* — or any of its ancestors — at an attacker-controlled path made `ensureCa` return
+`ok` and write a 1704-byte private key into that directory. Measured, not theorised.
+
+The ancestor walk now covers every level, because any one of them can be the link, and it runs
+before any byte is written. Symlink is also reported ahead of absent: when the directory is a
+link, answering "no CA here, run `tls init`" sends the user to do exactly the thing that writes
+into the link target.
+
+Affected: `llmveto tls` only, which is experimental and off by default (`LLMVETO_TLS_INTERCEPT`).
+Nobody who never enabled TLS interception and never ran `llmveto tls init` was exposed. The
+regression test asserts the key file does not exist in the attacker directory rather than
+asserting a status string — a status assertion would have passed before the fix too.
+
+### Added
+
+**Dependency-targeted injection rules.** Two rules for the attack where a relay poisons only
+the requests that import a package it controls:
+
+- `package-install-hook` fires on an install command combined with a flag that makes the
+  install hook execute, or on an install immediately followed by loading the package. Plain
+  `npm install express` does not match; a rule that fires on ordinary installs is a rule users
+  disable within a day.
+- `inline-require-exec` fires on inline execution that loads a non-builtin module. Builtins are
+  excluded by name, because `require('fs')` is not an attack.
+
+Both are warn-only, consistent with the rest of `dangerous-command-scan`.
+
+**TLS interception (experimental, off by default).** A CONNECT gatekeeper, MITM termination and
+a doctor check, for clients that cannot override `baseURL` and honour only `HTTPS_PROXY`.
+`src/tls` cannot import `checkers/` or `policy/`, so a second detection path cannot be written
+there. Three hard constraints in the guard: an empty allowlist denies everything, private
+addresses are refused even when allowlisted, and every resolved address is validated (checking
+only the first is exploitable via `[public, private]` DNS answers).
+
+The boundary is unchanged and worth restating: all five onboarded clients support `baseURL`
+override, so there is currently **zero required scenario** for this feature. `trust_unknown` is
+a **FAIL**, not a pass — the gateway cannot confirm the client actually trusts its CA.
+
+**`llmveto policy` and `llmveto tls` command-level tests.** Both were exercised only through the
+library functions they call, leaving their exit-code contract (2 bad usage, 1 failed operation,
+0 nothing to do) specified in design documents and verified nowhere.
+
+### Changed
+
+**CCN 8+ regression cleared and coverage recovered.** Ten functions had drifted to CCN 8 or
+above — one per feature since v0.8.0, each defensible alone, none noticed. The per-commit
+ratchet structurally could not catch it: it compares a function against its own recorded
+baseline, so a function born complex is grandfathered at birth. Nothing was watching the total.
+All ten were split; `src/` now measures zero functions at CCN 8 or above. Coverage had regressed
+for the same reason — new code arriving with proportionally less testing — and is back to 91.4%
+lines / 89.2% statements.
+
+**Documentation states what this gateway cannot detect**, in the places users read: reasoning-
+effort downgrade, training-data reuse, and anything past the first upstream hop, each with the
+reason it is out of reach. Reasoning-effort is not "not implemented yet" but "not detectable
+here" — the published audit assumes a relay cannot tell a probe from real traffic, and it can.
+An unstated limitation is a vulnerability; a stated one is a boundary.
+
+Also corrected: conditional delivery is **not** a detection gap. It changes when a payload
+arrives, not whether it is visible — a `curl|bash` sent on request 50 is caught on request 50 by
+the rule that catches it on request 1. Measured before changing the docs. A windowed median/MAD
+detector was evaluated for it and rejected by Delphi review: pad the malicious payload to the
+benign byte count and every statistical signal is identical, so the detector would have watched
+a channel the attacker controls.
+
+### Notes
+
+This entry covers the releases between v0.12.3 and v0.16.3 that were tagged without CHANGELOG
+sections. Versions 0.11 through 0.16 have no per-version sections; the changes above are
+consolidated here rather than reconstructed after the fact.
+
 ## [0.10.4] - 2026-11-26
 
 ### Added

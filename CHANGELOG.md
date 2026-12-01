@@ -4,6 +4,45 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.16.4] - 2026-12-01
+
+### Fixed
+
+**The gateway blocked its own security documentation, and missed six of nine credential
+files.** Two defects, one root cause, measured on this machine with the real request path.
+
+`blocked_before_forward` fired six times on a 157,600-byte request from this repository's own
+development session. The single blocking hit was not a command anyone was about to run — it was
+a comment in `dangerous-command-scan.ts` explaining how to *avoid* false positives:
+``是 `"` 且**紧邻**（`"command":"cat ~/.ssh/id_rsa"`）``.
+
+The root cause is that the projection flattens tool arguments and prose into one string, so the
+container identity — the only thing separating "the tool will run `cat ~/.ssh/id_rsa`" from
+"the prose discusses `{"command":"cat ~/.ssh/id_rsa"}`" — is gone before the checker sees it.
+`credential-file-read` then had to guess from quote shapes, and it guessed backwards: the real
+tool call passed, and the documented example was blocked. That is not a tuning problem; a text
+heuristic cannot recover a distinction that was destroyed upstream.
+
+The projection now *declares* which fragments are structured tool payloads
+(`meta.structured_spans`, `meta.structured_declared`), and the checker treats "hit inside a
+tool payload" as execution and "hit outside, with structure declared" as prose. Punctuation
+heuristics remain only for callers that declare nothing. Request projections always declare —
+including the empty case — because "there is no tool payload" and "the caller did not say" are
+different facts, and conflating them was the last link in the chain.
+
+The same review found the opposite failure. `mayHitAnyRule`, a constant-time prefilter meant to
+short-circuit the whole rule set, required one of `| $ < ( / -`. But `{"command":"cat .env"}`
+contains none of them, so the rule never executed for `.env`, `.npmrc`, `.netrc`, `.pypirc` and
+`secrets.json`: six of nine credential files were never blocked. The prefilter's own comment
+argued for dropping `.` because it "has zero exclusion power" — true for cost, and exactly why
+it cannot be dropped from a *necessary condition*. Being rare is not being unnecessary.
+
+Both regressions are pinned at two levels: unit tests for the rule, and integration tests that
+drive a real socket round trip, because the defect lived in the wiring rather than in the
+checker's own logic. The integration cases replay the incident shape (a `read` tool returning
+this checker's own source) and assert the upstream actually receives the request. Reverting
+either fix turns nine and four tests red respectively; a test that cannot fail is not evidence.
+
 ## [0.16.3] - 2026-12-01
 
 ### Fixed

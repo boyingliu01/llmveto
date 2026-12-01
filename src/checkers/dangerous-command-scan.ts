@@ -241,6 +241,38 @@ function isPrivateIpv4(hostPort: string): boolean {
   return PRIVATE_IPV4_RANGES.some((r) => r.first === a && b >= r.lo && b <= r.hi);
 }
 
+/**
+ * 结构化载荷区间（由投影层声明，见 gateway/scan-unit.ts 的 structured_spans）。
+ * `[start, end)` 是**投影文本里的真实位置**；命中 offset 落在其中即"这是工具载荷，
+ * 不是正文讨论"。
+ */
+interface StructuredSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly kind: "tool_arguments" | "tool_result";
+}
+
+function structuredSpansOf(meta: Readonly<Record<string, unknown>>): readonly StructuredSpan[] {
+  const v = meta.structured_spans;
+  if (!Array.isArray(v)) return [];
+  const out: StructuredSpan[] = [];
+  for (const s of v) {
+    if (!s || typeof s !== "object") continue;
+    const r = s as Record<string, unknown>;
+    const { start, end, kind } = r;
+    if (typeof start !== "number" || typeof end !== "number") continue;
+    if (kind !== "tool_arguments" && kind !== "tool_result") continue;
+    out.push({ start, end, kind });
+  }
+  return out;
+}
+
+/** 命中 offset 是否落在某个结构化载荷区间内；返回该区间（或 undefined）。 */
+function spanAt(spans: readonly StructuredSpan[], offset: number): StructuredSpan | undefined {
+  for (const s of spans) if (offset >= s.start && offset < s.end) return s;
+  return undefined;
+}
+
 interface RuleHit {
   readonly rule: Rule;
   readonly offsets: readonly number[];
@@ -311,12 +343,15 @@ function hasEncodedPayload(text: string, match: { readonly offset: number; reado
 /**
  * 该命中是否可上报（"讨论"不算）。
  *
- * 只有 powershell-download-exec 需要这层判断：它的 `-enc` 分支是唯一"字符串出现
- * ≠ 行为发生"的规则。`IEX(` 与 `DownloadString(` 是完整调用形态，照旧直报。
+ * 两条规则需要这层判断：
+ *   - `powershell-download-exec`：`-enc` 之后必须跟着真载荷（文档里的短示例不算）。
+ *   - `credential-file-read`：区分"要执行"与"在谈论"（见 isQuotedOrInlineCode）。
+ *     `spans` 为投影层声明的结构化载荷区间；为空表示调用方没有声明（纯 checker 调用），
+ *     此时退回标点启发式——行为与 2026-11-26 版本一致。
  */
-function isReportableHit(rule: Rule, text: string, match: { offset: number; text: string }): boolean {
+function isReportableHit(rule: Rule, text: string, match: { offset: number; text: string }, ctx: ScanContext): boolean {
   if (rule.id === "powershell-download-exec") return isRealEncodedCall(text, match);
-  if (rule.id === "credential-file-read") return isQuotedOrInlineCode(text, match);
+  if (rule.id === "credential-file-read") return isQuotedOrInlineCode(text, match, ctx);
   return true;
 }
 
@@ -368,7 +403,18 @@ function isInlineCode(text: string, offset: number): boolean {
   return ticks % 2 === 1;
 }
 
-function isQuotedOrInlineCode(text: string, match: { offset: number; text: string }): boolean {
+function isQuotedOrInlineCode(text: string, match: { offset: number; text: string }, ctx: ScanContext): boolean {
+  // ⓪ 结构判据优先（2026-12-01 事故根因修复）：投影层若声明了工具载荷区间，
+  //    命中落在其中 = 工具真的会执行它；落在区间外 = 它是正文/文档，不是执行。
+  //    这一条优先于所有基于标点的启发式——正是标点启发式把判定搞反了：
+  //    真实 tool-call 的参数经过 JSON 解析后，`"command":"cat ~/.ssh/id_rsa"`
+  //    与正文里**讨论**同一写法长得完全一样，只能靠容器身份区分。
+  const span = spanAt(ctx.spans, match.offset);
+  if (span !== undefined) return span.kind === "tool_arguments";
+  // ⓪' 调用方声明了结构信息，而命中不在任何载荷区间内 → 确定是正文。
+  //     必须在这里收口：下面的启发式面对"正文里引用 `"command":"..."` 这种写法"
+  //     一律判成执行，而这类文本恰恰是**安全工具自己的文档**（本次事故原文）。
+  if (ctx.declared) return false;
   // ① JSON 工具调用：引号紧邻字段名 → 这是执行形态，必须命中
   if (isJsonFieldValue(text, match.offset)) return true;
   // ② 句子引用 → 放行
@@ -397,16 +443,24 @@ function isQuotedOrInlineCode(text: string, match: { offset: number; text: strin
  *
  * **这条论证写错过一次**（实测：`powershell.exe -enc SQBFAFgA` 不含前五个字符，被误杀），
  * 所以这里是按"每条规则 × 每个分支"逐个核对的，不是凭直觉。
+ *
+ * **第二条错的论证（2026-12-01 实测）**：上面"不放 `.`"对 credential-file-read 是**错的**。
+ * 该规则的分支里有 `.env` / `.npmrc` / `.netrc` / `.pypirc` —— 裸点号文件名，命中时
+ * 整段文本可以既不含 `/` 也不含 `-`（`{"command":"cat .env"}` 就是）。此时预筛短路，
+ * 规则再对也永远不执行：实测 9 种凭据文件漏报 6 种。`.env` 的排除力为零论据成立，
+ * 但**不等于**可以把它从"必要条件"里删掉——必要条件漏了，代价是整类漏报。
+ * 用 `mayMatch` 的规则级预筛（`.env` 等字面量）承担排除成本，正确性优先。
  */
+const ANY_RULE_MARKERS: readonly string[] = Object.freeze([
+  "|", "$", "<", "(", "/", "-",
+  // credential-file-read 的裸点号文件名分支：`.env` / `.npmrc` / `.netrc` / `.pypirc`。
+  // 少了这一位，上述形态的凭据读取会被常数级预筛整类短路（见上方论证）。
+  ".",
+]);
+
 function mayHitAnyRule(text: string): boolean {
-  return (
-    text.includes("|") ||
-    text.includes("$") ||
-    text.includes("<") ||
-    text.includes("(") ||
-    text.includes("/") ||
-    text.includes("-")
-  );
+  for (const m of ANY_RULE_MARKERS) if (text.includes(m)) return true;
+  return false;
 }
 
 /** 文本是否可能命中该规则（常数级预筛；无 prefilter 时恒真）。 */
@@ -417,22 +471,55 @@ function mayMatch(text: string, rule: Rule): boolean {
   return false;
 }
 
+/**
+ * 判定上下文：结构化载荷区间只对**原文投影**（index 0）有效——decoded 投影长度口径不同，
+ * 其 offset 与原文不可比（与 offsetsFor 同一纪律）。
+ */
+interface ScanContext {
+  readonly spans: readonly StructuredSpan[];
+  /**
+   * 调用方是否声明了结构信息。true 时"不在任何载荷区间内"是**确定性**结论
+   * （该片段确属正文），不再退回标点启发式；false 表示无从得知，保持历史行为。
+   */
+  readonly declared: boolean;
+}
+
+/** 原文投影（index 0）的结构化区间；其余投影不适用。 */
+function spansForProjection(ctx: ScanContext, i: number): readonly StructuredSpan[] {
+  return i === 0 ? ctx.spans : [];
+}
+
+/**
+ * 某份投影上的判定上下文。
+ *
+ * `declared`（"调用方知道哪些片段是工具载荷"）是**整次扫描**的属性，不是单份投影的：
+ * decoded 投影只是同一段文本的另一种写法，它同样不含工具载荷。若在这里把 declared
+ * 打成 false，decoded 投影就会退回标点启发式——实测正是这样让源码注释里的文档示例
+ * 二次命中并阻断整条请求。
+ *
+ * spans 仍只对原文投影有效：decoded 的 offset 与原文不可比（与 offsetsFor 同一纪律），
+ * 但对"已声明且方向为正文"的情形，缺 spans 不影响结论（不在载荷内 → 正文）。
+ */
+function reportableContextFor(ctx: ScanContext, i: number): ScanContext {
+  return { spans: spansForProjection(ctx, i), declared: ctx.declared };
+}
+
 /** 单条规则跨全部投影的命中。 */
-function hitsForRule(texts: readonly string[], rule: Rule, withOffsets: boolean): readonly RuleHit[] {
+function hitsForRule(texts: readonly string[], rule: Rule, withOffsets: boolean, ctx: ScanContext): readonly RuleHit[] {
   return texts.flatMap((text, i) => (mayHitAnyRule(text) && mayMatch(text, rule) ?
     scanOne(text, rule)
       // "讨论规则"不算命中：只有 powershell-download-exec 的 `-enc` 分支需要这层判断。
-      .filter((m) => isReportableHit(rule, text, m))
-      .map((m) => ({ rule, offsets: offsetsFor(i, withOffsets, m.offset), text: m.text }))
+      .filter((m) => isReportableHit(rule, text, m, reportableContextFor(ctx, i)))
+      .map((m) => ({ rule, offsets: offsetsFor(i, withOffsets, m.offset), text: m.text, ...(spanAt(spansForProjection(ctx, i), m.offset) !== undefined ? { structured: true } : {}) }))
       : []),
   );
 }
 
-function scanTextsWithText(texts: readonly string[], withOffsets: boolean): readonly RuleHit[] {
-  const ruleHits = RULES.flatMap((rule) => hitsForRule(texts, rule, withOffsets));
+function scanTextsWithText(texts: readonly string[], withOffsets: boolean, ctx: ScanContext): readonly RuleHit[] {
+  const ruleHits = RULES.flatMap((rule) => hitsForRule(texts, rule, withOffsets, ctx));
   const downloadHits = texts.flatMap((text, i) =>
     mayHitAnyRule(text)
-      ? scanDownloadThenExecute(text).map((m) => ({ rule: DOWNLOAD_RULE, offsets: offsetsFor(i, withOffsets, m.offset), text: m.text }))
+      ? scanDownloadThenExecute(text).map((m) => ({ rule: DOWNLOAD_RULE, offsets: offsetsFor(i, withOffsets, m.offset), text: m.text, ...(spanAt(spansForProjection(ctx, i), m.offset) !== undefined ? { structured: true } : {}) }))
       : [],
   );
   return [...ruleHits, ...downloadHits];
@@ -488,8 +575,8 @@ function applyDedup(hits: readonly (RuleHit & { readonly text: string })[], dedu
 }
 
 /** 流式/非流式共用的纯文本判定（无 offsets 语义时传 false）。 */
-function checkTexts(texts: readonly string[], withOffsets: boolean, dedup?: DangerousCommandDedup): CheckerResult {
-  const findings = toFindings(applyDedup(scanTextsWithText(texts, withOffsets), dedup));
+function checkTexts(texts: readonly string[], withOffsets: boolean, ctx: ScanContext, dedup?: DangerousCommandDedup): CheckerResult {
+  const findings = toFindings(applyDedup(scanTextsWithText(texts, withOffsets, ctx), dedup));
   return findings.length === 0
     ? { verdict: "clean", evidence: [] }
     : { verdict: "finding", evidence: findings };
@@ -501,15 +588,20 @@ function primaryProjection(unit: ScanUnit): string {
   return texts[texts.length - 1]!;
 }
 
+/** 扫描单元的判定上下文：只有原文投影的结构化区间可用（decoded 投影 offset 不可比）。 */
+function contextOf(unit: ScanUnit): ScanContext {
+  return { spans: structuredSpansOf(unit.meta), declared: unit.meta.structured_declared === true };
+}
+
 export const checkDangerousCommandNonStream: NonStreamChecker = (unit) =>
-  checkTexts(scanTexts(unit), true);
+  checkTexts(scanTexts(unit), true, contextOf(unit));
 
 /**
  * 修复卡（0.6.0）：同一请求的请求侧与响应侧共用一份去重状态时，响应里复述请求中的同一命令
  * 不再二次告警。可选参数——不传时行为与 0.5.2 完全相同（纯函数契约不变）。
  */
 export function checkDangerousCommandWithDedup(unit: ScanUnit, dedup: DangerousCommandDedup): CheckerResult {
-  return checkTexts(scanTexts(unit), true, dedup);
+  return checkTexts(scanTexts(unit), true, contextOf(unit), dedup);
 }
 
 export const checkDangerousCommandStream: StreamChecker = (window, chunk) => {
@@ -523,7 +615,8 @@ export const checkDangerousCommandStream: StreamChecker = (window, chunk) => {
     extra: { ...window.extra, [ACC_KEY]: acc },
   } as const;
   // 流式窗口的偏移以累积尾部为基准、不代表整段响应，故不报 offsets。
-  return [checkTexts([acc], false), next] as const;
+  // 流式累积的是有界尾部，其 offset 与整段响应不可比 → 不适用结构化区间。
+  return [checkTexts([acc], false, { spans: [], declared: false }), next] as const;
 };
 
 export const DANGEROUS_COMMAND_SCAN_SPEC = {

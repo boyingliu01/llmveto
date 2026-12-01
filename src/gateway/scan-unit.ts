@@ -1,5 +1,5 @@
 import type { ScanUnit, Transport } from "../shared/types.ts";
-import type { WireFormat } from "./protocols/types.ts";
+import type { Projection, WireFormat, WireProtocol } from "./protocols/types.ts";
 import { protocolFor } from "./protocols/table.ts";
 import { exceedsWindowOverflowLimit } from "./window-store.ts";
 
@@ -190,20 +190,69 @@ function collectDeclaredMeta(tools: readonly unknown[], meta: Record<string, unk
   if (Object.keys(declared.declared_required).length > 0) meta.declared_required = declared.declared_required;
 }
 
-/** 请求体文本投影：messages → system → tools(JSON) → 非认证 extra_headers。 */
-function collectRequestBodyParts(parsed: Record<string, unknown>, meta: Record<string, unknown>): string[] {
-  const parts: string[] = [];
+/** 展平收集结果：片段 + 其中属于工具结果的片段下标 + 工具参数片段下标。 */
+interface FlatParts {
+  readonly parts: string[];
+  readonly resultIndices: number[];
+  readonly argIndices: number[];
+}
+
+/**
+ * 请求体展平投影：messages → system → tools(JSON) → 非认证 extra_headers，
+ * 额外记录每个片段**来自哪个容器**（tool 结果 / 工具参数）。
+ *
+ * 片段产出顺序与内容必须与重构前逐字节一致——tests/unit/gateway/scan-unit.test.ts
+ * 与 protocols 的快照钉住这一点，新增的只有旁边记录的下标。
+ */
+function collectFlatRequestParts(parsed: Record<string, unknown>, meta: Record<string, unknown>): FlatParts {
+  const acc: FlatParts = { parts: [], resultIndices: [], argIndices: [] };
   const msgs = parsed.messages;
-  if (Array.isArray(msgs)) {
-    for (const m of msgs) collectMessageParts(m, parts);
-  }
+  if (Array.isArray(msgs)) for (const m of msgs) collectOneFlatMessage(m, acc);
+  appendFlatTail(parsed, acc.parts, meta);
+  return acc;
+}
+
+/** 单条消息的展平片段 + 容器归类（tool 角色整段记为工具结果；arguments 记为工具载荷）。 */
+function collectOneFlatMessage(m: unknown, acc: FlatParts): void {
+  const before = acc.parts.length;
+  collectMessageParts(m, acc.parts);
+  if (!isRecord(m)) return;
+  if (m.role === "tool") for (let i = before; i < acc.parts.length; i++) acc.resultIndices.push(i);
+  collectArgIndices(m, acc.parts, before, acc.argIndices);
+}
+
+/** messages 之后的固定尾巴：system 正文、tools 声明面（JSON 文本）、非认证 extra_headers。 */
+function appendFlatTail(parsed: Record<string, unknown>, parts: string[], meta: Record<string, unknown>): void {
   if (typeof parsed.system === "string") parts.push(parsed.system);
   if (Array.isArray(parsed.tools)) {
     parts.push(JSON.stringify(parsed.tools));
     collectDeclaredMeta(parsed.tools, meta);
   }
   collectExtraHeaderParts(parsed, parts);
-  return parts;
+}
+
+/** 一条消息里 tool_calls/function_call 的 arguments 片段下标（工具名片段不算载荷）。 */
+function collectArgIndices(m: Record<string, unknown>, parts: readonly string[], before: number, out: number[]): void {
+  for (const tc of toolCallObjectsOf(m)) {
+    const text = argumentsTextOf(tc);
+    if (text === undefined) continue;
+    // 片段即内容本身：从本消息新增的那一段里按值定位（collectMessageParts 的产出顺序固定）。
+    for (let i = before; i < parts.length; i++) if (parts[i] === text) { out.push(i); break; }
+  }
+}
+
+/** 一条消息里的工具调用对象（tool_calls 数组 + legacy function_call）。 */
+function toolCallObjectsOf(m: Record<string, unknown>): readonly unknown[] {
+  const out: unknown[] = Array.isArray(m.tool_calls) ? m.tool_calls : [];
+  return m.function_call !== undefined ? [...out, m.function_call] : out;
+}
+
+/** 工具调用的 arguments 文本（协议规定为字符串；对象形态按 JSON.stringify 入投影）；无则 undefined。 */
+function argumentsTextOf(tc: unknown): string | undefined {
+  if (!isRecord(tc)) return undefined;
+  const args = (isRecord(tc.function) ? tc.function : tc).arguments;
+  if (typeof args === "string") return args;
+  return args && typeof args === "object" ? JSON.stringify(args) : undefined;
 }
 
 /**
@@ -221,23 +270,98 @@ interface ProtocolProjection {
   readonly text: string;
   readonly derived: boolean;
   readonly format: WireFormat;
+  /** 结构化工具载荷片段（见 protocols/types.ts 的 StructuredPayload）。 */
+  readonly structured: readonly { readonly partIndex: number; readonly kind: "tool_arguments" | "tool_result"; readonly toolName?: string }[];
+  /** 片段拼接用的分隔符长度基准（`join("\n")` 每段 +1 字节）。 */
+  readonly parts: readonly string[];
+}
+
+/** 按方向/传输形态选择投影器并投影（纯分派，不含结果整形）。 */
+function projectWith(proto: WireProtocol, direction: "request" | "response", parsed: Record<string, unknown>, transport: Transport, requestedModel: string | null): Projection {
+  if (direction === "request") return proto.projectRequest(parsed);
+  return transport === "stream" ? proto.projectFrame(parsed) : proto.projectResponse(parsed, requestedModel);
 }
 
 function projectVia(direction: "request" | "response", parsed: Record<string, unknown>, format: WireFormat | undefined, transport: Transport, requestedModel: string | null): ProtocolProjection | null {
   const proto = format === undefined ? undefined : protocolFor(format);
   if (proto === undefined) return null;
-  const p = direction === "request" ? proto.projectRequest(parsed) : transport === "stream" ? proto.projectFrame(parsed) : proto.projectResponse(parsed, requestedModel);
-  return { text: p.parts.join("\n"), derived: p.derived, format: format as WireFormat };
+  const p = projectWith(proto, direction, parsed, transport, requestedModel);
+  return { text: p.parts.join("\n"), derived: p.derived, format: format as WireFormat, structured: p.structured ?? [], parts: p.parts };
+}
+
+/**
+ * 把结构化载荷的**字符区间**写进 meta（2026-12-01 事故根因修复的第二半）。
+ *
+ * 为什么要换算成区间而不是直接传片段下标：下游拿到的是一个拼接后的字符串，
+ * `parts[3]` 在拼接后的文本里没有直接对应位置。这里按 `join("\n")` 的同一口径
+ * 累计偏移，产出的 `[start, end)` 就是**投影文本里的真实位置**，checker 用命中
+ * offset 二分即可判定"这一处命中落在工具参数里，还是落在正文里"。
+ *
+ * 区间为空时不写该键：缺席 = 本次没有工具载荷，而不是"没有声明"。
+ */
+function markStructuredMeta(meta: Record<string, unknown>, p: ProtocolProjection): void {
+  if (p.structured.length === 0) return;
+  const starts: number[] = [];
+  let cursor = 0;
+  for (const part of p.parts) {
+    starts.push(cursor);
+    cursor += part.length + 1; // join("\n")
+  }
+  const spans = p.structured
+    .map((s) => {
+      const start = starts[s.partIndex];
+      const part = p.parts[s.partIndex];
+      if (start === undefined || part === undefined) return null;
+      return { start, end: start + part.length, kind: s.kind, ...(s.toolName !== undefined ? { toolName: s.toolName } : {}) };
+    })
+    .filter((x): x is { start: number; end: number; kind: "tool_arguments" | "tool_result"; toolName?: string } => x !== null);
+  // 声明了结构信息就写出该键（含空数组）：「没有工具载荷」是确定性结论，
+  // 与「调用方不知道」必须可区分（见 markRequestStructureDeclared）。
+  if (meta.structured_declared === true || spans.length > 0) meta.structured_spans = spans;
 }
 
 /** 协议投影的分派结果落 meta（wire_format / derived_text）。 */
 function markProtocolMeta(meta: Record<string, unknown>, p: ProtocolProjection): void {
   meta.wire_format = p.format;
   if (p.derived) meta.derived_text = true;
+  markStructuredMeta(meta, p);
 }
 
-/** 请求侧文本：协议投影优先；否则沿用既有 Chat 展平（含声明面收集）。 */
+/** 展平结果的片段下标 → 投影文本里的字符区间（与 join("\n") 同口径）。 */
+function markFlatResultSpans(flat: FlatParts, meta: Record<string, unknown>): void {
+  // 不因"没有载荷"提前返回：空数组是有效声明（见 markRequestStructureDeclared）。
+  const starts: number[] = [];
+  let cursor = 0;
+  for (const part of flat.parts) {
+    starts.push(cursor);
+    cursor += part.length + 1;
+  }
+  const spans: { start: number; end: number; kind: "tool_arguments" | "tool_result" }[] = [];
+  for (const i of flat.resultIndices) {
+    const s = starts[i];
+    const p = flat.parts[i];
+    if (s !== undefined && p !== undefined) spans.push({ start: s, end: s + p.length, kind: "tool_result" });
+  }
+  for (const i of flat.argIndices) {
+    const s = starts[i];
+    const p = flat.parts[i];
+    if (s !== undefined && p !== undefined) spans.push({ start: s, end: s + p.length, kind: "tool_arguments" });
+  }
+  // 声明了结构信息就写出该键（含空数组）：「没有工具载荷」是确定性结论，
+  // 与「调用方不知道」必须可区分（见 markRequestStructureDeclared）。
+  if (meta.structured_declared === true || spans.length > 0) meta.structured_spans = spans;
+}
+
+/**
+ * 请求侧文本：协议投影优先；否则沿用既有 Chat 展平（含声明面收集）。
+ *
+ * 两条路径都必须声明结构化载荷（2026-12-01 事故根因修复）：协议投影器已在
+ * projectRequest 里声明，展平路径在这里补 `tool_result` 声明。少补这一处，
+ * "识别到协议格式"与"没识别到"两种情形会得到相反的判定——正是本项目
+ * 反复出现的"接线只接了一半"形态。
+ */
 function requestTextFor(parsed: Record<string, unknown>, meta: Record<string, unknown>, proto?: { readonly format: WireFormat }): string {
+  markRequestStructureDeclared(meta);
   const direct = projectVia("request", parsed, proto?.format, "non-stream", null);
   if (direct !== null) {
     markProtocolMeta(meta, direct);
@@ -246,7 +370,23 @@ function requestTextFor(parsed: Record<string, unknown>, meta: Record<string, un
     return direct.text;
   }
   // messages 展平为 text；extra_headers 里的 auth 头跳过（AC-VETO-002-06）
-  return collectRequestBodyParts(parsed, meta).join("\n");
+  const flat = collectFlatRequestParts(parsed, meta);
+  markFlatResultSpans(flat, meta);
+  return flat.parts.join("\n");
+}
+
+/**
+ * 声明"请求侧已具备结构信息"。
+ *
+ * 为什么必须有这一位（2026-12-01 事故的最后一环）：「没有工具载荷」与「调用方没声明」
+ * 是两件不同的事。若用 `structured_spans` 缺席来同时表达两者，正文里的讨论文本就
+ * 会退回到标点启发式——而那正是造成事故的反向判定。请求侧投影**一定**知道哪些片段
+ * 是工具参数，所以这里无条件声明，并把"没有载荷"编码成空数组。
+ *
+ * 响应侧不声明该位：响应片段（模型正文）本就不是工具载荷，缺省语义即可。
+ */
+function markRequestStructureDeclared(meta: Record<string, unknown>): void {
+  meta.structured_declared = true;
 }
 
 /** 请求侧：把 body JSON 展平为 text 投影 + meta。 */

@@ -29,6 +29,24 @@ exports[`SL-01 Chat 对照基线（REQ-V2bA-04a） > 请求投影的快照（改
       "shell",
     ],
     "model_requested": "gpt-4o",
+    "structured_declared": true,
+    "structured_spans": [
+      {
+        "end": 64,
+        "kind": "tool_result",
+        "start": 51,
+      },
+      {
+        "end": 50,
+        "kind": "tool_arguments",
+        "start": 30,
+      },
+      {
+        "end": 92,
+        "kind": "tool_arguments",
+        "start": 72,
+      },
+    ],
   },
   "text": "SYS-PROBE
 USER-PROBE

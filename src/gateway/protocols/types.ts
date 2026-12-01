@@ -40,6 +40,28 @@ export interface CoverageSpec {
   readonly responsePayloadPaths: readonly string[];
 }
 
+/**
+ * 结构化载荷片段：**工具调用的参数字符串**，不是任何一段普通正文。
+ *
+ * 立此类型的理由（2026-12-01 实测事故）：投影把 `messages[].tool_calls[].function.arguments`
+ * 与正文平铺成同一个字符串后，"工具真的要执行 `cat ~/.ssh/id_rsa`"和"正文在讨论
+ * `{"command":"cat ~/.ssh/id_rsa"}` 这个写法"在扫描面里长得一模一样——两者的区别
+ * 本来由**容器身份**承载，压平后就丢了。checker 只能靠引号形态猜，而引号形态
+ * 在两种情形下都可能出现，于是判反：真实调用被放过、文档示例被拦死。
+ *
+ * 因此投影必须**声明**片段的来源身份，而不是让下游从文本里反推。
+ *
+ * 不单独导出（内联进 Projection），避免把本模块的导出数推过 many-exports 阈值。
+ */
+interface StructuredPayload {
+  /** 该片段在投影拼接顺序中的下标（与 parts 下标一致，便于下游建立片段边界）。 */
+  readonly partIndex: number;
+  /** 载荷种类：工具调用的参数 / 工具结果正文。 */
+  readonly kind: "tool_arguments" | "tool_result";
+  /** 工具名（协议提供时有值）。 */
+  readonly toolName?: string;
+}
+
 /** 投影结果：文本片段 + 派生标记 + 覆盖上报。 */
 export interface Projection {
   /** 交给 checker 的文本片段（调用方用既有分隔符拼接）。 */
@@ -53,6 +75,11 @@ export interface Projection {
   readonly handled: readonly string[];
   /** 原始 body 中**存在**的已知载荷路径（由调用方用 CoverageSpec 求得后回填）。 */
   readonly present: readonly string[];
+  /**
+   * 其中属于**结构化工具载荷**的片段。缺席 = 本次投影未识别到任何工具载荷
+   * （不是"没有载荷"，而是"调用方没有声明"——下游不得据此推断"这是正文"）。
+   */
+  readonly structured?: readonly StructuredPayload[];
 }
 
 /** 方向：请求侧 / 响应侧。 */

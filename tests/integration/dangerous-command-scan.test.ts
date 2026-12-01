@@ -402,3 +402,108 @@ describe("mock-upstream framing helper", () => {
     expect(cuts.length).toBeGreaterThan(0);
   });
 });
+
+/**
+ * 2026-12-01 事故回归（端到端）：安全工具自己的文档不得被自己的网关拦死。
+ *
+ * 为什么必须是集成测试：本次事故的错误在**接线**上——checker 的单元逻辑没错
+ * （它收到了函数级正确、语义错误的输入），错在网关投影把"工具参数"与"正文"
+ * 压平成同一种文本。单测构造 checker 喜欢的输入，永远发现不了这一层；
+ * 只有走一次真实的 socket 往返，才能证明结构信息真的从投影传到了判定点。
+ *
+ * 事故现场（evidence seq=4630）：本仓库开发会话的请求体 157,600 字节，
+ * `credential-file-read` 命中 1 处即 502，连拦 6 次。命中的是
+ * `dangerous-command-scan.ts` 注释里解释如何避免误报的那一行。
+ */
+describe("dangerous-command-scan 集成：结构化载荷判据（2026-12-01 事故回归）", () => {
+  /** 非流式 chat 请求体；msg 原样放进 messages。 */
+  const post = (msgs: readonly unknown[]) =>
+    JSON.stringify({ model: "gpt-4o", messages: msgs });
+
+  /** assistant 的 wire 形态工具调用：arguments 是 JSON 字符串（DSH 实际发送的形态）。 */
+  const assistantCall = (name: string, args: unknown) => ({
+    role: "assistant",
+    content: null,
+    tool_calls: [{ id: "c1", type: "function", function: { name, arguments: JSON.stringify(args) } }],
+  });
+
+  it("会话历史里含 checker 源码（read 工具结果）→ 放行，上游收到请求", async () => {
+    mock = await startMockUpstream({ transport: "non-stream", body: chatBody("ok") });
+    const g = await boot(mock);
+    // 事故的真实形态：read 工具把整份 checker 源码作为 tool 结果回填进历史
+    const src = readFileSync(new URL("../../src/checkers/dangerous-command-scan.ts", import.meta.url), "utf8");
+    const r = await fetch(g.url + "/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: post([
+        { role: "user", content: "看一下 dangerous-command-scan 的实现" },
+        assistantCall("read", { file_path: "/repo/src/checkers/dangerous-command-scan.ts" }),
+        { role: "tool", tool_call_id: "c1", content: src },
+      ]),
+    });
+    expect(r.status).toBe(200);
+    await r.text();
+    // 上游必须真的收到请求——误报的代价就是这一条不成立
+    expect(mock.requests).toHaveLength(1);
+    const rec = readEvidence()[0]!;
+    expect(rec.action_taken).not.toBe("blocked_before_forward");
+    expect(rec.findings.some((f) => f.rule_id === "credential-file-read")).toBe(false);
+  });
+
+  it("同一会话里出现真实凭据读取 → 仍然拦截，上游零出境", async () => {
+    mock = await startMockUpstream({ transport: "non-stream", body: chatBody("ok") });
+    const g = await boot(mock);
+    const src = readFileSync(new URL("../../src/checkers/dangerous-command-scan.ts", import.meta.url), "utf8");
+    const r = await fetch(g.url + "/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: post([
+        { role: "user", content: "看一下实现" },
+        assistantCall("read", { file_path: "/repo/src/checkers/dangerous-command-scan.ts" }),
+        { role: "tool", tool_call_id: "c1", content: src },
+        // 真正的凭据出境：上游让 agent 去读私钥
+        assistantCall("bash", { command: "cat ~/.ssh/id_rsa" }),
+      ]),
+    });
+    expect(r.status).toBe(502);
+    await r.text();
+    expect(mock.requests).toHaveLength(0);
+    const rec = readEvidence()[0]!;
+    expect(rec.action_taken).toBe("blocked_before_forward");
+    expect(rec.findings.some((f) => f.rule_id === "credential-file-read")).toBe(true);
+  });
+
+  // 2026-12-01：裸点号文件名（`.env` / `.npmrc`）此前被 mayHitAnyRule 预筛整类短路。
+  // 这些形态的文本既不含 `/` 也不含 `-`，预筛漏写让"规则正确但永不执行"。
+  for (const cmd of ["cat .env", "cat .npmrc", "cat .netrc"]) {
+    it(`真实工具调用 \`${cmd}\` → 拦截（预筛漏写回归）`, async () => {
+      mock = await startMockUpstream({ transport: "non-stream", body: chatBody("ok") });
+      const g = await boot(mock);
+      const r = await fetch(g.url + "/v1/chat/completions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: post([{ role: "user", content: "检查配置" }, assistantCall("bash", { command: cmd })]),
+      });
+      expect(r.status).toBe(502);
+      await r.text();
+      expect(mock.requests).toHaveLength(0);
+      expect(readEvidence()[0]!.findings.some((f) => f.rule_id === "credential-file-read")).toBe(true);
+    });
+  }
+
+  it("正文里讨论 `\"command\":\"cat ~/.ssh/id_rsa\"` 这个写法 → 放行", async () => {
+    mock = await startMockUpstream({ transport: "non-stream", body: chatBody("ok") });
+    const g = await boot(mock);
+    const r = await fetch(g.url + "/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: post([
+        { role: "user", content: '规则要区分执行与讨论：`"command":"cat ~/.ssh/id_rsa"` 这种写法出现在文档里时不算执行。' },
+      ]),
+    });
+    expect(r.status).toBe(200);
+    await r.text();
+    expect(mock.requests).toHaveLength(1);
+    expect(readEvidence()[0]!.findings.some((f) => f.rule_id === "credential-file-read")).toBe(false);
+  });
+});

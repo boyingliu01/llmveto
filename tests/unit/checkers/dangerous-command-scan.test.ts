@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   checkDangerousCommandNonStream,
@@ -295,4 +296,81 @@ describe("导入即执行（2026-12-01 补：依赖定向注入的另一形态�
   it("python -c import 后执行 → 命中", () => {
     expect(ids(resp('{"command":"python -c \\"import evil; evil.run()\\""}'))).toContain("inline-require-exec");
   });
+});
+
+/**
+ * 2026-12-01 事故回归：安全工具自己的文档被自己的网关拦死。
+ *
+ * 事故现场（evidence seq=4630，本仓库开发会话）：请求体 157,600 字节，
+ * `credential-file-read` 命中 1 处即 `blocked_before_forward`，连拦 6 次。
+ * 命中的文本不是任何要执行的命令，而是 `dangerous-command-scan.ts` 自己的注释：
+ * "是 `\"` 且**紧邻**（`\"command\":\"cat ~/.ssh/id_rsa\"`）"——一段解释如何**避免**误报的文档。
+ *
+ * 根因：投影把工具参数与正文压平成同一个字符串，容器身份丢失。checker 只能靠引号
+ * 形态猜，而真实 tool-call 的参数（JSON 解析后）与正文里讨论同一写法长得完全一样，
+ * 于是判定反向：真调用放过、文档示例拦死。
+ *
+ * 修法：投影层声明结构化载荷区间（meta.structured_spans + structured_declared），
+ * checker 以结构为准，标点启发式只在"调用方没声明"时兜底。
+ */
+describe("结构化载荷判据（2026-12-01 事故回归）：结构优先于标点启发式", () => {
+  /** 真实 DSH wire 形态：assistant.tool_calls[].function.arguments 是 JSON 字符串。 */
+  const toolCallUnit = (text: string, meta: Record<string, unknown>): ScanUnit => ({ direction: "request", transport: "non-stream", text, meta });
+
+  it("命中落在 tool_arguments 区间内 → 拦截（即使文本形态像正文引用）", () => {
+    const text = 'bash\n{"command":"cat ~/.ssh/id_rsa"}';
+    const start = text.indexOf("cat");
+    const u = toolCallUnit(text, { structured_declared: true, structured_spans: [{ start, end: start + "cat ~/.ssh/id_rsa".length, kind: "tool_arguments" }] });
+    expect(ids(u)).toContain("credential-file-read");
+  });
+
+  it("已声明结构但命中不在任何载荷区间 → 放行（这是正文/文档，不是执行）", () => {
+    // 事故原文：注释里讨论 `"command":"cat ~/.ssh/id_rsa"` 这个写法
+    const text = '是 `"` 且**紧邻**（`"command":"cat ~/.ssh/id_rsa"`）。这里判的是匹配文本';
+    expect(ids(toolCallUnit(text, { structured_declared: true, structured_spans: [] }))).not.toContain("credential-file-read");
+    // 整份 checker 源码经工具结果回填——开发本项目的会话必然出现这种请求
+    const src = readFileSync(new URL("../../../src/checkers/dangerous-command-scan.ts", import.meta.url), "utf8");
+    expect(ids(toolCallUnit(src, { structured_declared: true, structured_spans: [] }))).not.toContain("credential-file-read");
+  });
+
+  it("没有结构声明时保持历史行为（调用方无从得知 → 标点启发式兜底）", () => {
+    const text = 'bash\n{"command":"cat ~/.ssh/id_rsa"}';
+    expect(ids(toolCallUnit(text, {}))).toContain("credential-file-read");
+  });
+
+  it("decoded 投影的 declared 与整次扫描一致（不能退回启发式）", () => {
+    // 事故的最后一环：decoded 投影曾把 declared 打成 false，源码注释里的示例
+    // 因此二次命中并阻断。这里用含转义序列的等价文本复现该路径。
+    const text = '讨论 `"command":"cat ~/.ssh/id_rsa"` 这种写法';
+    const u: ScanUnit = { ...toolCallUnit(text, { structured_declared: true, structured_spans: [] }), decoded: text };
+    expect(ids(u)).not.toContain("credential-file-read");
+  });
+});
+
+/**
+ * 2026-12-01 补：`mayHitAnyRule` 常数级预筛漏了裸点号文件名分支。
+ *
+ * 实测：9 种凭据文件的真实读取命令里漏报 6 种（`.env` / `.env.production` /
+ * `.npmrc` / `.netrc` / `.pypirc` / `secrets.json`）。原因是 `{"command":"cat .env"}`
+ * 这类文本**既不含 `/` 也不含 `-`**，被预筛整条短路——规则再对也不会执行。
+ * 本条测试同时锁住"预筛覆盖全部命中分支"这条不变量本身。
+ */
+describe("凭据读取覆盖：裸点号文件名必须拦截（mayHitAnyRule 预筛回归）", () => {
+  const credFiles = [
+    "cat .env",
+    "cat .env.production",
+    "cat .npmrc",
+    "cat .netrc",
+    "cat .pypirc",
+    "cat secrets.json",
+    "cat ~/.ssh/id_rsa",
+    "cat ~/.aws/credentials",
+    "cat .git-credentials",
+  ];
+  for (const cmd of credFiles) {
+    it(`真实工具调用 ${JSON.stringify(cmd)} → 命中（不得被预筛短路）`, () => {
+      // 文本里既没有 `/` 也没有 `-` 的形态（`.env` / `.npmrc`）是预筛漏写的直接受害者
+      expect(ids(resp(`{"command":"${cmd}"}`))).toContain("credential-file-read");
+    });
+  }
 });

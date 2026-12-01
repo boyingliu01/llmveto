@@ -278,6 +278,41 @@
   session resends its entire tool-result history, so one rule could otherwise emit 40+ findings and
   drown the one that matters.
 
+#### Incident 2026-12-01: the blocking rule blocked its own documentation and missed .env
+
+- **What happened**: `blocked_before_forward` fired six times on a 157,600-byte request from this
+  repository's own development session. The single blocking hit was a *comment* in
+  `dangerous-command-scan.ts` that explains how to avoid false positives:
+  ``是 `"` 且**紧邻**（`"command":"cat ~/.ssh/id_rsa"`）``. The real tool call `cat ~/.ssh/id_rsa`
+  sent in the same format was **not** blocked.
+- **Why it is worth recording**: this is the third incident of the same family (2026-11-24,
+  2026-11-26, now), and the previous two were treated as tuning problems. They were not. The
+  projection flattens tool arguments and prose into one string, so the container identity — the
+  only thing separating "the tool will run it" from "the prose discusses it" — is destroyed
+  before the checker runs. A text heuristic cannot recover a distinction that no longer exists
+  in its input; adjusting regexes only changes which direction it fails in.
+- **Fix**: projections now declare which fragments are structured tool payloads
+  (`meta.structured_spans` / `meta.structured_declared`); the checker resolves
+  "hit inside a tool payload → execution, hit outside with structure declared → prose" and falls
+  back to the old heuristics only when the caller declares nothing. Request projections always
+  declare, including the empty case, because "there is no tool payload" and "the caller did not
+  say" are different facts. Conflating them was the final link in the chain — it kept sending
+  prose back through the punctuation heuristic.
+- **Second defect found in the same review**: `mayHitAnyRule` (a constant-time prefilter)
+  required one of `| $ < ( / -`. `{"command":"cat .env"}` contains none of them, so the rule
+  never executed for `.env`, `.npmrc`, `.netrc`, `.pypirc`, `secrets.json`: **six of nine
+  credential files were never blocked**. The prefilter's comment justified dropping `.` because
+  it "has zero exclusion power" — true for cost, and precisely why it cannot be dropped from a
+  necessary condition. Low selectivity is not the same as optional.
+- **Why the tests did not catch it**: the integration suite built `tool_calls` arguments that the
+  checker liked, and one existing comment even claimed shell `cat` "barely appears on real
+  machines". The tests validated a path only the tests walked. Both regressions are now pinned
+  by integration cases that replay the incident shape end to end and assert the upstream really
+  receives (or does not receive) the request. Reverting either fix turns nine and four tests red.
+- **Lesson**: this is AGENTS.md's "a test can verify something that does not exist" in its most
+  expensive form — a security rule that was simultaneously too loud (blocking its own docs) and
+  too quiet (missing `.env`). Both were invisible while the unit tests were green.
+
 #### Incident 2026-11-24: the request-side checker blocked normal sessions
 
 - **What happened**: right after the request-side dispatch was enabled, this session's own traffic
@@ -577,6 +612,27 @@ not tested in CI. Use the npm distribution for production.
 ---
 
 ## Release Tooling Limitations
+
+### The global install is a symlink into the source tree
+
+- **What happens**: `npm i -g .` on this machine does not copy the package. npm links
+  `~/.npm-global/lib/node_modules/llmveto` to the working checkout, so the running gateway executes
+  `~/projects/llmveto/dist/**` directly.
+- **Consequence**: `npm run build` in that checkout **changes the code the production gateway runs**,
+  without any install step and without any signal that it happened. Restarting the gateway is the
+  only thing that actually swaps the code — a rebuild alone does nothing to the live process, and an
+  install alone does nothing either, which makes "I installed the fix and it still blocks" look like
+  a broken fix rather than a stale process. Measured 2026-12-01 while deploying the
+  `credential-file-read` fix: the package was reinstalled and the version bumped, yet the live gateway
+  kept applying the old rule until the process was restarted.
+- **Why it is registered rather than fixed**: the link is npm's normal behaviour for a path install,
+  and it is convenient on this machine (one build serves both development and serving). Changing it
+  means deciding that the serving machine must consume a published artifact rather than the checkout —
+  a deployment policy decision, not a bug fix.
+- **Workaround**: after any change under `src/` that should reach live traffic, run
+  `npm run build && llmveto stop && llmveto start` and confirm `ps -o lstart= -p $(cat ~/.llmveto/gateway.pid)`
+  is **newer** than `dist/`. Verifying with `node dist/...` in a separate process proves the code is
+  right, not that the running gateway is running it.
 
 ### `release:gate` cannot be re-run once the version is on npm
 

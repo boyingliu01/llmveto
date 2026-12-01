@@ -48,7 +48,13 @@ function fnOf(tc: Record<string, unknown>): Record<string, unknown> | null {
   return fn && typeof fn === "object" ? (fn as Record<string, unknown>) : null;
 }
 
-/** pushArguments 的三值结果 → 本函数的二值契约。 */
+/** 一次投影累积的状态：片段、派生标记、handled、结构化载荷声明。 */
+interface ProjectionAcc {
+  readonly parts: string[];
+  readonly handled: Set<string>;
+  readonly structured: { partIndex: number; kind: "tool_arguments" | "tool_result"; toolName?: string }[];
+  derived: boolean;
+}
 function derivedOf(result: "derived" | "verbatim" | "none"): "derived" | "none" {
   if (result === "derived") return "derived";
   return "none";
@@ -65,29 +71,43 @@ function pushToolNames(t: Record<string, unknown>, payload: Record<string, unkno
   if (payload !== t && typeof payload.name === "string") out.push(payload.name);
 }
 
-function collectToolCall(tc: unknown, out: string[]): "derived" | "none" {
+function collectToolCall(tc: unknown, out: string[], acc?: ProjectionAcc): "derived" | "none" {
   if (!tc || typeof tc !== "object") return "none";
   const t = tc as Record<string, unknown>;
   const payload = payloadOf(t);
   pushToolNames(t, payload, out);
-  return derivedOf(pushArguments(payload.arguments, out));
+  const result = pushArguments(payload.arguments, out);
+  markStructured(out, result, payload, acc);
+  return derivedOf(result);
+}
+
+/**
+ * arguments 片段入投影后**声明其身份**（2026-12-01 事故根因修复）。
+ *
+ * 只在真的产出了片段（verbatim / derived）时登记：`arguments` 缺席不构成"载荷"。
+ * `toolName` 取 payload.name（包裹形态在 function 内，扁平形态在工具自身）。
+ */
+function markStructured(out: readonly string[], result: "derived" | "verbatim" | "none", payload: Record<string, unknown>, acc?: ProjectionAcc): void {
+  if (acc === undefined || result === "none") return;
+  const toolName = typeof payload.name === "string" ? payload.name : undefined;
+  acc.structured.push({ partIndex: out.length - 1, kind: "tool_arguments", ...(toolName !== undefined ? { toolName } : {}) });
 }
 
 /** 一个 message/delta 盒子里所有工具调用载荷的投影。 */
-function collectToolCalls(b: Record<string, unknown>, out: string[]): boolean {
+function collectToolCalls(b: Record<string, unknown>, out: string[], acc?: ProjectionAcc): boolean {
   let derived = false;
   if (Array.isArray(b.tool_calls)) {
-    for (const tc of b.tool_calls) if (collectToolCall(tc, out) === "derived") derived = true;
+    for (const tc of b.tool_calls) if (collectToolCall(tc, out, acc) === "derived") derived = true;
   }
-  if (collectToolCall(b.function_call, out) === "derived") derived = true;
+  if (collectToolCall(b.function_call, out, acc) === "derived") derived = true;
   return derived;
 }
 
-function collectMessageBox(box: unknown, out: string[]): "derived" | "none" {
+function collectMessageBox(box: unknown, out: string[], acc?: ProjectionAcc): "derived" | "none" {
   if (!box || typeof box !== "object") return "none";
   const b = box as Record<string, unknown>;
   pushContent(b.content, out);
-  const derived = collectToolCalls(b, out);
+  const derived = collectToolCalls(b, out, acc);
   if (typeof b.reasoning_content === "string") out.push(b.reasoning_content);
   return derived ? "derived" : "none";
 }
@@ -102,11 +122,23 @@ const REQUEST_MESSAGE_HANDLED: ReadonlyMap<string, string> = Object.freeze(
   ]),
 );
 
-function projectRequestMessage(m: unknown, parts: string[], handled: Set<string>): boolean {
+function projectRequestMessage(m: unknown, acc: ProjectionAcc): boolean {
   if (!m || typeof m !== "object") return false;
   const mm = m as Record<string, unknown>;
-  for (const [key, path] of REQUEST_MESSAGE_HANDLED) if (mm[key] !== undefined) handled.add(path);
-  return collectMessageBox(mm, parts) === "derived";
+  for (const [key, path] of REQUEST_MESSAGE_HANDLED) if (mm[key] !== undefined) acc.handled.add(path);
+  const before = acc.parts.length;
+  const derived = collectMessageBox(mm, acc.parts, acc) === "derived";
+  markToolResultParts(mm, before, acc);
+  return derived;
+}
+
+/**
+ * tool 角色的消息正文是**工具结果**（agent 看到的外部内容），同样声明身份：
+ * 结果里出现凭据路径是在"汇报读到了什么"，与"要求去读"判定相反。
+ */
+function markToolResultParts(m: Record<string, unknown>, before: number, acc: ProjectionAcc): void {
+  if (m.role !== "tool") return;
+  for (let i = before; i < acc.parts.length; i++) acc.structured.push({ partIndex: i, kind: "tool_result" });
 }
 
 /** extra_headers：非认证头进投影（AC-VETO-002-06）；认证头一律排除。 */
@@ -120,28 +152,26 @@ function projectExtraHeaders(extra: unknown, parts: string[]): boolean {
 }
 
 function projectRequest(parsed: Record<string, unknown>): Projection {
-  const parts: string[] = [];
-  const handled = new Set<string>();
-  let derived = false;
+  const acc: ProjectionAcc = { parts: [], handled: new Set<string>(), structured: [], derived: false };
   if (Array.isArray(parsed.messages)) {
-    derived = projectMessages(parsed.messages, parts, handled);
+    acc.derived = projectMessages(parsed.messages, acc);
   }
   if (typeof parsed.system === "string") {
-    parts.push(parsed.system);
-    handled.add("system");
+    acc.parts.push(parsed.system);
+    acc.handled.add("system");
   }
   if (Array.isArray(parsed.tools)) {
-    parts.push(JSON.stringify(parsed.tools));
-    handled.add("tools");
-    derived = true; // tools 历来以 JSON 文本入投影
+    acc.parts.push(JSON.stringify(parsed.tools));
+    acc.handled.add("tools");
+    acc.derived = true; // tools 历来以 JSON 文本入投影
   }
-  if (projectExtraHeaders(parsed.extra_headers, parts)) handled.add("extra_headers");
-  return { parts, derived, handled: [...handled], present: [] };
+  if (projectExtraHeaders(parsed.extra_headers, acc.parts)) acc.handled.add("extra_headers");
+  return { parts: acc.parts, derived: acc.derived, handled: [...acc.handled], present: [], structured: acc.structured };
 }
 
-function projectMessages(msgs: readonly unknown[], parts: string[], handled: Set<string>): boolean {
+function projectMessages(msgs: readonly unknown[], acc: ProjectionAcc): boolean {
   let derived = false;
-  for (const m of msgs) derived = projectRequestMessage(m, parts, handled) || derived;
+  for (const m of msgs) derived = projectRequestMessage(m, acc) || derived;
   return derived;
 }
 

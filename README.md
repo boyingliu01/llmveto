@@ -8,29 +8,42 @@ A local LLM traffic security gateway daemon — making traffic between agents an
 > Existing tools are polarized: observational proxies neither verify nor block, while agent execution firewalls cannot see LLM traffic.
 > **The gap llmveto fills = deterministic verification at the LLM traffic layer + fail-closed blocking.**
 
-## What v1 provides, what v2a adds (read this first)
+## Coverage by threat, in the current release
 
-| | v1 baseline |
-|---|---|
-| **Provides** | Outbound credential interception (T1b, `block`) · Invisible-character detection (T2c, response-level rejection for non-streaming / stream termination for streaming) · Model **field-consistency** warning (T3a subset) · Vetting of managed paths · Upstream-failure fail-closed (502 + evidence trail, daemon survives) · Full evidence trail + `llmveto verify` |
-| **Does not provide** | Data-exfiltration detection (T1a, canaries are v2) · Tool-call **structure** judgment (T2a, RCE-grade, v2; note: tool-call **payloads** are already in the scan surface, see below) · Invisible-character coverage of the tool-call **parameter path** (T2c, covered only from v2a) · Streaming forensic offsets: streaming-hit `offsets` are not forensically usable in v1 (fixed from v2a) · Response-injection protection (T2b, v3) · Model **authenticity** proof (v2 fingerprint) · Usage reconciliation (T4x, v2) · Bypass discovery (v3, see note below) · TLS interception (v3, experimental) |
-| **TLS interception (v3)** | **Experimental, off by default.** A local CA plus `LLMVETO_TLS_INTERCEPT=1` lets clients that hardcode their endpoint and only honour `HTTPS_PROXY` pass through the gateway. Requires trusting a locally generated CA. See "TLS interception" below. |
-| **Blocking granularity** | Bytes of a streaming response already forwarded are **irrevocable**; v1's streaming block = stream termination, not swallowing bytes |
+The table is by threat rather than by version, because a reader deciding whether to
+install needs to know what is protected *now*, not the order things were built in.
 
-**v2a (0.3.0) adds** — T1a canary engine (27-character per-session canary injected into the last
-user text on managed routes; cross-session return scan → `block`; `llmveto canary rotate`) · T2a
-tool-call-shape checker (`block`: unknown tool name, missing required arguments, invalid JSON
-arguments) · T3a thinking-signature presence (`warn`) · T4a usage reconciliation (`warn`) ·
-per-checker streaming windows with a 256 KiB hard bound · per-checker execution budgets (G1/G3) ·
-optional top-level evidence `reason` while the evidence schema stays **v1**. The canary registry
-lives at `stateDir/canary-registry.json` and is wired automatically by `llmveto start`.
+| Threat | Coverage | Mechanism |
+|---|---|---|
+| **T1b** credential exfiltration | **block** | `egress-secret-scan` + `credential-file-read` rule (the only rule with blocking power) |
+| **T1a** data exfiltration | **partial** | `canary-return-scan`: per-session canary injected on managed routes, cross-session return → block |
+| **T2a** tool-call tampering | **partial** | `tool-call-shape` (block: unknown tool, missing args, invalid JSON) + `dangerous-command-scan` (warn: download-and-execute) |
+| **T2c** invisible-character tracking | **block** | `invisible-unicode-scan`, both raw and unescape-restored projections |
+| **T3a** model substitution | **warn** | `model-label-consistency` (same-response field check) + fingerprint patrol (cross-request drift) |
+| **T4a** usage misreporting | **warn** | `usage-reconcile` (local estimate vs upstream report) |
+| **T2b** response-borne prompt injection | **not covered** | — |
+| **Bypass discovery** | **partial** | `llmveto audit`: reports declared-but-unseen clients. **Not** bypass detection — see below |
+| **Unknown endpoints** | **partial** | TLS interception (experimental, off by default) |
 
-**Post-v2a addendum (2026-11-14)** — `dangerous-command-scan` (response side, `warn`): flags
-download-and-execute primitives in response text and tool-call arguments (`curl … | bash`,
-`wget … | sh`, `sh <(curl …)`, `eval $(curl …)`, `base64 -d | sh`, PowerShell
-`IEX`/`DownloadString`/`-enc`, reverse shells, public raw-IP download URLs). Observational by
-design: install tutorials contain the same strings, so hits are evidence signals (`rule_id` +
-`offsets`), not blocks; private/loopback IPs are excluded.
+**"Partial" is not modesty, it is precision.** Each partial row has a documented boundary:
+
+- **T1a** — the canary detects *return* of injected material. It cannot detect exfiltration
+  of content that never carried a canary.
+- **T2a** — argument shape and known dangerous primitives. Semantic intent is out of scope.
+- **Bypass discovery** — `llmveto audit` compares your declared agent list against gateway
+  evidence. It answers "did you forget to point a client at the gateway", not "is someone
+  deliberately evading it". Deliberate evasion needs trusted telemetry (kernel audit),
+  which this platform does not provide; see issue #3.
+
+**Not covered**
+
+Response-borne prompt injection (T2b) · model **authenticity** proof (a fingerprint can be
+spoofed by an adversary who reads this source) · usage **reconciliation against billing** (no
+authoritative price source) · TLS-pinned clients · URL-encoded, base64, and NFKC-homoglyph
+evasions · authentication headers (excluded from scan units by design).
+
+**Installing the gateway ≠ being protected.** Traffic from clients that are not onboarded is
+entirely unmanaged. `llmveto doctor` reports which managed paths are actually covered.
 
 **Scan-surface statement (after the 2026-09-27 fixes)**: checkers see `messages[*].content` / `system` / `tools` / custom `extra_headers`,
 plus **tool-call payloads** `tool_calls[*].function.arguments` (including legacy `function_call`, on both request and response sides).
@@ -194,18 +207,43 @@ mode `600`); `LLMVETO_UPSTREAMS` carries provider endpoints and must not be comm
 
 ## CLI
 
-v2a extends the command set 5→6 by adding `llmveto canary rotate` (v2a design D-14; no stubs for unimplemented commands). The distribution artifact is `dist/cli/index.js` (`llmveto`); in development mode use `bun run llmveto <cmd>` or `bun run src/cli/index.ts <cmd>`:
+Ten commands, no stubs — every one does what it says or reports that it cannot.
 
 ```bash
-llmveto start      # start the gateway (loopback-only, background daemon; dev mode: bun run src/cli/index.ts start)
-llmveto status     # status (real liveness probe; stale pid files are reported as not running)
-llmveto stop       # stop the background daemon
-llmveto doctor     # managed-config enumeration override/drift assertions + port reachability + evidence chain; --write-managed-config writes real configs
-llmveto verify     # evidence chain integrity + schema assertions
-llmveto canary rotate  # rotate canary secrets (v2a D-03: via the daemon's loopback control channel; offline via the canary-rotate.request marker file)
+llmveto start                  # start the gateway daemon (loopback only)
+llmveto stop                   # stop it
+llmveto status                 # liveness probe (stale pid files report as not running)
+
+llmveto doctor                 # coverage + drift + evidence + fingerprint + policy + TLS state
+llmveto doctor --write-managed-config   # write managed configs, then assert them
+llmveto verify                 # evidence chain integrity and schema
+
+llmveto canary rotate          # rotate canary secrets (online via daemon, or offline marker)
+llmveto fingerprint            # provider trust scores (read-only, sends nothing)
+llmveto fingerprint --probe <provider>  # request one probe (quota and backoff apply)
+llmveto policy renew --rule <id> --days <n>   # re-declare an accepted risk
+llmveto audit                  # which declared agents have no gateway traffic
+llmveto tls init               # generate the local CA for TLS interception
 ```
 
-`report` (billing reconciliation) belongs to v2. The `doctor` check items remain a **closed enumeration**, extended by v2a from 4 to 6 items: managed-config override/drift assertions + port reachability + `--write-managed-config` + evidence-chain verification, plus `doctor.canary-registry` and `doctor.coverage-counters`; the authoritative list is in DESIGN §component 5. TLS/CA trust checks arrive only with TLS interception (v3); **v1 does not register that check item** (no permanently-empty check items).
+**First run:** `llmveto start` then `llmveto doctor --write-managed-config`. Without the
+second step, `doctor` reports drift for every managed config and exits non-zero — that is
+the check working, not failing.
+
+`doctor` runs a **closed enumeration** of checks; the list is fixed by the design, not
+open-ended. Alongside the managed-config and port checks it reports
+`doctor.canary-registry` (canary registry validity and rotation state, added in v2a),
+`doctor.coverage-counters` (per-outcome counters, with `[DEGRADED]` on non-zero
+observational rows), `doctor.fingerprint`, `doctor.policy-config`,
+`doctor.audit-watch` and `doctor.tls-intercept`. Each is PASS, FAIL or SKIP — and SKIP
+means *not checked*, never "checked and fine".
+
+**Experimental commands** are `fingerprint --probe` (sends requests to your relay, off by
+default), `audit` (configuration visibility, not bypass detection), and the whole `tls`
+family (requires trusting a locally generated CA).
+
+Exit codes: `0` success, `1` the command failed, `2` bad usage — except `audit`, which uses
+`2` to mean "a declared agent was never seen", leaving `1` unambiguously for "the tool broke".
 
 ## Status
 

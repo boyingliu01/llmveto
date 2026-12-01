@@ -34,7 +34,7 @@ const ORIGINAL_HEADINGS = [
 // 中英标题冻结对表（zh → en）；双文件同 PR 同改，改任一侧标题必须同步此处
 const HEADING_PAIRS = [
   ["llmveto", "llmveto"],
-  ["v1 提供什么、v2a 新增什么（必读）", "What v1 provides, what v2a adds (read this first)"],
+  ["当前版本按威胁的覆盖情况（必读）", "Coverage by threat, in the current release"],
   ["文档", "Documentation"],
   ["架构（v1）", "Architecture (v1)"],
   // v3 TLS 拦截（2026-11-30）：实验性能力，双文件同批加入

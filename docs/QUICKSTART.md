@@ -1,7 +1,7 @@
 # llmveto 快速上手指南（内部试用版）
 
 > **适用对象**：参与内部试用的同事  
-> **版本**：v0.3.0（v2a detection core）  
+> **版本**：v0.13.x（含 v2b 指纹巡检、v3 策略配置 / 审计可见性 / TLS 拦截）  
 > **预计耗时**：5-10 分钟完成配置
 
 ---
@@ -138,9 +138,26 @@ llmveto doctor --write-managed-config
 
 ## 6. 验证配置
 
+**第一次必须先写托管配置**，否则 `doctor` 会对每个受管配置报 drift 并返回非零——
+那是检查在工作，不是装坏了。
+
 ```bash
-# 检查配置是否正确覆写
+# 第一步（只需做一次）：写入托管配置
+llmveto doctor --write-managed-config
+
+# 第二步：确认全部覆盖
 llmveto doctor
+```
+
+`doctor` 的输出里每一项都有明确含义：
+
+| 前缀 | 含义 | 要做什么 |
+|---|---|---|
+| `[PASS]` | 检查过且没问题 | 不用管 |
+| `[FAIL]` | 检查出问题 | 看冒号后的说明 |
+| `[SKIP]` | **没检查**（未启用/无数据）——不是通过 | 想启用就看说明 |
+
+装上网关 ≠ 已被保护：只有 `doctor` 里 PASS 的受管路径在保护范围内。
 
 # 发送测试请求（通过网关）
 curl http://127.0.0.1:8787/v1/chat/completions \
@@ -217,7 +234,51 @@ curl http://127.0.0.1:8787/health
 
 ---
 
-## 10. 反馈渠道
+## 10. 可选能力（按需启用）
+
+三项默认关闭的能力，装完不影响使用，需要时再开。
+
+### 配置遗漏可见性（推荐，零风险）
+
+告诉网关你在这台机器上用了哪些 agent，它会报告哪个没有流量经过网关：
+**这是用来发现"忘了接入"的，不是检测恶意绕过。**
+
+```bash
+mkdir -p ~/.config/llmveto
+cat > ~/.config/llmveto/watched.json <<'EOF'
+{"schema_version":1,"agents":["claude-code","codex","opencode"],"window_days":7}
+EOF
+llmveto audit          # 声明了但没流量的会标 missing
+```
+
+### 指纹巡检（会向中转站发探针）
+
+周期探测 provider 是否被偷换成低档模型。**默认关闭**，因为探针本身会暴露
+"这台机器装了网关"。需要时：
+
+```bash
+export LLMVETO_FINGERPRINT_PATROL=1   # 在网关进程的环境里
+llmveto fingerprint                    # 看各 provider 信任分
+```
+
+### TLS 拦截（实验性，需要信任本地 CA）
+
+只对"把端点写死、无法改 baseURL"的客户端有用。已接入的 5 个客户端都不需要它。
+
+```bash
+llmveto tls init                       # 生成 CA（私钥 0600）
+export LLMVETO_TLS_INTERCEPT=1
+export LLMVETO_TLS_ALLOWLIST=api.anthropic.com
+export NODE_EXTRA_CA_CERTS=~/.llmveto/tls/ca.crt   # 设在客户端进程
+llmveto doctor                         # 确认真的生效
+```
+
+`doctor` 报 `trust_unknown` 是 **FAIL 不是 PASS**——它意味着无法确认客户端是否
+信任了我们的 CA，此时流量可能根本没被拦。详见 README 的 TLS 章节。
+
+---
+
+## 11. 反馈渠道
 
 遇到问题或有改进建议？请：
 

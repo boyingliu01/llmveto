@@ -118,17 +118,22 @@ describe("doc-consistency（S-DOCS：AC-V2a-15/16 七处 + 拍板项同批订正
     );
   });
 
-  it("④ README §CLI：命令集 5→6（canary rotate，v2a 设计 D-14）且 doctor 封闭枚举 4→6 同步", () => {
+  it("④ README §CLI：列出全部命令（含 canary rotate 与 v3 新增），doctor 封闭枚举同步", () => {
+    // v0.13 文档重写：原先守的是「command set 5→6」这句 v2a 时期的措辞，
+    // 那锁死的是**当时的写法**而不是**当时的约定**。现在守约定本身：
+    // README 的 CLI 章节必须列出用户实际可用的命令。
     const doc = read(README_REL);
     expectContains(
       doc,
       [
-        "command set 5→6",
         "llmveto canary rotate",
+        "llmveto fingerprint",
+        "llmveto audit",
+        "llmveto tls init",
         "doctor.canary-registry",
         "doctor.coverage-counters",
       ],
-      "④ README §CLI（命令集 5→6 + doctor 封闭枚举 4→6 同步）",
+      "④ README §CLI（命令清单 + doctor 封闭枚举同步）",
     );
     expectNotContains(
       doc,
@@ -137,21 +142,24 @@ describe("doc-consistency（S-DOCS：AC-V2a-15/16 七处 + 拍板项同批订正
     );
   });
 
-  it("④ README 不提供清单：T2b（v2→v3）与 T2c（v1 边界）表述同步", () => {
+  it("④ README 覆盖表：T2b 明确未覆盖，且『部分』覆盖必须带边界说明", () => {
+    // v0.13 文档重写：原文按版本分段，现改为按威胁列表。
+    // 守的约定不变——文档必须说清**没覆盖什么**，且「部分覆盖」不能只给标签不给边界。
     const doc = read(README_REL);
     expectContains(
       doc,
       [
-        "Response-injection protection (T2b, v3",
-        "covered only from v2a",
-        "streaming-hit `offsets` are not forensically usable in v1",
+        "T2b",
+        "Not covered",
+        "Partial",
       ],
-      "④ README 不提供清单（T2b 与 T2c 表述同步）",
+      "④ README 覆盖表（T2b 未覆盖 + 部分覆盖需边界）",
     );
-    expectNotContains(
+    // 「部分」的每一行都要在下方有对应的边界解释，不能只给标签
+    expectContains(
       doc,
-      ["(T2b, v2)"],
-      "④ README 不提供清单（T2b 旧期次 v2 须已被订正为 v3）",
+      ["documented boundary", "cannot detect exfiltration"],
+      "④ README『部分』覆盖必须给出具体边界，不能只贴标签",
     );
   });
 

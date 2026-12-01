@@ -1,9 +1,47 @@
 # Known Issues & Limitations
 
 > Transparent disclosure of v1/v2a limitations, residual risks, and known bugs for internal trial users.
-> Last updated: 2026-11-02 (v0.3.0)
+> Last updated: 2026-12-01 (v0.13.x)
 
 ---
+
+## v3（策略 / 审计 / TLS）
+
+### 指纹巡检：只告警，不阻断，且可被识别
+
+- **What**: 每 6 小时向受管 provider 发一次探针，比对四维特征是否偏离基线。
+- **局限 1（不阻断）**：即使确认被偷换也不会拦截。判据受温度/负载/版本影响，
+  给它阻断权会重演 v2-A 之前"文本规则误报打死开发会话"的形态。
+- **局限 2（可被识别）**：探针的时序、载荷结构、来源 IP 都可被上游看出。
+  最可能的对抗是"对探针返回真模型、对真实流量返回假模型"——无法防御。
+- **局限 3（时间分片）**：四维分四次采，对手若只在被测那一维给好模型，看不出。
+- **局限 4（首次部署）**：基线建立前（约 24h）无判定。
+- **默认关闭**：`LLMVETO_FINGERPRINT_PATROL=1` 才启用。详见 `docs/fingerprint-capability.md`。
+
+### `llmveto audit`：是配置可见性，不是绕过检测
+
+- **What**: 对比你声明的 agent 清单与 evidence 里的流量，报告哪些"声明了但没见过"。
+- **不是**：不检测恶意绕过。判据依赖用户自报，且本平台无可信遥测
+  （WSL2 内核不允许 auditd，即使 root；eBPF 亦不可用）。
+- **用途**：发现"忘了接入"或"升级后配置漂移"。刻意绕过需要内核审计，见 issue #3。
+
+### TLS 拦截：实验性、默认关闭、当前无必需受益者
+
+- **What**: `LLMVETO_TLS_INTERCEPT=1` + 白名单，覆盖把端点写死只认 `HTTPS_PROXY` 的客户端。
+- **风险**：CA 私钥可签发任意域名证书。泄露即可冒充任何 HTTPS 站点。
+- **受益者**：已接入的 5 个客户端**都支持 baseURL 覆写**，因此当前零必需场景。
+- **`trust_unknown` 是 FAIL**：无法确认客户端是否信任我们的 CA 时报失败，不是通过。
+- **每机独立 CA 更安全**：一把私钥泄露只影响一台机器。统一分发要接受风险集中。
+
+### 策略配置：阻断规则可降级，但必须声明为风险接受
+
+- **What**: `~/.config/llmveto/policy.json` 的 `acknowledged_risks` 可把
+  `credential-file-read`（唯一有阻断权的规则）降为 warn。
+- **约束**：理由 ≥10 字符、严格 ISO-8601 到期时间、≤90 天。
+- **可见性**：每次启动 `doctor` 显示 `DEGRADED`，每条 evidence 带 `policy_degraded`，
+  降级命中记 `warned` 而非 `allowed`（保留"曾经命中过"）。
+- **威胁模型**：能写该文件的用户本来就能卸载网关。应用层无法在"用户拥有 home"
+  的前提下建授权边界；需要更强授权时应使用 root 所有或签名的策略文件。
 
 ## v2b-A（多客户端接入）能力边界
 

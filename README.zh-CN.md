@@ -8,28 +8,40 @@
 > 现有工具两极分化：观测型代理不验证不阻断，agent 执行防火墙看不见 LLM 流量。
 > **llmveto 填补的空白 = LLM 流量层的确定性验证 + fail-closed 阻断。**
 
-## v1 提供什么、v2a 新增什么（必读）
+## 当前版本按威胁的覆盖情况（必读）
 
-| | v1 基线 |
-|---|---|
-| **提供** | 出站凭据拦截（T1b，`block`）· 隐形字符检测（T2c，非流式阻断 / 流式终止）· 模型**字段一致性**告警（T3a 子集）· 受管路径过闸 · 上游故障 fail-closed（502 + 留痕，daemon 存活）· 全量 evidence 留痕 + `llmveto verify` |
-| **不提供** | 数据外泄检测（T1a，金丝雀属 v2a）· tool-call **结构**判定（T2a，v2a；注：tool-call **载荷**已进扫描面，见下）· 响应注入防护（T2b，v3）· 模型**真实性**证明（v2 指纹）· usage 对账（T4x，v2a 起为观测类）· 旁路发现（v3）· TLS 拦截（v3） |
-| **TLS 拦截（v3）** | **实验性，默认关闭。** 本地 CA + `LLMVETO_TLS_INTERCEPT=1` 让把端点写死、只认 `HTTPS_PROXY` 的客户端也能过闸。需要信任一个本地生成的 CA。见下文「TLS 拦截」。 |
-| **阻断粒度** | 流式响应已开始转发的字节**不可撤回**；流式阻断 = 终止流，不是吞掉字节 |
+按**威胁**而不是按版本列表，因为读者要判断的是**现在**受什么保护，
+不是功能是分几批做出来的。
 
-**v2a（0.3.0）新增** —— T1a 金丝雀引擎（受管路径向末条 user 文本注入 27 字符会话 canary；跨会话回流扫描命中 → `block`；`llmveto canary rotate` 轮换）· T2a tool-call-shape（`block`：未知工具名 / 缺必需参数 / arguments 非法 JSON）· T3a thinking 签名存在性（`warn`）· T4a usage 对账（`warn`）· 按 checker 分持的流式窗口（256 KiB 硬顶）· 按 checker 的执行预算（G1/G3）· evidence 可选顶层 `reason`（schema 仍为 **v1**）。canary registry 落盘于 `stateDir/canary-registry.json`，由 `llmveto start` 自动接线。
+| 威胁 | 覆盖 | 机制 |
+|---|---|---|
+| **T1b** 凭据出境 | **阻断** | `egress-secret-scan` + `credential-file-read` 规则（唯一有阻断权的规则） |
+| **T1a** 数据外泄 | **部分** | `canary-return-scan`：受管路径注入会话 canary，跨会话回流 → 阻断 |
+| **T2a** tool-call 篡改 | **部分** | `tool-call-shape`（阻断：未知工具 / 缺参数 / 非法 JSON）+ `dangerous-command-scan`（告警：下载后执行） |
+| **T2c** 隐形字符追踪 | **阻断** | `invisible-unicode-scan`，原始与转义还原双投影都扫 |
+| **T3a** 模型偷换 | **告警** | `model-label-consistency`（同响应字段）+ 指纹巡检（跨请求漂移） |
+| **T4a** usage 虚报 | **告警** | `usage-reconcile`（本地估算 vs 上游自报） |
+| **T2b** 响应夹带注入 | **未覆盖** | — |
+| **旁路发现** | **部分** | `llmveto audit`：报告"声明了但没见过流量"的客户端。**不是**绕过检测，见下 |
+| **未知端点** | **部分** | TLS 拦截（实验性，默认关闭） |
 
-**v2a 后增补（2026-11-14）** —— `dangerous-command-scan`（响应侧，`warn`）：检出响应正文与 tool-call 参数里的「下载即执行」原语（`curl … | bash`、`wget … | sh`、`sh <(curl …)`、`eval $(curl …)`、`base64 -d | sh`、PowerShell `IEX`/`DownloadString`/`-enc`、反弹 shell、公网裸 IP 下载 URL）。设计为观测类：正常安装教程也会出现同样字符串，故命中只作证据信号（`rule_id` + `offsets`）不阻断；内网/回环 IP 排除。
+**"部分"不是谦辞，是精确。** 每一行"部分"都有成文的边界：
 
-**扫描面口径（2026-09-27 修复后）**：checker 能看到 `messages[*].content` / `system` / `tools` / 自定义 `extra_headers`，
-以及**工具调用载荷** `tool_calls[*].function.arguments`（含 legacy `function_call`，请求侧与响应侧均含）。
-每个扫描单元同时产出"原始文本"与"转义已还原文本"（`\uXXXX` / `\u{…}` / `\xXX`）两份投影，两份都扫——
-故**用转义写法书写隐形字符不再能绕过检测**；多重反斜杠（`\\uXXXX` 等）在还原时最内层 `\uXXXX` 成对塌缩，
-同样落入还原投影，不额外构成规避面。仍**不**覆盖：URL 编码（`%E2%80%8B`）、base64 等二次编码、
-NFKC 归一化后同形变体、自定义 PUA 编码、认证类头（`Authorization` 等 6 项按设计排除出扫描单元，见 REQ §T1b 行）。
-**tool-call 的"结构"判定**（参数形态 / 危险命令 / 越权工具名）曾是 v1 边界；**v2a 新增 T2a 结构检查**（未知工具名 / 缺必需参数 / arguments 非法 JSON）。危险命令 allowlist 与语义意图判定仍不在范围内。
+- **T1a** —— 金丝雀检测注入材料的**回流**。它无法检测从未携带金丝雀的内容被外泄。
+- **T2a** —— 参数结构与已知危险原语。语义意图不在范围内。
+- **旁路发现** —— `llmveto audit` 对比你声明的 agent 清单与网关 evidence。
+  它回答"你是不是忘了把某个客户端指向网关"，不回答"有没有人刻意绕过"。
+  刻意绕过需要可信遥测（内核审计），本平台不提供；见 issue #3。
 
-完整口径见 [REQ §v1 残余风险登记表](docs/issues/1-req-threat-model.md)。**装上网关 ≠ 已被保护**：未接入客户端的流量在 v1 完全不受管。
+**不覆盖**
+
+响应夹带注入（T2b）· 模型**真实性**证明（指纹可被读过本源码的对手伪造）· 
+对账到**计费**（无权威价格源）· 证书钉扎的客户端 · URL 编码 / base64 / NFKC 同形字绕过 ·
+认证头（按设计排除在扫描单元外）。
+
+**装上网关 ≠ 已被保护。** 未接入客户端的流量完全不受管。
+`llmveto doctor` 会报告哪些受管路径真的被覆盖了。
+
 
 ## 文档
 
@@ -176,6 +188,15 @@ llmveto stop
 ## CLI
 
 v2a 将命令集由 5 扩为 6（新增 `llmveto canary rotate`；未实现的命令仍不留 stub）。分发物为 `dist/cli/index.js`（`llmveto`）；开发态用 `bun run llmveto <cmd>` 或 `bun run src/cli/index.ts <cmd>`：
+
+**首次运行**：先 `llmveto start`，再 `llmveto doctor --write-managed-config`。
+不做第二步的话，`doctor` 会对每个受管配置报 drift 并返回非零——那是检查在工作，不是坏了。
+
+`doctor` 跑的是一个**封闭枚举**的检查项，清单由设计固定，不是开放式的。除受管配置与端口检查外，
+还报告 `doctor.canary-registry`（canary registry 合法性与轮换状态）、
+`doctor.coverage-counters`（按结果分项计数，观测类非零行带 `[DEGRADED]`）、
+`doctor.fingerprint`、`doctor.policy-config`、`doctor.audit-watch`、`doctor.tls-intercept`。
+每一项是 PASS / FAIL / SKIP——**SKIP 表示"没检查"，绝不是"检查过没问题"**。
 
 ```bash
 llmveto start      # 启动网关（loopback-only，后台 daemon；开发态：bun run src/cli/index.ts start）

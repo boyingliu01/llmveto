@@ -114,21 +114,31 @@ describe("SL-04 G3 档位选择：body 字节数归档（边界值 8192/65536 �
 // ③ runWithBudget 事后判定
 // ─────────────────────────────────────────────────────────────────────────────
 describe("SL-04 runWithBudget：事后判定（裁决面非止损面，同步 JS 无抢占）", () => {
-  it("超预算 → 改写 {verdict:error, evidence:[], reason:checker_timeout}；原 result 的 evidence 一并丢弃（R2 T-m3）", () => {
+  it("超预算但 checker 返回 finding → **保留 finding**，不改判超时（2026-12-03 语义变更）", () => {
+    // 旧契约（R2 T-m3）：超预算一律改写为 error，evidence 丢弃。
+    // 新契约（Delphi AR-01）：超时只说明"没在预算内跑完"，不说明"没发现东西"。
+    // 把一个已经拿到的 finding 丢掉并改写成 error，等于把"发现了危险"降级成
+    // "没查完"——安全类 checker 下两者都 block，但 evidence 会失去命中内容，
+    // 而观测类 checker 会从 finding 变成 degraded，命中被抹掉。
     let ranToCompletion = false;
     const fn: NonStreamChecker = () => {
       busy(2);
       ranToCompletion = true;
       return {
         verdict: "finding",
-        evidence: [{ checker: "slow", threat: "T0", verdict: "finding", rule_id: "never-kept" }],
+        evidence: [{ checker: "slow", threat: "T0", verdict: "finding", rule_id: "kept-now" }],
       };
     };
     const r = runWithBudget(fn, unit(), 0.0001);
     expect(ranToCompletion).toBe(true); // 判定在 checker 返回后（无抢占假设）
-    expect(r).toEqual({ verdict: "error", evidence: [], reason: "checker_timeout" });
+    expect(r.verdict).toBe("finding");
+    expect(r.evidence[0]?.rule_id).toBe("kept-now");
+  });
+
+  it("超预算且 checker 未命中 → 改写为 checker_timeout（硬门仍在）", () => {
+    const r = runWithBudget(() => { busy(2); return { verdict: "clean", evidence: [] }; }, unit(), 0.0001);
     expect(r).toEqual(CHECKER_TIMEOUT_RESULT);
-    expect(r.evidence).toHaveLength(0); // 超时结果不具取证资格
+    expect(r.evidence).toHaveLength(0); // 纯超时结果不具取证资格（无 finding 可保留）
   });
 
   it("未超预算 → 原样透传（恒等：evidence 全保留，默认 G1 门内不误改写）", () => {
@@ -144,7 +154,8 @@ describe("SL-04 runWithBudget：事后判定（裁决面非止损面，同步 JS
 describe("SL-04 流式包裹：改写只替换 result，不吞 checker 回传窗口（AC-V2a-27④）", () => {
   const inWindow: ScanWindow = { pendingBytes: new Uint8Array(0), cursor: 7, extra: { k: "in" } };
 
-  it("超预算 → result 改写为 checker_timeout，回传窗口恒等透传（extra 存活）", () => {
+  it("超预算但返回 finding → 保留 finding；回传窗口恒等透传（extra 存活）", () => {
+    // 2026-12-03：finding 不再被超时改写丢弃（与 runWithBudget 同口径）。
     const returned: ScanWindow = { pendingBytes: new Uint8Array(0), cursor: 999, extra: { accumulated: 5 } };
     const fn: StreamChecker = () => {
       busy(2);
@@ -154,8 +165,20 @@ describe("SL-04 流式包裹：改写只替换 result，不吞 checker 回传窗
       ] as const;
     };
     const [result, ret] = runStreamWithBudget(fn, inWindow, unit("abc"), 0.0001);
-    expect(result).toEqual({ verdict: "error", evidence: [], reason: "checker_timeout" });
+    expect(result.verdict).toBe("finding");
     expect(ret).toBe(returned); // 回传窗口未被吞（cursor 值由网关重组点忽略，此处只证透传）
+    expect(ret.extra).toEqual({ accumulated: 5 });
+  });
+
+  it("超预算且未命中 → result 改写为 checker_timeout，回传窗口仍恒等透传", () => {
+    const returned: ScanWindow = { pendingBytes: new Uint8Array(0), cursor: 999, extra: { accumulated: 5 } };
+    const fn: StreamChecker = () => {
+      busy(2);
+      return [{ verdict: "clean", evidence: [] }, returned] as const;
+    };
+    const [result, ret] = runStreamWithBudget(fn, inWindow, unit("abc"), 0.0001);
+    expect(result).toEqual(CHECKER_TIMEOUT_RESULT);
+    expect(ret).toBe(returned);
     expect(ret.extra).toEqual({ accumulated: 5 });
   });
 

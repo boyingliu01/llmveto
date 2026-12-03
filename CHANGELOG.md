@@ -4,6 +4,118 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.16.6] - 2026-12-03
+
+### Fixed
+
+**A timeout measured the machine, not the content — and then blocked on it.** This closes the
+design item left open in 0.16.5.
+
+A 1.9 MB request from the whale-sql-audit session was aborted mid-stream
+(`llmveto:veto-mid-stream`) because `canary-return-scan` had gone over the 12 ms per-frame gate.
+Measured on the same machine, that checker's per-frame p99 was **0.04 ms** and its **max was
+20.2 ms** — a GC pause, unrelated to what was being scanned. Of 42 requests at that size, 9
+(21.4%) were aborted and 33 of the *same* size passed; the content was a build log. A verdict
+that flips with load is not a verdict about content.
+
+Timeouts are now **confirmed before they count**: when the first attempt exceeds its budget the
+same input is re-run (checkers are pure functions, so the verdict is identical and only the
+timing differs), and the result is accepted if any attempt lands inside the budget. Only
+`TIMEOUT_CONFIRM_ATTEMPTS` consecutive overruns produce `checker_timeout`. The `error → block`
+mapping for safety-class checkers is untouched — genuinely oversized inputs still fail closed —
+and the confirmation is bounded, so it cannot turn a slow checker into an infinite retry.
+
+A confirmation can only *add* evidence, never remove it: the merge takes the strictest of the two
+attempts, where `finding` is the only verdict that counts as evidence and `error`/`clean` both mean
+"no evidence". This matters because checkers are not guaranteed to be pure —
+`dangerous-command-scan` carries cross-unit dedup state, and the same input returns
+`finding[credential-file-read]` on the first call and `clean` on the second. Taking "last run wins"
+would have allowed a real credential read through on the strength of the second call.
+
+The confirmation is bounded: it starts only if less than one budget has elapsed since the first
+attempt ended, so the work it *adds* is at most one extra judgement. It does not promise a
+wall-clock ceiling — synchronous JavaScript cannot preempt a pure function, so the timer is
+checked after the return, exactly as it is for the first attempt.
+
+This was chosen over demoting the mapping to `warn` (fail-open: a warning cannot recall delivered
+bytes) and over simply raising the budget (a larger number is still a threshold the machine can
+cross).
+
+**The per-frame budget was a latency target used as a safety threshold.** Streaming checkers were
+gated on `G1_PER_CHUNK` (12 ms), which is the G1 *p99 TTFT delta* — "this frame must not make the
+first byte noticeably later". That is not a cap on how long judging a frame may take. Streaming
+budgets are now `MAX(G1_PER_CHUNK, G3-by-frame-size)`, matching the request path's tiering;
+an injected `checkerBudgetMs` still wins.
+
+**`blocked_before_forward` could refuse a request without saying why.** The top-level `reason`
+was written only for checker errors and shape verdicts, so blocks triggered by a rule hit
+(`verdict=finding`) always had the key absent — 33/33 such records in evidence. Reason is now
+`rule_hit:<rule_id>`. The prefix is deliberately separate from the §4.5 vocabulary, whose values
+mean "could not cover this traffic" — a content hit is the opposite.
+
+The contract is enforced where it is consumed, not only where it is built: `rule_id` must match
+`^[a-z0-9][a-z0-9-]*$` and be at most 64 characters, and `validateEvidence` — which runs before
+every write — rejects anything else, including a value that bypasses the helper. A free-form
+`rule_id` would let one rule appear under several spellings and split downstream alert grouping.
+`rule_id` is a stable registry key, not a human-readable label: rewording a rule does not change
+it.
+
+### Known limitation (pre-existing, now registered)
+
+There is no **request-level** scanning budget, and never has been. The per-frame cap does not
+bound total work across a long stream. Measured: 3000 frames cost 66 ms of checking in total
+(0.022 ms/frame), because the dominant checkers scan only a 4096-character tail. The theoretical
+worst case is unbounded. Closing it needs a request-level budget with defined semantics for
+exceeding it, and a decision on where the counter lives — a design item in its own right, now
+registered in `KNOWN-ISSUES.md` instead of being silently absent.
+
+### Fixed (gates)
+
+**The G3 bench was a false pass.** `bench/g3-checker-timeout.ts` fed every checker a
+`direction: "request"` plain-text unit. `canary-return-scan` returns `clean` on the first line
+when `canary_candidates`/`canary_self_entropy` are both absent, and `tool-call-shape` does not
+accumulate on units without `meta.has_tool_call_payload` — both were measured at `p50=0.00`,
+i.e. **they scanned nothing**, so G3 could never fail. Each checker is now sampled with the unit
+shape it actually consumes. Real numbers on this machine: `canary-return-scan` 0.37 ms and
+`tool-call-shape` 3.43 ms at the 512 KB tier.
+
+## [0.16.5] - 2026-12-02
+
+### Fixed
+
+**T1a could not see the one canary that lives in its own session.** The candidate set is a
+cross-session snapshot that excludes the requesting session by design, so an upstream replaying
+a turn's own canary back produced nothing — and with a single active session the set is empty,
+which made the check inert for most real traffic. The streaming path was inert for a second
+reason: `canary-return-scan` had no `runStream`, so the gateway fell back to per-frame
+`runNonStream` — no window, no accumulation, and a canary split across an SSE frame boundary
+could never be assembled.
+
+Both gaps are closed by detection only. `meta.canary_self_entropy` carries the 12-character
+entropy segment — not the canary, and not a hash of it — hits are reported under the separate
+rule `canary-in-session-echo`, and `runStream` accumulates a bounded 4 KiB tail. `V1_MAPPING` is
+untouched: both rules still map to `block`.
+
+Two earlier designs were rejected by review before this one landed, and both are recorded in the
+commit message because the next person will reach for them again: demoting the rules to `warn`
+(a warning cannot recall delivered bytes), and hashing the canary as a sliding-window match
+(one SHA-256 per 27-character window per frame, plus a reprojection branch that dropped the
+accumulated tail and missed canaries spanning a normal→reprojection boundary).
+
+### Changed
+
+**`doctor`-visible canary format drift now fails loudly.** `canaryEntropyOf` throws when the
+canary no longer matches `CANARY_FORMAT`, instead of letting self-echo detection quietly stop
+working — a silent stop is the failure mode this project keeps finding.
+
+### Known limitations
+
+The per-chunk `checker_timeout` gate still blocks a stream when a safety-class checker runs over
+budget. Evidence shows the checker itself is cheap (max 1.95 ms measured on a loaded machine
+against a 12 ms gate), so an overrun means the process was descheduled — but the post-hoc timer
+cannot tell that apart from a genuinely slow checker, and demoting it would be fail-open. This
+stays open as a separate design item. **Resolved in 0.16.6** via timeout confirmation.
+
 ## [0.16.4] - 2026-12-01
 
 ### Fixed

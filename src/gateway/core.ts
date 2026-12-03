@@ -23,6 +23,7 @@ import { decide, pickScenario, pickTopReasonFromErrorFindings, type BehaviorScen
 import type { PolicyInput } from "../policy/engine.ts";
 import { resolveActionTaken } from "../policy/mapping.ts";
 import { directionsOf } from "../shared/types.ts";
+import { isValidRuleId, ruleHitReason } from "../shared/vocab.ts";
 import type {
   CheckerResult,
   CheckerSpec,
@@ -41,6 +42,7 @@ import { CanaryStore } from "../canary/store.ts";
 import { deriveSessionKey } from "../canary/session-key.ts";
 import { inject } from "../canary/inject.ts";
 import { checkDangerousCommandWithDedup, createDangerousCommandDedup } from "../checkers/dangerous-command-scan.ts";
+import { CANARY_FORMAT } from "../checkers/canary-return-scan.ts";
 
 /**
  * @test REQ-VETO-002
@@ -145,9 +147,37 @@ export type CanaryMetrics = { inject_skipped: number; registry_unavailable: numb
 /** 响应侧扫描单元 meta 的 canary 形状（SL-08 return-scan 判定面）：快照不可用时 canary_candidates 键缺席。 */
 export interface CanaryRequestMeta {
   readonly canary_injected: boolean;
+  /**
+   * 本会话自身 canary 的**熵段**（2026-12-02）：只给 checker 判定"自身回流"用。
+   *
+   * 不传完整 canary：它是留存凭证，扫描单元 meta 会流经日志/调试/第三方集成。
+   * 不传整串哈希：那样必须在文本上逐 27 字符窗口做 SHA-256（每帧上千次），是 CPU 放大面。
+   * 传熵段（`llmveto-canary-` 之后的 12 hex）即可：前缀是公开常量，匹配退化为子串查找。
+   * 也**不**并入 canary_candidates：候选集语义是"其他会话的串"，混进来会让 origin 归因说谎。
+   */
+  readonly canary_self_entropy?: string;
   readonly canary_candidates?: readonly string[];
   /** P1-2 归因面：与 canary_candidates 同集合，附带来源会话键；缺席时 checker 退化为只报命中。 */
   readonly canary_candidates_with_origin?: readonly { readonly canary: string; readonly origin: string }[];
+}
+
+/**
+ * 从 canary 串取熵段（`llmveto-canary-` 之后的部分）。
+ *
+ * 运行时断言而不是靠测试互钉：格式一旦漂移（前缀改变、长度变化），自身回流检测会**静默失效**
+ * ——这正是本项目反复出现过的缺陷形态（"探针通过了，但它检查的不是它声称检查的东西"）。
+ * 宁可在分配时抛错，也不要让一条安全检测无声地不再工作。
+ */
+function canaryEntropyOf(canary: string): string {
+  const { prefix, entropyLength } = CANARY_FORMAT;
+  if (!canary.startsWith(prefix)) {
+    throw new Error(`canary 格式漂移：期望前缀 "${prefix}"，实际 "${canary.slice(0, prefix.length)}"（自身回流检测会静默失效）`);
+  }
+  const entropy = canary.slice(prefix.length);
+  if (entropy.length !== entropyLength) {
+    throw new Error(`canary 格式漂移：期望熵长 ${entropyLength}，实际 ${entropy.length}（自身回流检测会静默失效）`);
+  }
+  return entropy;
 }
 
 /** canary 域的装配点（类体不直接 new 依赖：测试仍可经 config 注入路径构造替身）。 */
@@ -227,7 +257,8 @@ export class GatewayCore {
   scanWithDangerousCommandDedup(unit: ScanUnit, dedup: ReturnType<typeof createDangerousCommandDedup>): PolicyInput[] {
     const spec = this.checkersIncludingInjected(unit.direction).find((c) => c.id === "dangerous-command-scan");
     if (spec === undefined) return [];
-    const result = safeRun((u: ScanUnit) => checkDangerousCommandWithDedup(u, dedup), unit, this.budgetFor(spec.id, G1_PER_CHUNK));
+    // 2026-12-02：与 runStreamSpec 同口径——按单元字节取预算，不让 12ms 延迟门冒充判定上限。
+    const result = safeRun((u: ScanUnit) => checkDangerousCommandWithDedup(u, dedup), unit, this.streamBudgetFor(spec.id, unit));
     return [{ checkerId: spec.id, safetyClass: spec.safetyClass, threat: spec.threat, result }];
   }
 
@@ -312,14 +343,41 @@ export class GatewayCore {
     unit: ScanUnit,
     ctx: { readonly advance: boolean; readonly ledger: WindowStore | undefined; readonly sourceText: string },
   ): { readonly input: PolicyInput; readonly window?: ScanWindow } | null {
+    // 2026-12-02 修正：流式路径的预算不再是写死的 G1_PER_CHUNK(12ms)。
+    // 12ms 是**延迟目标**（G1 p99），不是"这一帧的判定成本上限"；拿它当 fail-closed 的
+    // 触发器，等于让 GC/系统负载决定"是否判定为危险"——whale-sql-audit 实测 1.9MB 请求
+    // 在 mvn test 占满 CPU 时 ~21% 被 canary-return-scan 超时中止流（内容完全无害）。
+    // 现在按帧字节数走 G3 分档（与请求侧同一套档位），12ms 只是下限：小帧仍用 G1 门，
+    // 大帧按其实际规模取预算。
     if (spec.runStream) {
-      const [result, returned] = runStreamWithBudget(spec.runStream, prev, unit, this.budgetFor(spec.id, G1_PER_CHUNK));
+      const budget = this.streamBudgetFor(spec.id, unit);
+      const [result, returned] = runStreamWithBudget(spec.runStream, prev, unit, budget);
       const window = ctx.advance ? this.advanceWindow(ctx.ledger, spec.id, prev, returned, ctx.sourceText) : prev;
       return { input: this.policyInput(spec as CheckerSpec, result), window };
     }
     if (!spec.runNonStream) return null;
-    const result = safeRun(spec.runNonStream, unit, this.budgetFor(spec.id, G1_PER_CHUNK));
+    const result = safeRun(spec.runNonStream, unit, this.budgetFor(spec.id, this.streamBudgetFor(spec.id, unit)));
     return { input: this.policyInput(spec as CheckerSpec, result) };
+  }
+
+  /**
+   * 流式单元的单帧预算：G1 门与 G3 分档取**较大者**，且封顶在 G3 顶档。
+   *
+   * 两个量回答不同的问题，取大者是唯一不会把"延迟目标"错误升级成"安全判据"的写法：
+   *   - G1_PER_CHUNK 是"这一帧不该明显拖慢首字节"——下限，保小帧的既有口径不变；
+   *   - g3BudgetForBodyBytes 是"这个规模的内容允许花多久判完"——按帧字节分档。
+   * 注入的 checkerBudgetMs 仍然优先（D-09 ③），保持既有覆盖语义。
+   *
+   * **硬上限回应 Delphi AR-02**（"大帧换更大预算"的绕过面）：上限就是 G3 顶档
+   * `G3_TIER_512KB`，`g3BudgetForBodyBytes` 对超表尾的输入本就归顶档，所以
+   * `Math.max` 的结果天然不会超过 120ms——不存在"发一个 100MB 帧就换到无限预算"。
+   * 另需注意：流式响应侧的两个主要安全类 checker（canary-return-scan、
+   * dangerous-command-scan）都对文本做 4096 字符尾部裁剪，单帧成本与帧大小无关，
+   * 这条上限对它们只是形式保障。真正的成本放大面是 tool-call-shape（按 cumulative
+   * 字节累积），它另有 256KiB 硬顶（STREAM_WINDOW_OVERFLOW_LIMIT）。
+   */
+  private streamBudgetFor(checkerId: string, unit: ScanUnit): number {
+    return this.budgetFor(checkerId, Math.max(G1_PER_CHUNK, g3BudgetForBodyBytes(Buffer.byteLength(unit.text, "utf8"))));
   }
 
   scanResponseStreamChunk(
@@ -365,6 +423,33 @@ function reasonOf(findings: readonly EvidenceFinding[], gatewayReasons?: readonl
   return pickTopReasonFromErrorFindings({ findings, checkerDeclarationOrder: CHECKER_DECLARATION_ORDER, ...(gatewayReasons !== undefined && gatewayReasons.length > 0 ? { gatewayReasons } : {}) })?.reason;
 }
 
+/**
+ * 内容命中阻断的顶层 reason（2026-12-02 修正）。
+ *
+ * 缺陷实测：2026-12-01～02 的 33 条 `blocked_before_forward` 记录**全部没有 reason 键**
+ * ——它们由 `dangerous-command-scan` 的 blocking 规则命中（verdict=finding）触发，
+ * 而 `reasonOf()` 只重放 verdict=error 的条目。顶层于是永远缺席，自动化消费方
+ * （告警/看板/verify 摘要）拿不到"为什么拒"，违反"每个拒绝都要给出一行具体诊断"。
+ *
+ * **只用于阻断路径**（`blockedBeforeForward`）：观测类 finding（如 model-label-mismatch）
+ * 只是 warn、请求照常放行，给它们写 reason 会把"这是一次拒绝"与"我看见一个告警"
+ * 混成同一形状——reason 的语义是"为什么没放行"，放行时它应当缺席。
+ *
+ * 取值：取第一个带 rule_id 的 finding 条目，构造 `rule_hit:<rule_id>`
+ *（前缀与校验同在 shared/vocab.ts，与 §4.5 词表分开：后者是"没能覆盖"，内容命中相反）。
+ * 无 rule_id 时退回 checker id——宁可粗也不留空。
+ */
+function ruleHitFindingReason(findings: readonly EvidenceFinding[]): string | undefined {
+  // 优先用满足格式契约的 rule_id；非法 id（理论上只会在新增规则时出错）退到 checker id，
+  // 再不行返回 undefined——**阻断路径绝不能因为构造 reason 而抛错**，那会让一次本该
+  // 正常返回 502 的阻断变成未捕获异常。
+  const validRuleId = findings.find((f) => f.verdict === "finding" && f.rule_id !== undefined && isValidRuleId(f.rule_id))?.rule_id;
+  if (validRuleId !== undefined) return ruleHitReason(validRuleId);
+  const anyHit = findings.find((f) => f.verdict === "finding");
+  if (anyHit === undefined) return undefined;
+  return isValidRuleId(anyHit.checker) ? ruleHitReason(anyHit.checker) : undefined;
+}
+
 /** canary 编排单步（D-04）：meta=null = 判定域外（非受管/未配置/block），不携带任何 canary 字段。 */
 interface CanaryStep { readonly forwardedBody: string; readonly meta: CanaryRequestMeta | null; readonly gatewayReason?: "registry_unavailable" | "inject_skipped"; }
 
@@ -395,6 +480,9 @@ function orchestrateCanary(
   const result = inject(req.body, canary);
   const meta = (injected: boolean): CanaryRequestMeta => ({
     canary_injected: injected,
+    // 2026-12-02：自身 canary 以哈希哨兵下传。它留存在客户端上下文里，上游"没删干净"时会在
+    // **后续轮次**回显；只给候选集（跨会话快照）的话这条路径永远看不见（实测：单会话时为空）。
+    canary_self_entropy: canaryEntropyOf(canary),
     canary_candidates: candidates,
     canary_candidates_with_origin: candidatesWithOrigin,
   });
@@ -445,18 +533,43 @@ function blockActions(degraded: boolean): readonly ("blocked_before_forward" | "
 }
 
 /**
+ * 阻断原因的三级取值：形状覆盖 > checker error 重放 > 内容命中（`rule_hit:<id>`）。
+ *
+ * 顺序判断而不是 `a ?? b ?? c`：`??` 链让调用点在 CCN 上各记一个分支，
+ * 而三级回退的**顺序**才是这里要表达的东西，顺序判断读起来也更直白。
+ */
+function blockReasonOf(reqFindings: readonly EvidenceFinding[], overrideReason?: string): string | undefined {
+  if (overrideReason !== undefined) return overrideReason;
+  const fromErrors = reasonOf(reqFindings);
+  if (fromErrors !== undefined) return fromErrors;
+  return ruleHitFindingReason(reqFindings);
+}
+
+/**
  * 请求侧阻断。
  * @param overrideReason 覆盖顶层 reason（SL-05 的形状判定用：形状阻断没有 finding，
  *   若沿用 `reasonOf(findings)` 就会写出空 reason——"阻断了但说不出为什么"正是本项目要避免的形态）
+ *
+ * 2026-12-02：阻断必须**总有**原因。三级取值——形状覆盖 > checker error 重放 >
+ * 内容命中（`rule_hit:<rule_id>`）。此前第三级缺失，内容命中阻断的 reason 恒为空。
  */
 function blockedBeforeForward(reqFindings: EvidenceFinding[], degraded: boolean, body: string, overrideReason?: string): ChatOutcome {
+  return blockedOutcome({ findings: reqFindings, actionTaken: resolveActionTaken(blockActions(degraded)), reason: blockReasonOf(reqFindings, overrideReason), body });
+}
+
+/** 阻断响应的冻结形状（`status` + body 单点声明，避免两处字面量各写一遍）。 */
+const REJECT_STATUS = 502 as const;
+const REJECT_BODY = JSON.stringify({ error: { code: "llmveto:rejected" } });
+
+/** 阻断 outcome 的组装（纯数据拼装，无分支）。 */
+function blockedOutcome(p: { readonly findings: EvidenceFinding[]; readonly actionTaken: ActionTaken; readonly reason: string | undefined; readonly body: string }): ChatOutcome {
   return {
-    status: 502,
-    body: JSON.stringify({ error: { code: "llmveto:rejected" } }),
-    actionTaken: resolveActionTaken(blockActions(degraded)),
-    findings: reqFindings,
-    reason: overrideReason ?? reasonOf(reqFindings),
-    forwardedBody: body, canaryMeta: null, // block 前置：编排不进入，链上 sha = 客户端原体
+    status: REJECT_STATUS,
+    body: REJECT_BODY,
+    actionTaken: p.actionTaken,
+    findings: p.findings,
+    reason: p.reason,
+    forwardedBody: p.body, canaryMeta: null, // block 前置：编排不进入，链上 sha = 客户端原体
     deliveredChunks: 0,
     scenario: "1",
   };
@@ -489,18 +602,18 @@ function upstreamFailureOutcome(p: UpstreamFailureParams): Promise<ChatOutcome> 
 }
 
 /** canary meta 随声明面并入全部响应侧扫描单元（SL-08 return-scan 判定面）；判定域外保持 declaredMeta 原样。 */
+const CANARY_META_KEYS = ["canary_self_entropy", "canary_candidates", "canary_candidates_with_origin"] as const;
+
 function responseMetaFor(canaryMeta: CanaryRequestMeta | null, declaredMeta: Record<string, unknown>): Record<string, unknown> {
   if (canaryMeta === null) return declaredMeta;
-  return {
-    ...declaredMeta,
-    canary_injected: canaryMeta.canary_injected,
-    ...(canaryMeta.canary_candidates !== undefined ? { canary_candidates: canaryMeta.canary_candidates } : {}),
-    // P1-2：归因面必须一并并入扫描单元。此处的逐键构造是第二个"静默丢弃"点——
-    // 编排层算出了 with_origin，但未并入 meta 时 checker 永远读不到它。
-    ...(canaryMeta.canary_candidates_with_origin !== undefined
-      ? { canary_candidates_with_origin: canaryMeta.canary_candidates_with_origin }
-      : {}),
-  };
+  // 逐键构造曾是两个"静默丢弃"点（哨兵、归因面）：加了新键却忘了在这里透传，
+  // checker 就永远读不到。改成"按键名清单拷贝"，新键只需登记进 CANARY_META_KEYS。
+  const passthrough: Record<string, unknown> = { canary_injected: canaryMeta.canary_injected };
+  for (const key of CANARY_META_KEYS) {
+    const v = canaryMeta[key];
+    if (v !== undefined) passthrough[key] = v;
+  }
+  return { ...declaredMeta, ...passthrough };
 }
 
 /**

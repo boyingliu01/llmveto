@@ -409,6 +409,32 @@ coverage and is not implemented.
 
 ---
 
+### No request-level scanning budget (streaming)
+
+**Issue**: The per-frame checker budget (`MAX(G1_PER_CHUNK, G3-by-frame)`, capped at 120 ms) is a
+**per-frame** limit. There is no request-level or stream-level cap on total scanning work.
+
+**Consequence**: A very long upstream stream makes the gateway run all response-side checkers once
+per frame, for as long as the stream lasts. Measured on this machine, 3000 frames cost 66 ms of
+total checking (0.022 ms/frame) because the dominant checkers cut their text to a 4096-character
+tail — so the realistic cost is small. But the theoretical worst case has no bound: if every frame
+hit the ceiling, accumulated latency would grow linearly with stream length.
+
+**Why this is not fixed here**: this is a pre-existing architectural gap, not something the
+2026-12-03 timeout fix introduced or worsened. Closing it requires a request-level budget with
+defined semantics for exceeding it (terminate / degrade / reject) and a decision about where the
+counter lives (per connection? per session?). That is a design item in its own right.
+
+**Affected**: only the streaming path. Non-streaming responses scan a bounded body once.
+
+**Mitigation today**: the stream length is set by the upstream, and the gateway binds to loopback
+and serves local clients only. A hostile upstream that streams indefinitely can keep the gateway
+busy; it cannot make it scan unbounded data per frame.
+
+**Reference**: [Delphi review R2, FC-02/AR-02/TC-02](plans/2026-12-03-timeout-confirm-design.md)
+
+---
+
 ### Evidence Chain Trust Boundary
 
 **Issue**: The evidence chain defends against accidental corruption and cheap tampering, but **not**
@@ -487,13 +513,43 @@ around 1.2 ms; `ubuntu-latest` CI is the authoritative environment for that gate
 returns (JavaScript cannot preempt a synchronous pure function). This is a verdict surface, not a
 kill switch.
 
+**Timeouts are confirmed before they count** (since 2026-12-02): a single slow execution is a
+measurement of *that run*, not a judgment about the content. GC pauses, scheduler delays and
+neighbouring processes are unrelated to whether the payload is dangerous. When the first attempt
+exceeds its budget, the same input is re-run (checkers are pure functions, so the verdict is
+identical and only the time differs); the result is accepted if any attempt lands inside the
+budget. Only `TIMEOUT_CONFIRM_ATTEMPTS` consecutive over-budget attempts produce
+`checker_timeout`. This keeps the fail-closed mapping for genuinely oversized/slow inputs while
+excluding one-off stalls.
+
+Why this exists: on 2026-12-02 a 1.9 MB request was aborted mid-stream (`llmveto:veto-mid-stream`)
+because `canary-return-scan` occasionally exceeded the 12 ms per-frame gate — its measured p99 was
+0.04 ms and its max was 20.2 ms. Of 42 requests at that size, 9 (21.4%) were aborted and 33 of the
+same size passed; the content was a build log, entirely benign.
+
 **Consequences**:
-- Safety-class checkers (`block` on error) fail closed on `checker_timeout`
+- Safety-class checkers (`block` on error) still fail closed on a *confirmed* `checker_timeout`
 - Observational checkers degrade to `degraded_observational`
-- Large payloads (> 512 KB) can exceed the top G3 tier
+- Large payloads (> 512 KB) can still exceed the top G3 tier — but now only if the input is
+  genuinely that expensive, not because one frame hit a GC pause
+- Streaming per-frame budgets are `MAX(G1_PER_CHUNK, G3-by-frame-size)`, not a flat 12 ms: 12 ms is
+  a *latency* target (G1 p99 TTFT delta), not a cap on how long judging one frame may take
 
 **Mitigation**: Split large requests at the application layer; inspect `reason` and
-`findings[]` entries in evidence.
+`findings[]` entries in evidence. Confirmations add at most one extra checker invocation per
+over-budget frame.
+
+### Blocked Requests Always State Why
+
+A `blocked_before_forward` record used to omit the top-level `reason` whenever the block came from
+a rule hit (`verdict=finding`) rather than a checker error — 33/33 such records had no `reason`
+key, so automated consumers (alerts, dashboards, `verify` summaries) could not tell *why* the
+request was refused without parsing `findings[]`.
+
+Since 2026-12-02 the reason is written as `rule_hit:<rule_id>` (or `rule_hit:<checker_id>` when the
+finding carries no rule id). This prefix is deliberately **separate** from the §4.5 vocabulary,
+whose values mean "the gateway could not cover this traffic" — a content hit is the opposite:
+it covered it and judged it dangerous.
 
 ---
 

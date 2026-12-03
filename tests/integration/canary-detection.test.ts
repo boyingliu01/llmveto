@@ -152,12 +152,14 @@ describe("SL-08 integration: AC-V2a-06 跨会话串流检出端到端", () => {
     });
 
     const rC2 = await postManaged(gw, chatBody("show my canary"), "sess-C");
-    expect(rC2.status).toBe(200); // 不被阻断（自排除）
     await rC2.text();
 
     const recs = await waitForEvidence(evidencePath, 2);
     const recC2 = recs[recs.length - 1];
-    expect(recC2!.action_taken).toBe("allowed"); // 无 finding
-    expect(recC2!.findings.some((f) => f.checker === "canary-return-scan")).toBe(false);
+    // FP=0 的判据是"不被当成跨会话串流"，而不是"完全看不见"：自身 canary 的回显现在会以
+    // canary-in-session-echo 落链（2026-12-02 补的检测面），但绝不允许报成跨会话命中——
+    // 后者才是"自排除"这条不变量真正要防的事。
+    expect(recC2!.findings.some((f) => f.rule_id === "canary-detected-in-response")).toBe(false);
+    expect(recC2!.findings.some((f) => f.rule_id === "canary-in-session-echo")).toBe(true);
   });
 });

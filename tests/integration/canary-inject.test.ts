@@ -393,7 +393,9 @@ describe("SL-07 integration ⑤: 判定域外（非受管 / block）与 inject_s
     expect(mock.requests).toHaveLength(0); // 未转发
     const recs = await waitForEvidence(evidencePath);
     expect(recs[0]!.request_body_sha256).toBe(sha256Hex(original)); // 原体（无注入、无编排）
-    expect("reason" in recs[0]!).toBe(false);
+    // 2026-12-02：阻断必须带顶层 reason。此前 finding（无 rule_id）触发的阻断会写出
+    // 整键缺席的记录——自动化消费方拿不到拒因。该桩没有 rule_id，故退回到 checker id。
+    expect(recs[0]!.reason).toBe("rule_hit:block-probe");
     expect(existsSync(registryPath)).toBe(false); // 未过闸 → 不分配（分配点 = 过闸时）
   });
 });

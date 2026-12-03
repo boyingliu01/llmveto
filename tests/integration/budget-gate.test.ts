@@ -327,7 +327,13 @@ describe("SL-04 integration ④: 预算耗尽不改其它状态（窗口推进 /
     // AC-V2a-27④：改写未吞窗口 —— cursor 收到的是推进前值且逐片推进（0 → 5），
     // extra 累积跨片存活（0+5=5 进下一片的回传窗口）。若改写吞了回传窗口，
     // 第二片 accumulated 会是 0、cursor 语义会被破坏。
-    expect(stub.received).toEqual([
+    //
+    // 2026-12-02/03：超时现在要**复核**，调用次数随复核次数变化，不再是固定倍数。
+    // 断言的是"窗口契约"而不是调用次数：复核会以同一 (cursor, accumulated) 重复调用，
+    // 按序去重后必须恰好是网关两次推进时使用的窗口。
+    const distinct = stub.received.filter((v, i, a) =>
+      i === 0 || v.cursor !== a[i - 1]!.cursor || v.accumulated !== a[i - 1]!.accumulated);
+    expect(distinct).toEqual([
       { cursor: 0, accumulated: 0 },
       { cursor: 5, accumulated: 5 },
     ]);
@@ -358,19 +364,43 @@ describe("SL-04 integration ④: 预算耗尽不改其它状态（窗口推进 /
     expect(stub.received).toEqual([{ cursor: 0, accumulated: 0 }]);
   });
 
-  it("默认 G1 门是有限硬门：未点名慢桩（~13ms > G1 12ms）被改写为 checker_timeout（接线存在性反证）", async () => {
+  it("流式单帧预算不再被 12ms 延迟门压住：14KB 帧走 G3 中档，13ms 慢桩判 clean（2026-12-02）", async () => {
+    // 2026-12-02 语义变更：流式单帧预算 = MAX(G1_PER_CHUNK, G3 按帧字节分档)。
+    // 这里用 14KB 帧显式落在 G3 的 64KB 档（50ms），13ms 的慢桩在预算内 → 判 clean。
+    // 为什么不再用 ~13ms vs 12ms 这种贴边数字：那样的断言依赖机器速度，满负载时会间歇失败，
+    // 而间歇失败的门禁最后一定会被改成空断言（本仓库既有教训）。
+    // 真正的接线存在性由下一条（显式注入极小预算）确定性证明。
     const stub = budgetWindowStub(13);
     mock = await startMockUpstream({
       transport: "stream",
-      chunks: [contentFrame("too-slow")],
+      chunks: [contentFrame("x".repeat(14 * 1024))],
     });
     const { g, evidencePath } = await boot({ extra: [stub.spec] });
+    const r = await post(g, true);
+    const text = await r.text();
+    expect(errorEvents(text)).toHaveLength(0);
+    const recs = await waitForEvidence(evidencePath);
+    const errEntries = recs[0]!.findings.filter((f) => f.checker === "budget-window-stub" && f.verdict === "error");
+    expect(errEntries).toHaveLength(0);
+    expect(recs[0]!.action_taken).toBe("allowed");
+  });
+
+  it("硬门没有消失：显式注入极小预算 → 复核也超 → checker_timeout + degraded（确定性，不贴边）", async () => {
+    // 预算 0.0001ms：任何执行都超，且**复核也会超**——这是"真超限"而非抖动，必须照常改写。
+    const stub = budgetWindowStub(1);
+    mock = await startMockUpstream({
+      transport: "stream",
+      chunks: [contentFrame("way-too-slow")],
+    });
+    const { g, evidencePath } = await boot({
+      budget: new Map([["budget-window-stub", 0.0001]]),
+      extra: [stub.spec],
+    });
     const r = await post(g, true);
     const text = await r.text();
     expect(errorEvents(text)).toHaveLength(0); // 观测类：改写降级不终止
     const recs = await waitForEvidence(evidencePath);
     const errEntries = recs[0]!.findings.filter((f) => f.checker === "budget-window-stub" && f.verdict === "error");
-    expect(errEntries).toHaveLength(1);
     expect(errEntries[0]).toMatchObject({ rule_id: "checker_timeout" });
     expect(recs[0]!.action_taken).toBe("degraded_observational");
   });

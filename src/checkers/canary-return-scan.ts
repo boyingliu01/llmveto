@@ -4,6 +4,8 @@ import type {
   Finding,
   NonStreamChecker,
   ScanUnit,
+  ScanWindow,
+  StreamChecker,
 } from "../shared/types.ts";
 import { scanTexts } from "../shared/types.ts";
 
@@ -21,6 +23,26 @@ import { scanTexts } from "../shared/types.ts";
  */
 
 export const CHECKER_ID = "canary-return-scan";
+
+/** 跨会话命中：另一个会话的 canary 出现在本会话响应里（安全类，finding=block）。 */
+const CROSS_RULE_ID = "canary-detected-in-response";
+/**
+ * 本会话命中：**自己**的 canary 出现在响应里（低权威，只告警）。
+ *
+ * 为什么必须有这条：`canary_candidates` 是跨会话快照（刻意排除自身），可网关注入的那串
+ * canary 会留存在客户端自己的上下文里。上游"没删干净"时，它会在**后续轮次**原样回显——
+ * 那个字符串永远不在候选集里，安全类判定永远看不见（2026-12-02 实测：单会话时候选集为空，
+ * T1a 在流式路径上整条空转）。纳入检测后它仍保持低权威：只有单一会话时"串了谁"无法归因，
+ * 一律阻断会把自排除的 FP=0 保证换成 FP 满天飞。
+ */
+export const SELF_RULE_ID = "canary-in-session-echo";
+
+
+/** 归并重投影标记（与 gateway 侧 REPROJECTION_META_KEY 同字面量；checker 不得 import gateway，见架构边界）。 */
+const REPROJECTION_META_KEY = "llmveto_reprojected";
+
+/** 流式累积尾部（UTF-16 码元）：canary 27 字符，尾部远大于它；与响应总长无关。 */
+export const STREAM_TAIL_CHARS = 4096;
 
 function readStringArray(meta: Readonly<Record<string, unknown>>, key: string): readonly string[] {
   const v = meta[key];
@@ -62,28 +84,147 @@ function hitFinding(origin: string | undefined): Finding {
     threat: "T1a",
     verdict: "finding",
     severity: "high",
-    rule_id: "canary-detected-in-response",
+    rule_id: CROSS_RULE_ID,
   };
   return origin === undefined ? base : { ...base, origin };
 }
 
-export const checkCanaryReturnScan: NonStreamChecker = (unit: ScanUnit): CheckerResult => {
-  const candidates = readStringArray(unit.meta, "canary_candidates");
-  const originOf = new Map(readCandidatesWithOrigin(unit.meta).map((c) => [c.canary, c.origin]));
-  if (candidates.length === 0) {
-    return { verdict: "clean", evidence: [] };
-  }
+/**
+ * 自身 canary 的 meta 通道：**只传共享前缀锚，不传完整串**。
+ *
+ * 为什么不传完整 canary：canary 是密钥材料，扫描单元 meta 会流经日志、调试输出与第三方
+ * 集成。这是第一位专家的意见，采纳。
+ * 为什么不传完整串的哈希：想在文本里做"有没有它"的判定，就必须逐窗口哈希（27 字符定长
+ * 窗口 × 每帧 ~4000 个位置），实测每帧上千次 SHA-256 —— 第二位/第三位专家的意见，同样采纳。
+ *
+ * 折中：canary 形如 `llmveto-canary-<12 hex>`。前缀 `llmveto-canary-` 是**公开常量**、
+ * 12 hex 是**不可伪造的熵**。meta 只传熵部分（12 字符），匹配时要求"熵前必须是已知前缀"。
+ * 于是：
+ *   - 元数据里泄出的只是熵，没有前缀上下文它不构成可直接粘贴的凭证（且熵本身不可逆）；
+ *   - 匹配退化为**子串查找**（原生 String.includes，无逐窗口哈希），成本回到 O(n)；
+ *   - 误报面：需要文本恰好出现 `llmveto-canary-` + 本会话熵，概率 16^-12。
+ */
+export const SELF_CANARY_PREFIX = "llmveto-canary-";
+/** 熵长度（AC-V2a-07：15 字符前缀 + 12 hex = 27）。 */
+export const SELF_CANARY_ENTROPY_LENGTH = 12;
 
-  // scanTexts 契约：返回 [text] 或 [text, decoded]，任一命中即为 finding
-  for (const text of scanTexts(unit)) {
+/**
+ * canary 格式的**单一真相源**：前缀与熵长。
+ * 网关用它剖分熵段并在格式漂移时抛出（运行时断言），checker 用它拼匹配锚。
+ * 两处读同一常量，避免"格式改了、检测静默失效"这一类缺陷。
+ */
+export const CANARY_FORMAT = Object.freeze({
+  prefix: SELF_CANARY_PREFIX,
+  entropyLength: SELF_CANARY_ENTROPY_LENGTH,
+});
+
+/** 熵段字符集：store 生成的是小写 hex（`randomBytes(6).toString("hex")`）。 */
+const ENTROPY_PATTERN = /^[0-9a-f]+$/;
+
+/**
+ * 校验并返回熵段；**形状不对就抛错**，不静默关闭检测。
+ *
+ * 错误策略必须与网关侧 `canaryEntropyOf` 对称（Delphi code-walkthrough 第 5 轮 TC-01）：
+ * meta 侧拿到畸形熵段时返回 null，等于"检测悄悄不再工作"——这正是本仓库反复出现的缺陷
+ * 形态（探针通过、实际什么也没检查）。宁可在写入证据前大声失败，也不要让一条安全检测
+ * 无声地停摆。
+ *
+ * 但"键缺席"不是畸形：调用方没配置 canary（非受管路由、canary 未启用）时该键本就不存在，
+ * 这与"给了但给错了"是两回事——前者是正常状态，后者是缺陷。
+ */
+function selfEntropyOf(meta: Readonly<Record<string, unknown>>): string | null {
+  if (!("canary_self_entropy" in meta)) return null;
+  const v = meta["canary_self_entropy"];
+  if (typeof v !== "string") {
+    throw new Error(`canary_self_entropy 形状非法：期望 string，实际 ${typeof v}`);
+  }
+  if (v.length !== CANARY_FORMAT.entropyLength || !ENTROPY_PATTERN.test(v)) {
+    throw new Error(
+      `canary_self_entropy 形状非法：期望 ${CANARY_FORMAT.entropyLength} 位 hex，实际 "${v}"（自身回流检测会静默失效）`,
+    );
+  }
+  return v;
+}
+
+/**
+ * 对一段文本做判定：跨会话命中优先于自身命中（同时出现时报告更严重的那条）。
+ * `texts` 是 scanTexts 的全部投影（原文 + 转义还原投影）。
+ */
+function classifyTexts(
+  texts: readonly string[],
+  candidates: readonly string[],
+  originOf: ReadonlyMap<string, string>,
+  selfEntropy: string | null,
+): Finding | null {
+  for (const text of texts) {
     for (const candidate of candidates) {
-      if (text.includes(candidate)) {
-        return { verdict: "finding", evidence: [hitFinding(originOf.get(candidate))] };
-      }
+      if (text.includes(candidate)) return hitFinding(originOf.get(candidate));
     }
   }
+  const selfNeedle = selfEntropy === null ? null : SELF_CANARY_PREFIX + selfEntropy;
+  if (selfNeedle !== null && texts.some((t) => t.includes(selfNeedle))) {
+    // origin 刻意缺席：本规则的命中来源就是"本会话"，写一个 origin 等于重复同一事实。
+    return {
+      checker: CHECKER_ID,
+      threat: "T1a",
+      verdict: "finding",
+      severity: "medium",
+      rule_id: SELF_RULE_ID,
+    };
+  }
+  return null;
+}
 
-  return { verdict: "clean", evidence: [] };
+export const checkCanaryReturnScan: NonStreamChecker = (unit: ScanUnit): CheckerResult => {
+  const candidates = readStringArray(unit.meta, "canary_candidates");
+  const selfEntropy = selfEntropyOf(unit.meta);
+  if (candidates.length === 0 && selfEntropy === null) {
+    return { verdict: "clean", evidence: [] };
+  }
+  const originOf = new Map(readCandidatesWithOrigin(unit.meta).map((c) => [c.canary, c.origin]));
+  // scanTexts 契约：返回 [text] 或 [text, decoded]，任一命中即为 finding
+  const hit = classifyTexts(scanTexts(unit), candidates, originOf, selfEntropy);
+  return hit === null ? { verdict: "clean", evidence: [] } : { verdict: "finding", evidence: [hit] };
+};
+
+/** 流式累积状态键（ScanWindow.extra 的单一键名）。 */
+const ACC_KEY = "canary_acc";
+
+/**
+ * 流式：每帧把文本并入有界尾部后整体判定。
+ *
+ * 为什么不能逐帧独立扫（此前的实际状态）：该 checker 没有 runStream 时，网关退到
+ * runNonStream —— 每帧都是一份独立单元，canary 被帧边界切开就永远凑不起来；而且
+ * **窗口完全不推进**（cursor 恒 0）。真实上游把 delta 按任意切点分发，逐帧独立匹配
+ * 形同虚设。累积尾部同时保留了"跨帧命中"与"单帧成本与响应总长无关"两个性质。
+ */
+export const checkCanaryReturnScanStream: StreamChecker = (
+  window: ScanWindow,
+  chunk: ScanUnit,
+): readonly [CheckerResult, ScanWindow] => {
+  // 归并重投影（advance:false）是已消费内容的重放：窗口零推进，但**照常判定**。
+  // 跳过判定的写法会把"canary 藏在 tool_calls.arguments 里"整类漏掉（2026-12-02 Delphi 指出）：
+  // 归并文本正是工具参数的重投影，跳过它等于让攻击者把 canary 塞进工具参数。
+  const reprojected = chunk.meta[REPROJECTION_META_KEY] === true;
+  const prev = typeof window.extra?.[ACC_KEY] === "string" ? (window.extra[ACC_KEY] as string) : "";
+  // 判定用的尾部：重投影**同样**接在前文之后。若只用 chunk.text，跨"普通帧 → 重投影帧"
+  // 边界的串会漏检（2026-12-02 Delphi 第二/三席指出，已实测复现）。
+  const acc = (prev + chunk.text).slice(-STREAM_TAIL_CHARS);
+  const next: ScanWindow = reprojected
+    ? window // 重投影窗口零推进：它不产生新的消费，只做判定
+    : {
+      pendingBytes: window.pendingBytes, // 由网关侧维护；checker 透传
+      cursor: window.cursor + chunk.text.length,
+      extra: { ...window.extra, [ACC_KEY]: acc },
+    };
+  const candidates = readStringArray(chunk.meta, "canary_candidates");
+  const selfEntropy = selfEntropyOf(chunk.meta);
+  if (candidates.length === 0 && selfEntropy === null) return [{ verdict: "clean", evidence: [] }, next];
+  const originOf = new Map(readCandidatesWithOrigin(chunk.meta).map((c) => [c.canary, c.origin]));
+  // 原文与还原投影都判定：转义写法（`\u200b`）不该是绕过面，与 scanTexts 契约同口径。
+  const texts = scanTexts({ ...chunk, text: acc });
+  const hit = classifyTexts(texts, candidates, originOf, selfEntropy);
+  return [hit === null ? { verdict: "clean", evidence: [] } : { verdict: "finding", evidence: [hit] }, next];
 };
 
 export const CANARY_RETURN_SCAN_SPEC = {
@@ -93,4 +234,5 @@ export const CANARY_RETURN_SCAN_SPEC = {
   safetyClass: true, // T1a 安全类 → finding=block
   threat: "T1a",
   runNonStream: checkCanaryReturnScan,
+  runStream: checkCanaryReturnScanStream,
 } as const;

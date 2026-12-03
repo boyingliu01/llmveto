@@ -82,6 +82,14 @@ const ALLOWLIST: readonly Exemption[] = [
     reason: "命中段结束位置，用于判断是否在反引号/引号内，只读长度",
   },
   {
+    file: "canary-return-scan.ts",
+    // 2026-12-02：流式累积尾部需要逐帧取文本（跨帧才拼得全 canary），累积后用
+    // scanTexts({...chunk, text: acc}) 做**双投影**判定；`chunk.text` 本身只参与拼接与
+    // cursor 推进，不单独判定。裁剪后文本广度高但同样经 scanTexts，不扩大绕过面。
+    pattern: /chunk\.text(?:\.[a-zA-Z]+)?/,
+    reason: "流式有界尾部累积（拼接/cursor），判定另经 scanTexts 双投影",
+  },
+  {
     file: "tool-call-shape.ts",
     // `chunk.text.length` in stream checker —— window overflow 累积字节计数，
     // `chunk.text` 用于流式文本累积（非安全判定）；实际 tool call 提取与三子规则

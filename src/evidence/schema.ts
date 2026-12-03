@@ -1,4 +1,5 @@
 import type { ActionTaken, BodyCapture } from "../shared/types.ts";
+import { isRuleHitReason, RULE_HIT_REASON_PREFIX } from "../shared/vocab.ts";
 
 /**
  * @test REQ-VETO-007
@@ -143,12 +144,30 @@ function collectMissing(r: Record<string, unknown>): string[] {
   return REQUIRED_FIELDS.filter((f) => !(f in r)).map((f) => `missing: ${f}`);
 }
 
-/** 顶层 reason（D-10）：可选位 —— 键缺席合法；在场则必须是 §4.5 词表值（REQ-V2a-14）。 */
+/**
+ * 顶层 reason（D-10）：可选位 —— 键缺席合法；在场则必须是 §4.5 词表值或内容命中标记。
+ * 内容命中标记（`rule_hit:<rule_id>`）的语义与常量定义在 shared/vocab.ts——gateway 产出、
+ * 此处校验，单一真相源，避免两处各写一份前缀。
+ *
+ * **兼容契约（回应 Delphi AR-03 / FC-04）**：`reason` 现在是两族值的并集，消费方按
+ * 前缀分流即可，不存在"未知值"：
+ *   - §4.5 六值（无前缀）      → 语义"网关/checker 没能覆盖这段流量"（**这是缺失，不是证据**）
+ *   - `rule_hit:<rule_id>`     → 语义"覆盖了，且判为危险"（内容命中）
+ * 既有消费方若用白名单匹配 §4.5 六值，遇到 `rule_hit:` 会落到"未知"分支——但 `reason`
+ * 本来就是可选位（无异常时整键缺席），任何严格按白名单解析的消费方**必须**已经处理
+ * "键缺席"这一情形，把 `rule_hit:` 并入同一分支即正确（两者的正确反应都是"看 findings[]"）。
+ * 新增前 `reason` 恒为缺席或 §4.5 值，故本次是**纯增量**，不改变任何既有值的含义，
+ * `evidence_version` 保持 1（与第 42 行 canary 字段的同类判断一致）。
+ */
+/** `reason` 的合法域：缺席、§4.5 词表值，或格式合法的 `rule_hit:<rule_id>`。 */
+function isAcceptableReason(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  return REASON_VOCAB.includes(value) || isRuleHitReason(value);
+}
+
 function checkReason(r: Record<string, unknown>, push: (m: string) => void): void {
-  if (!("reason" in r)) return;
-  const reason = r.reason;
-  if (typeof reason === "string" && REASON_VOCAB.includes(reason)) return;
-  push(`reason: must be absent or one of §4.5 values (${REASON_VOCAB.join("|")}), got ${String(reason)}`);
+  if (!("reason" in r) || isAcceptableReason(r.reason)) return;
+  push(`reason: must be absent or one of §4.5 values (${REASON_VOCAB.join("|")}) or '${RULE_HIT_REASON_PREFIX}<rule_id>', got ${String(r.reason)}`);
 }
 
 /** 运行时 schema 断言：verify 消费入口 + writer 落盘前调用。 */

@@ -62,29 +62,149 @@ export const CHECKER_TIMEOUT_RESULT: CheckerResult = Object.freeze({
   reason: "checker_timeout",
 });
 
+/**
+ * 超时确认的重试次数（2026-12-02）。
+ *
+ * 为什么需要重试：超时是**对本次执行的测量**，不是对内容的判定。checker 是纯函数，
+ * 同一输入再跑一次必然得到同一结论、只是耗时可能不同；因此"第一次超、重试不超"
+ * 只可能是运行时抖动（GC / 调度 / 邻进程抢占），而不是这段内容更危险。
+ * whale-sql-audit 实测：canary-return-scan 单帧 p99=0.04ms、max=20.2ms——
+ * 尖峰与内容规模无关，纯粹是停顿。拿它当 fail-closed 触发器，等于让机器负载决定
+ * "是否判定为危险"。
+ *
+ * 取值 2 = 首次 + 一次复核：抖动是偶发的，连续两次都超才认为输入本身确实超出预算。
+ * 这保住了"真超预算必须按超限处理"的语义（重试会再超），同时把单次尖峰排除在外。
+ */
+export const TIMEOUT_CONFIRM_ATTEMPTS = 2 as const;
+
 /** 事后谓词：elapsed >= budget 判超（与 bench classifyLatency 的 g3_timeout 同口径）。 */
-function budgetExceeded(startedAt: number, budgetMs: number): boolean {
-  return performance.now() - startedAt >= budgetMs;
+function budgetExceeded(startedAt: number, budgetMs: number, now: () => number): boolean {
+  return now() - startedAt >= budgetMs;
 }
 
-/** 非 stream checker 预算包裹：超时改写 result（evidence 丢弃），未超时原样返回。 */
-export function runWithBudget(fn: NonStreamChecker, unit: ScanUnit, budgetMs: number): CheckerResult {
-  const startedAt = performance.now();
-  const result = fn(unit);
-  return budgetExceeded(startedAt, budgetMs) ? CHECKER_TIMEOUT_RESULT : result;
+/**
+ * 可注入的计时源（默认 `performance.now`）。
+ *
+ * 存在的理由：超时复核的**正确性**（单次尖峰不计、连续超限计）必须能被确定性测试检验。
+ * 用真实时钟 + 忙等写测试，在满负载的 CI 上"快"的那一轮也可能超时——那样的测试会
+ * 间歇变红，而间歇变红的门禁最后一定被改成空断言（本仓库的既有教训）。
+ */
+export type Clock = () => number;
+
+const realClock: Clock = () => performance.now();
+
+/**
+ * 复核取最严结果——但"最严"的序**不是** simple severity（回应 Delphi R2 AR-01）。
+ *
+ * 为什么不能 "finding > error > clean" 这种线性序：`error` 的语义是**这次检查没跑完**
+ * （`checker_timeout` / `scanner_error`），而 `finding` 的语义是**检查跑完了且发现危险**。
+ * 把 error 排在 clean 之上，会在"首轮超时（error）+ 复核 clean"时返回 error——看似
+ * fail-closed，实则把一个**没查完**的中间态当成了结论记进 evidence，让下游误以为
+ * "已充分检查且判定为异常"。error 不应与 finding 同权参与"最严"。
+ *
+ * 正确语义：**finding 是唯一的"证据"**，error 与 clean 都是"没有证据"。
+ *   - 任一轮 finding      → finding（证据优先，复核不能推翻）
+ *   - 否则任一轮 error    → error  （仍未完成 → 保持 fail-closed 的降级/阻断语义）
+ *   - 否则                → clean
+ * 这样 error 仍按原映射生效（安全类 block、观测类 degraded），但不会被包装成证据。
+ */
+function strictest(a: CheckerResult, b: CheckerResult): CheckerResult {
+  // 按"证据优先"的固定序逐级挑选：finding > error > clean。
+  // 写成"候选表 + find"，而不是四条 if——后者每个条件各记一个分支（CCN 5），
+  // 而这里要表达的只是"取序最前者"，表本身就是这份优先级的完整清单。
+  const PREFERENCE: readonly CheckerResult["verdict"][] = ["finding", "error"];
+  const preferred = PREFERENCE.find((v) => a.verdict === v || b.verdict === v);
+  if (preferred === undefined) return b;
+  return a.verdict === preferred ? a : b;
+}
+
+/**
+ * 统一的"测一次 → 超阈值才复核"骨架（两条路径共用，避免分支各写一遍）。
+ *
+ * @param run 执行并返回结果（非流式在闭包里跑 checker；流式只取 result 位）
+ * @param onOver 首次判定超阈值时的处置（即复核）
+ */
+function measureOnce(
+  run: () => CheckerResult,
+  budgetMs: number,
+  clock: Clock,
+  onOver: (rerun: () => CheckerResult, first: CheckerResult) => CheckerResult,
+): CheckerResult {
+  const startedAt = clock();
+  const first = run();
+  return budgetExceeded(startedAt, budgetMs, clock) ? onOver(run, first) : first;
+}
+
+/**
+ * 非 stream checker 预算包裹：超时**只在复核后**才改写为 timeout，
+ * 且复核结果与首轮取最严者（复核不能推翻已发现的危险）。
+ */
+export function runWithBudget(fn: NonStreamChecker, unit: ScanUnit, budgetMs: number, clock: Clock = realClock): CheckerResult {
+  return measureOnce(() => fn(unit), budgetMs, clock, (rerun, first) => confirmTimeout(rerun, budgetMs, clock, first));
+}
+
+/**
+ * 超时复核：首轮判超后用同一输入复跑，**在总截止时间内**任一轮完成即采用该轮结果。
+ *
+ * 抽成函数而非在调用点各写一遍：`runWithBudget` / `runStreamWithBudget` 两条路径
+ * 必须用同一套确认语义，否则"请求侧认为抖动、响应侧认为危险"会出现双标准。
+ *
+ * **新增成本有界（回应 Delphi R3 FC-01）**：复核从**首轮结束时刻**起算，至多再花
+ * 一个 `budgetMs`。即本次改动给单帧新增的最坏成本 = 1×budget，而不是让它翻倍到
+ * 2×budget——同时真实抖动通常远小于这个额度（p99 0.04ms），复核几乎总能完成。
+ *
+ * 为什么不把上界定成"首轮起点 + 1.5×budget"：那会让"首轮严重超时"（如 5 倍 budget）
+ * 时复核完全不执行，而这恰是最需要确认的情形（超得多，是抖动还是真慢？）。
+ * 首轮耗时是既有行为、不受本次改动约束；本次能承诺的只是"我自己新增的成本有界"。
+ *
+ * @param first 首轮结果（已确认超时）。它**参与比较**而不被直接丢弃：
+ *   即便 checker 有状态导致复核返回 clean，首轮的 finding 仍然胜出。
+ */
+function confirmTimeout(rerun: () => CheckerResult, budgetMs: number, clock: Clock, first: CheckerResult): CheckerResult {
+  // 截止时间从**首轮结束**算起：复核这一份新增成本不超过一个预算。
+  const deadline = clock() + budgetMs;
+  for (let attempt = 1; attempt < TIMEOUT_CONFIRM_ATTEMPTS; attempt += 1) {
+    const remaining = deadline - clock();
+    // 剩余额度已耗尽：不再复核。这是"确属超限"的另一种形态（两轮合计超出上界）。
+    if (remaining <= 0) break;
+    const startedAt = clock();
+    const retry = rerun();
+    if (!budgetExceeded(startedAt, remaining, clock)) return strictest(first, retry);
+  }
+  // 复核也超时：确属超限。但若首轮（或复核）已经拿到 finding，那个命中必须保留——
+  // 超时只说明"没在预算内跑完"，不说明"没发现东西"。
+  return strictest(first, CHECKER_TIMEOUT_RESULT);
 }
 
 /**
  * stream checker 预算包裹：超时只改写 result 位，回传窗口原样透传（AC-V2a-27④——
  * 改写不吞窗口，网关重组点照常单点推进与保留 extra）。
+ *
+ * 2026-12-02：与 `runWithBudget` 同样走复核——单次停顿不再直接产出 checker_timeout。
+ * 复核用的窗口是首轮的 `returned`（checker 已回传，窗口推进不受影响）。
+ * 2026-12-03：与 `runWithBudget` 同样取**最严**结果——复核不能推翻首轮的 finding。
  */
 export function runStreamWithBudget(
   fn: StreamChecker,
   window: ScanWindow,
   unit: ScanUnit,
   budgetMs: number,
+  clock: Clock = realClock,
 ): readonly [CheckerResult, ScanWindow] {
-  const startedAt = performance.now();
-  const [result, returned] = fn(window, unit);
-  return budgetExceeded(startedAt, budgetMs) ? [CHECKER_TIMEOUT_RESULT, returned] : [result, returned];
+  // 回传窗口只取首轮：复核沿用同一 (window, unit)，二次推进会把账本记重。
+  // 首轮一定先于 measureOnce 内的超时判定执行，所以 returnedWindow 必然被赋值。
+  const returnedWindow = { value: window };
+  const result = measureOnce(
+    () => {
+      const [r, returned] = fn(window, unit);
+      returnedWindow.value = returned;
+      return r;
+    },
+    budgetMs,
+    clock,
+    (rerun, first) => confirmTimeout(rerun, budgetMs, clock, first),
+  );
+  return [result, returnedWindow.value];
 }
+
+

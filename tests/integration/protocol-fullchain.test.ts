@@ -83,7 +83,7 @@ async function post(url: string, body: unknown): Promise<number> {
 describe("SL-13 四段全链（REQ-V2bA-00/16）", () => {
   it("Claude Code：真实 adapter 产物 → 上游逐字节相同 且 响应正文可扫（AC-V2bA-00a/b）", async () => {
     const g = await boot();
-    claudeCodeAdapter.applyManagedConfig({ LLMVETO_CLAUDE_SETTINGS: join(dir, "claude.json") }, g.url);
+    claudeCodeAdapter.applyManagedConfig({ LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_CLAUDE_SETTINGS: join(dir, "claude.json") }, g.url);
     const base = (
       JSON.parse(readFileSync(join(dir, "claude.json"), "utf8")) as { env: { ANTHROPIC_BASE_URL: string } }
     ).env.ANTHROPIC_BASE_URL;
@@ -108,7 +108,7 @@ describe("SL-13 四段全链（REQ-V2bA-00/16）", () => {
   it("Codex：真实 adapter 产物（TOML）驱动 → 上游逐字节相同", async () => {
     const g = await boot();
     const p = join(dir, "config.toml");
-    codexAdapter.applyManagedConfig({ LLMVETO_CODEX_CONFIG: p }, g.url);
+    codexAdapter.applyManagedConfig({ LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_CODEX_CONFIG: p }, g.url);
     const base = /base_url = "([^"]+)"/.exec(readFileSync(p, "utf8"))![1]!;
 
     const body = { model: "gpt-5", input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }] };
@@ -119,7 +119,7 @@ describe("SL-13 四段全链（REQ-V2bA-00/16）", () => {
 
   it("Anthropic 盲区字段（system 块 / tool_use.input / tool_result）里的凭据被阻断，上游 0 请求（AC-V2bA-16a）", async () => {
     const g = await boot();
-    claudeCodeAdapter.applyManagedConfig({ LLMVETO_CLAUDE_SETTINGS: join(dir, "claude2.json") }, g.url);
+    claudeCodeAdapter.applyManagedConfig({ LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_CLAUDE_SETTINGS: join(dir, "claude2.json") }, g.url);
     const base = (JSON.parse(readFileSync(join(dir, "claude2.json"), "utf8")) as { env: { ANTHROPIC_BASE_URL: string } })
       .env.ANTHROPIC_BASE_URL;
 
@@ -137,7 +137,7 @@ describe("SL-13 四段全链（REQ-V2bA-00/16）", () => {
   it("Responses 盲区字段（instructions / input[].content / function_call_output）里的凭据被阻断，上游 0 请求（AC-V2bA-16a）", async () => {
     const g = await boot();
     const p = join(dir, "config2.toml");
-    codexAdapter.applyManagedConfig({ LLMVETO_CODEX_CONFIG: p }, g.url);
+    codexAdapter.applyManagedConfig({ LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_CODEX_CONFIG: p }, g.url);
     const base = /base_url = "([^"]+)"/.exec(readFileSync(p, "utf8"))![1]!;
 
     const bodies = [

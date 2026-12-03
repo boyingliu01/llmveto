@@ -12,6 +12,7 @@ import { opencodeAdapter } from "../adapters/opencode.ts";
 import { claudeCodeAdapter } from "../adapters/claude-code.ts";
 import { codexAdapter } from "../adapters/codex.ts";
 import { promptfooAdapter } from "../adapters/promptfoo.ts";
+import { MANAGED_WRITE_CONFIRM_ENV, managedWriteConfirmed } from "../adapters/config-io.ts";
 import { clientCoverageChecks } from "./client-coverage.ts";
 import type { Adapter, Env } from "../adapters/index.ts";
 import { EvidenceWriter } from "../evidence/writer.ts";
@@ -356,9 +357,41 @@ function doctorLabel(c: DoctorCheck): string {
   return c.ok ? "PASS" : "FAIL";
 }
 
+/** 未获确认时的检查项：**没写**，所以报 SKIP 并说明缺什么，绝不报 PASS。 */
+function unconfirmedWriteCheck(): DoctorCheck {
+  return {
+    id: "doctor.write-managed-config",
+    ok: true,
+    skipped: true,
+    message:
+      `nothing written: ${MANAGED_WRITE_CONFIRM_ENV}=1 not set. ` +
+      `--write-managed-config alone no longer overwrites client configs; set the env var only when you mean to re-point them (see doctor.config-drift)`,
+  };
+}
+
+/**
+ * 本项的消息 = 逐适配器结果 + 可选的失败告警后缀。
+ *
+ * AC-VETO-008-03：写失败仅告警。本项恒 PASS，故消息必须显式标注失败计数，
+ * 避免运维把 [PASS] 读成"配置已生效"；未写入的漂移由 doctor.config-drift 如实报 FAIL。
+ * 两处"没有"（没有适配器 / 没有失败）用查表表达而非 `||`/`?:`：本仓库的复杂度棘轮
+ * 把运算符也计作分支，查表让新增分支不再挤在同一函数里。
+ */
+const WRITE_MESSAGES = { none: "no adapters", ok: "" } as const;
+
+function writeOutcomeMessage(results: readonly string[], failures: number, total: number): string {
+  const warn = failures === 0
+    ? WRITE_MESSAGES.ok
+    : ` [WARN: ${failures}/${total} write failed — warn-only per AC-VETO-008-03; see doctor.config-drift]`;
+  return (results.join("; ") || WRITE_MESSAGES.none) + warn;
+}
+
 /** ③ 写托管配置：先写盘，后续漂移检测才能反映写入后真实状态。
- *  写失败仅告警（AC-VETO-008-03），本项恒 PASS。 */
+ *  写失败仅告警（AC-VETO-008-03）。未获确认（LLMVETO_CONFIRM_MANAGED_WRITE≠1）时**什么都不写**
+ *  并报 SKIP——"没写"不是"写成了"，与 PASS/SKIP 分离的既有约定一致。 */
 function writeManagedConfigs(env: Env, baseUrl: string, adapters: readonly Adapter[]): DoctorCheck {
+  // 确认是前置条件而不是逐适配器失败：一个都没尝试过，报 SKIP 比报"N 个失败"准确。
+  if (!managedWriteConfirmed(env)) return unconfirmedWriteCheck();
   const results: string[] = [];
   let failures = 0;
   for (const a of adapters) {
@@ -369,10 +402,7 @@ function writeManagedConfigs(env: Env, baseUrl: string, adapters: readonly Adapt
       results.push(`${a.name} write failed: ${(e as Error).message}`);
     }
   }
-  // AC-VETO-008-03：写失败仅告警。本项恒 PASS，故消息必须显式标注失败计数，
-  // 避免运维把 [PASS] 读成"配置已生效"；未写入的漂移由 doctor.config-drift 如实报 FAIL。
-  const warn = failures > 0 ? ` [WARN: ${failures}/${adapters.length} write failed — warn-only per AC-VETO-008-03; see doctor.config-drift]` : "";
-  return { id: "doctor.write-managed-config", ok: true, message: (results.join("; ") || "no adapters") + warn };
+  return { id: "doctor.write-managed-config", ok: true, message: writeOutcomeMessage(results, failures, adapters.length) };
 }
 
 /** ⑤ canary-registry（D-14）：文件可解析 → PASS；缺失 = 未配置（PASS）；损坏 → DEGRADED。 */

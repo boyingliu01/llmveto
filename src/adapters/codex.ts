@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import type { Adapter, ConfigId, Env } from "./index.ts";
 import { readCodexToml, writeCodexToml } from "./codex-io.ts";
+import { requireManagedWriteConfirmation } from "./config-io.ts";
 
 /**
  * @test REQ-V2bA-07 / AC-V2bA-07a~c / REQ-V2bA-08a
@@ -69,6 +70,7 @@ export const codexAdapter: Adapter = {
     }
   },
   applyManagedConfig(env: Env, gatewayBaseUrl: string): string {
+    requireManagedWriteConfirmation(env);
     const path = this.defaultConfigPath(env);
     writeCodexToml(path, {
       table: `model_providers.${PROVIDER_ID}`,

@@ -611,6 +611,20 @@ The following clients are **not officially onboarded** in v0.3.0:
 - **Consequence to state plainly**: while working through a direct-upstream provider, the
   protections described in the README do not apply. Switch the provider to the gateway route to
   get them; the trade is that a checker false positive then interrupts the session.
+- **2026-12-03 update — the escape hatch is now the default, not a manual edit**: while the
+  gateway is still experimental, a direct-upstream provider is the only way to keep working when
+  the gateway itself is the thing that is broken. `doctor --write-managed-config` used to make
+  this fragile: one run of a command whose *purpose looks like checking* silently re-pointed
+  every managed provider back at the gateway. Writing now requires the env var
+  `LLMVETO_CONFIRM_MANAGED_WRITE=1` **in addition to** the flag, enforced inside each adapter so a
+  future write path cannot bypass it; an unconfirmed run writes nothing and reports SKIP. This
+  entry no longer assumes the user will remember not to re-point things.
+- **Bypassing the gateway does not fix a blocked session.** On 2026-12-03 a session pointed at
+  `ailb` through the gateway had 30 `blocked_before_forward` records over two hours, all
+  `rule_hit:remote-pipe-exec` on 1.6–2 MB requests, interleaved with 236 `allowed` ones — the
+  session history carried a `curl … | sh` snippet inside the 300-character window. Changing the
+  endpoint does not remove that text from the history; starting a fresh session does. Read
+  `evidence.jsonl` before concluding the gateway is unreachable or misrouted.
 
 ### ACP CLI clients (trae, codebuddy) bypass the gateway by design
 

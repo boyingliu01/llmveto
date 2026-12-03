@@ -16,7 +16,7 @@ const dir = mkdtempSync(join(tmpdir(), "llmveto-claude-"));
 const SETTINGS = join(dir, "settings.json");
 
 function env(): Record<string, string> {
-  return { LLMVETO_CLAUDE_SETTINGS: SETTINGS };
+  return { LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_CLAUDE_SETTINGS: SETTINGS };
 }
 
 describe("SL-08 Claude Code 适配器（REQ-V2bA-06）", () => {
@@ -54,7 +54,7 @@ describe("SL-08 Claude Code 适配器（REQ-V2bA-06）", () => {
   it("保留用户已有的其它 settings 键（深合并，不覆盖）", () => {
     const p = join(dir, "keep.json");
     writeFileSync(p, JSON.stringify({ permissions: { allow: ["Bash"] }, env: { FOO: "bar" } }), "utf8");
-    claudeCodeAdapter.applyManagedConfig({ LLMVETO_CLAUDE_SETTINGS: p }, "http://127.0.0.1:8787");
+    claudeCodeAdapter.applyManagedConfig({ LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_CLAUDE_SETTINGS: p }, "http://127.0.0.1:8787");
     const out = JSON.parse(readFileSync(p, "utf8")) as { permissions: unknown; env: Record<string, string> };
     expect(out.permissions).toEqual({ allow: ["Bash"] });
     expect(out.env.FOO).toBe("bar");

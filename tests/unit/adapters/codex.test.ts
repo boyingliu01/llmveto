@@ -23,7 +23,7 @@ function freshFile(content: string | null): string {
 }
 
 function envFor(p: string): Record<string, string> {
-  return { LLMVETO_CODEX_CONFIG: p };
+  return { LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_CODEX_CONFIG: p };
 }
 
 const EXISTING = `# my codex config — 用户注释必须保住

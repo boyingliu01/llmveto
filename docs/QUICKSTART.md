@@ -90,10 +90,14 @@ llmveto status
 
 **自动配置**（推荐）：
 ```bash
-llmveto doctor --write-managed-config
+LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config
 ```
 
-这会自动修改 `~/.config/opencode/opencode.json`，将 provider baseURL 指向网关。
+这会把 `~/.config/opencode/opencode.json` 中受管 provider 的 baseURL 指向网关。
+
+写盘需要**两个**显式信号：`--write-managed-config` 参数 + `LLMVETO_CONFIRM_MANAGED_WRITE=1`。
+只给参数时 `doctor` 什么都不写，并把 `doctor.write-managed-config` 报成 SKIP——网关不会
+在你只是做检查的时候替你改端点。
 
 **手动配置**（如需精细控制）：
 编辑 `~/.config/opencode/opencode.json`，在 provider 配置中添加：
@@ -113,10 +117,10 @@ llmveto doctor --write-managed-config
 
 **自动配置**：
 ```bash
-llmveto doctor --write-managed-config
+LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config
 ```
 
-这会修改 `.delphi-config.json` 中的 endpoint 字段。
+这会修改 `.delphi-config.json` 中的 endpoint 字段（同样需要上面那个环境变量）。
 
 **手动配置**：
 编辑项目根目录的 `.delphi-config.json`：
@@ -143,7 +147,7 @@ llmveto doctor --write-managed-config
 
 ```bash
 # 第一步（只需做一次）：写入托管配置
-llmveto doctor --write-managed-config
+LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config
 
 # 第二步：确认全部覆盖
 llmveto doctor

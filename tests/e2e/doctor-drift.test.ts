@@ -48,6 +48,7 @@ describe("SL-14 e2e: doctor drift detection (REQ-VETO-014)", () => {
       // promptfoo 是项目级、默认不写：显式 opt-in 后才应落盘
       LLMVETO_PROMPTFOO_CONFIG: join(dir, "managed", "promptfooconfig.yaml"),
       LLMVETO_INCLUDE_PROJECT_CONFIG: "1",
+      LLMVETO_CONFIRM_MANAGED_WRITE: "1",
       LLMVETO_GATEWAY_URL: "http://127.0.0.1:8787",
     };
     const w = await runCli("doctor", { stateDir: dir, args: ["--write-managed-config"], env });
@@ -83,6 +84,7 @@ describe("SL-14 e2e: doctor drift detection (REQ-VETO-014)", () => {
       // promptfoo 是项目级、默认不写：显式 opt-in 后才应落盘
       LLMVETO_PROMPTFOO_CONFIG: join(dir, "managed", "promptfooconfig.yaml"),
       LLMVETO_INCLUDE_PROJECT_CONFIG: "1",
+      LLMVETO_CONFIRM_MANAGED_WRITE: "1",
       LLMVETO_GATEWAY_URL: "http://127.0.0.1:8787",
     };
     // 先写一次干净配置

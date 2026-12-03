@@ -64,7 +64,7 @@ Describe the expected behavior.
 
 ## Steps to reproduce
 1. Start gateway: `llmveto start`
-2. Configure client: `llmveto doctor --write-managed-config`
+2. Configure client: `LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config`
 3. Send request: (provide exact command or code snippet)
 4. Observe: (what went wrong?)
 

@@ -80,7 +80,7 @@ describe("SL-10 promptfoo 适配器（REQ-V2bA-08）", () => {
     // 只改第一个 provider 会留下"配了网关 ≠ 被保护"的缺口——它们都要指向网关。
     const before = CONFIG.replace("http://127.0.0.1:8787", "https://relay.example.com");
     const p = freshFile(before);
-    promptfooAdapter.applyManagedConfig({ LLMVETO_PROMPTFOO_CONFIG: p, LLMVETO_INCLUDE_PROJECT_CONFIG: "1" }, "http://127.0.0.1:8787");
+    promptfooAdapter.applyManagedConfig({ LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_PROMPTFOO_CONFIG: p, LLMVETO_INCLUDE_PROJECT_CONFIG: "1" }, "http://127.0.0.1:8787");
     const after = readFileSync(p, "utf8");
     const base = "http://127.0.0.1:8787/promptfoo/openai/v1";
     expect(after.split(`apiBaseUrl: ${base}`).length - 1).toBe(2); // 两个 provider 都改了

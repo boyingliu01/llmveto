@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Adapter, ConfigId, Env } from "./index.ts";
-import { applyManagedPatch, readManagedConfig } from "./config-io.ts";
+import { applyManagedPatch, readManagedConfig, requireManagedWriteConfirmation } from "./config-io.ts";
 
 /**
  * @test REQ-VETO-009
@@ -43,6 +43,7 @@ export const opencodeAdapter: Adapter = {
     return readManagedConfig(this, env);
   },
   applyManagedConfig(env: Env, gatewayBaseUrl: string): string {
+    requireManagedWriteConfirmation(env);
     return applyManagedPatch(this, env, gatewayBaseUrl);
   },
 };

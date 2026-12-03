@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { COMMANDS, assertNoV2Stubs, isDirectRun, runCli } from "../../../src/cli/index.ts";
 import { EvidenceWriter } from "../../../src/evidence/writer.ts";
+import { opencodeAdapter } from "../../../src/adapters/opencode.ts";
 
 // @test REQ-VETO-008
 // @intent CLI 冻结 5 命令集合（无 stub）+ doctor 4 检查项 + verify 三种失败模式
@@ -64,6 +65,7 @@ describe("SL-11 CLI (REQ-VETO-008)", () => {
       stateDir: dir,
       args: ["--write-managed-config"],
       env: {
+        LLMVETO_CONFIRM_MANAGED_WRITE: "1",
         LLMVETO_OPENCODE_CONFIG: join(dir, "absent-opencode.json"),
         LLMVETO_DELPHI_CONFIG: join(dir, "absent-delphi.json"),
       },
@@ -72,6 +74,39 @@ describe("SL-11 CLI (REQ-VETO-008)", () => {
     // 该项永远 PASS（best-effort）
     const line = r.stdout.split("\n").find((l) => l.includes("doctor.write-managed-config"))!;
     expect(line).toContain("[PASS]");
+  });
+
+  it("--write-managed-config 未获确认 → 不写盘、该项报 SKIP 并说明原因（2026-12-03 起）", async () => {
+    // 背景：网关测试期间用户会手工把 provider 改回直连用于排障，任何隐式写盘都会把它改回去。
+    // 失败方向必须是"不写"——文件不存在即证明没有落盘。
+    const ocPath = join(dir, "unconfirmed-opencode.json");
+    const r = await runCli("doctor", {
+      stateDir: dir,
+      args: ["--write-managed-config"],
+      env: {
+        LLMVETO_OPENCODE_CONFIG: ocPath,
+        LLMVETO_DELPHI_CONFIG: join(dir, "unconfirmed-delphi.json"),
+        LLMVETO_CLAUDE_SETTINGS: join(dir, "unconfirmed-claude.json"),
+        LLMVETO_CODEX_CONFIG: join(dir, "unconfirmed-codex.toml"),
+        LLMVETO_PROMPTFOO_CONFIG: join(dir, "unconfirmed-promptfoo.yaml"),
+      },
+    });
+    expect(existsSync(ocPath)).toBe(false);
+    const line = r.stdout.split("\n").find((l) => l.includes("doctor.write-managed-config"))!;
+    expect(line).toContain("[SKIP]");
+    expect(line).toContain("LLMVETO_CONFIRM_MANAGED_WRITE=1");
+    // 未写造成的漂移仍由 config-drift 如实报 FAIL，SKIP 不掩盖它
+    const drift = r.stdout.split("\n").find((l) => l.startsWith("[") && l.includes(" doctor.config-drift:"))!;
+    expect(drift).toContain("[FAIL]");
+  });
+
+  it("适配器层自身拒绝未确认写入（不只是 CLI 调用点）", () => {
+    // 守卫必须落在适配器内部：否则将来新增的写盘调用方漏接一个 if 就绕过了确认。
+    const p = join(dir, "adapter-guard.json");
+    expect(() =>
+      opencodeAdapter.applyManagedConfig({ LLMVETO_OPENCODE_CONFIG: p }, "http://127.0.0.1:8787"),
+    ).toThrow(/LLMVETO_CONFIRM_MANAGED_WRITE=1/);
+    expect(existsSync(p)).toBe(false);
   });
 
   it("AC-04 v1 不放恒空的 TLS 检查项；v3 引入的 TLS 项必须有实质状态", async () => {
@@ -287,6 +322,7 @@ describe("SL-11 CLI (REQ-VETO-008)", () => {
       stateDir: d,
       args: ["--write-managed-config"],
       env: {
+        LLMVETO_CONFIRM_MANAGED_WRITE: "1",
         LLMVETO_OPENCODE_CONFIG: join(blocker, "nested", "opencode.json"),
         LLMVETO_DELPHI_CONFIG: join(blocker, "nested", ".delphi-config.json"),
         // v2b-A 新增两个适配器：同样钉到不可写路径，否则它们会去写用户的家目录。

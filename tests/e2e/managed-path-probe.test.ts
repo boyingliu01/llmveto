@@ -60,7 +60,7 @@ async function postChat(url: string): Promise<void> {
 describe("SL-14 e2e: managed-path probe via REAL adapter artifacts (REQ-VETO-014)", () => {
   it("AC-01 OpenCode provider baseURL：applyManagedConfig 产物读回后过闸 → evidence client+provider_id", async () => {
     const g = await boot();
-    const env: Env = { LLMVETO_OPENCODE_CONFIG: join(dir, "oc-" + Math.random().toString(36).slice(2) + ".json") };
+    const env: Env = { LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_OPENCODE_CONFIG: join(dir, "oc-" + Math.random().toString(36).slice(2) + ".json") };
     opencodeAdapter.applyManagedConfig(env, g.url);
     const cfg = opencodeAdapter.readCurrentConfig(env);
     const provider = (cfg.provider ?? {}) as Record<string, { options?: { baseURL?: string } }>;
@@ -85,7 +85,7 @@ describe("SL-14 e2e: managed-path probe via REAL adapter artifacts (REQ-VETO-014
 
   it("AC-01 OpenCode models URL：产物里的 OPENCODE_MODELS_URL GET → 本地快照 200，不产 chat evidence", async () => {
     const g = await boot();
-    const env: Env = { LLMVETO_OPENCODE_CONFIG: join(dir, "oc-" + Math.random().toString(36).slice(2) + ".json") };
+    const env: Env = { LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_OPENCODE_CONFIG: join(dir, "oc-" + Math.random().toString(36).slice(2) + ".json") };
     opencodeAdapter.applyManagedConfig(env, g.url);
     const cfg = opencodeAdapter.readCurrentConfig(env);
     const modelsURL = ((cfg.env ?? {}) as Record<string, string>).OPENCODE_MODELS_URL;
@@ -101,7 +101,7 @@ describe("SL-14 e2e: managed-path probe via REAL adapter artifacts (REQ-VETO-014
 
   it("AC-01 Delphi endpoint 产物过闸 → evidence client=delphi", async () => {
     const g = await boot();
-    const env: Env = { LLMVETO_DELPHI_CONFIG: join(dir, "dp-" + Math.random().toString(36).slice(2) + ".json") };
+    const env: Env = { LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_DELPHI_CONFIG: join(dir, "dp-" + Math.random().toString(36).slice(2) + ".json") };
     delphiAdapter.applyManagedConfig(env, g.url);
     const cfg = delphiAdapter.readCurrentConfig(env);
     const ep = (cfg.endpoint ?? {}) as Record<string, string>;

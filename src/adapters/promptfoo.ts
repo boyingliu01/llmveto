@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Adapter, ConfigId, Env } from "./index.ts";
+import { requireManagedWriteConfirmation } from "./config-io.ts";
 import { writePromptfooScalar } from "./promptfoo-io.ts";
 
 /**
@@ -198,6 +199,7 @@ export const promptfooAdapter: PromptfooAdapter = {
     return `unmanaged: ${withHost.map((p) => p.id).join(", ")} 用 apiHost 指定端点（apiHost 只拼 https://<host>/v1，无法指向本地网关）`;
   },
   applyManagedConfig(env: Env, gatewayBaseUrl: string): string {
+    requireManagedWriteConfirmation(env);
     const path = this.defaultConfigPath(env);
     // 项目级文件默认只报告；写入必须显式 opt-in（AC-V2bA-08a）。
     if (env.LLMVETO_INCLUDE_PROJECT_CONFIG !== "1") return path;

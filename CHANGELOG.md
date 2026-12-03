@@ -4,6 +4,73 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.16.8] - 2026-12-03
+
+### Fixed
+
+**The model-label warning was inert on exactly the traffic it was written for.** All 688 streamed
+evidence records on this machine read `model_responded: null`, so `model-label-consistency`
+reported a mismatch on every single request — 158,139 of 163,717 findings (96.6%). A warning that
+always fires carries no information, and it buried the rest of the trail.
+
+Two defects, each concealing the other:
+
+1. `writeEvidence` took `model_responded` from `outcome.body`. On the streaming path that string
+   is the chunked-encoding terminator `"0"` — frames go straight to the client and are never
+   accumulated — so the value parsed to `null` for *all* streamed traffic, no matter what the
+   upstream reported. The model was already parsed into each frame's scan unit
+   (`meta.model_responded`); it simply never reached the record. The streaming path now reports
+   it explicitly.
+2. The per-frame window re-ran the checker on every frame, so one comparison produced one finding
+   per frame (556 for a 556-frame response). `CheckerSpec.dedupeStreamFindings: "per-request"`
+   collapses repeated `(checker, rule_id)` records within a request.
+
+Deduplication changes what is recorded, **not what is judged**: the `PolicyInput` list still
+reaches `decide()` in full, so a stream is still scanned frame by frame and still blocks on the
+frame where a blocking rule hits. Only observation-only checkers may declare the flag, and a
+guard test fails if a blocking one does — there, dropping a frame's finding could hide a real hit.
+`dangerous-command-scan` (warn-class but regex-driven over prose) deliberately keeps full
+per-frame records: its duplicates are per-hit evidence, not one restated fact.
+
+Both directions are pinned by real-socket integration tests: a consistent stream must record
+`responded == requested` and produce **zero** findings, while an inconsistent one must still be
+detected — with one record, not four. The second test is the one that matters: a fix that simply
+stops reporting would pass the first alone.
+
+A defect this does **not** fix: an upstream reporting one model for ten frames and another on the
+eleventh still lands one finding, attributed to the last model reported. `model-label-consistency`
+compares labels, not authenticity; T3b/T3c remain unmitigated (see `KNOWN-ISSUES.md`).
+
+## [0.16.7] - 2026-12-03
+
+### Changed
+
+**A command that looks like a check no longer rewrites your endpoints.** `doctor
+--write-managed-config` overwrote every managed client config (OpenCode, Delphi, Claude Code,
+Codex, promptfoo), and nothing asked first. While the gateway is experimental, a provider
+deliberately pointed straight at the upstream is the only way to keep working when the gateway
+is the thing that is broken — and a single `--write-managed-config` silently undid that,
+including when it was run to *investigate* a problem.
+
+Writing now needs two explicit signals: the flag **and** `LLMVETO_CONFIRM_MANAGED_WRITE=1`.
+Without the env var nothing is written and `doctor.write-managed-config` reports **SKIP** with
+the reason; drift is still reported by `doctor.config-drift` as FAIL, so the SKIP does not hide
+anything. The check lives in each adapter's `applyManagedConfig`, not at the CLI call site, so a
+future write path cannot bypass it by forgetting an `if` — the same reason promptfoo's
+project-level opt-in lives in its adapter.
+
+This follows the existing `LLMVETO_INCLUDE_PROJECT_CONFIG` precedent (default: report, do not
+write) rather than adding a second concept. The wrongful assumption it removes is that the user
+is available to remember; the failure mode was that they were not, because the gateway was down.
+
+A second finding is recorded in `KNOWN-ISSUES.md` rather than fixed here: **bypassing the
+gateway does not unblock a blocked session.** On 2026-12-03 a session on gateway-routed `ailb`
+had 30 `blocked_before_forward` (`rule_hit:remote-pipe-exec`, 1.6–2 MB requests) interleaved
+with 236 `allowed` ones over two hours. The history contained `curl … | sh` inside the
+rule's 300-character window; re-pointing the endpoint leaves that text in the history, and only
+a fresh session clears it. `evidence.jsonl` answers "what actually happened" — a client that
+never reaches the gateway logs nothing at all.
+
 ## [0.16.6] - 2026-12-03
 
 ### Fixed

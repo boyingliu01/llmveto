@@ -38,7 +38,7 @@ For multiple providers, use `LLMVETO_UPSTREAMS` with a routing table (see [READM
 
 ### Q: My AI client (OpenCode/Delphi) doesn't automatically connect to the gateway. What should I check?
 
-**A**: Run the diagnostic command:
+**A**: Run the diagnostic command (add `LLMVETO_CONFIRM_MANAGED_WRITE=1` if you also want it to rewrite the configs):
 
 ```bash
 llmveto doctor --write-managed-config
@@ -163,9 +163,12 @@ If you believe it's a false positive, file a GitHub Issue with the evidence reco
 
 ### Q: `llmveto doctor` reports configuration drift after I manually edited my client config
 
-**A**: This is expected. `doctor --write-managed-config` enforces the gateway's managed configuration. If you need custom settings:
-1. Edit the gateway's configuration template (advanced, not recommended for v1)
-2. Or accept that manual edits will be overwritten on next `doctor` run
+**A**: `doctor` reports the drift, but since 2026-12-03 it will **not** overwrite anything unless you
+set `LLMVETO_CONFIRM_MANAGED_WRITE=1` as well. Reporting and writing are separate: a bare `doctor` never writes, and a
+`--write-managed-config` without the env var reports `doctor.write-managed-config` as SKIP.
+If you deliberately point a provider straight at the upstream (the escape hatch for debugging
+the gateway itself), leave the env var unset and the drift report is simply telling you that
+this provider's traffic does not pass the gateway — which is exactly what you asked for.
 
 The drift detection is intentional — it ensures all traffic passes through the gateway.
 

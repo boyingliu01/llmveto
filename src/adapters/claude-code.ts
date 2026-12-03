@@ -2,7 +2,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Adapter, ConfigId, Env } from "./index.ts";
-import { applyManagedPatch, readManagedConfig } from "./config-io.ts";
+import { applyManagedPatch, readManagedConfig, requireManagedWriteConfirmation } from "./config-io.ts";
 
 /**
  * @test REQ-V2bA-06 / AC-V2bA-06a~c
@@ -61,6 +61,7 @@ export const claudeCodeAdapter: Adapter = {
     return readManagedConfig(this, env);
   },
   applyManagedConfig(env: Env, gatewayBaseUrl: string): string {
+    requireManagedWriteConfirmation(env);
     // 复用既有 JSON 写盘原语（REQ-V2bA-08a）：与 OpenCode/Delphi 同一条路径，不复制第二份实现。
     return applyManagedPatch(this, env, gatewayBaseUrl);
   },

@@ -24,28 +24,28 @@ function keysFromArtifacts(): Set<string> {
   const keys = new Set<string>();
   const GATEWAY = "http://127.0.0.1:8787";
 
-  const opencodeEnv = { LLMVETO_OPENCODE_CONFIG: join(dir, "opencode.json") };
+  const opencodeEnv = { LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_OPENCODE_CONFIG: join(dir, "opencode.json") };
   opencodeAdapter.applyManagedConfig(opencodeEnv, GATEWAY);
   const oc = opencodeAdapter.readCurrentConfig(opencodeEnv) as { provider?: Record<string, { options?: { baseURL?: string } }> };
   for (const [provider, cfg] of Object.entries(oc.provider ?? {})) {
     if (cfg.options?.baseURL !== undefined) keys.add(`opencode/${provider}`);
   }
 
-  const delphiEnv = { LLMVETO_DELPHI_CONFIG: join(dir, "delphi.json") };
+  const delphiEnv = { LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_DELPHI_CONFIG: join(dir, "delphi.json") };
   delphiAdapter.applyManagedConfig(delphiEnv, GATEWAY);
   for (const _ of ["chat"]) keys.add("delphi/default"); // v1 单 endpoint，provider 用 default 占位
 
-  const claudeEnv = { LLMVETO_CLAUDE_SETTINGS: join(dir, "claude.json") };
+  const claudeEnv = { LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_CLAUDE_SETTINGS: join(dir, "claude.json") };
   claudeCodeAdapter.applyManagedConfig(claudeEnv, GATEWAY);
   keys.add("claude/anthropic");
 
-  const codexEnv = { LLMVETO_CODEX_CONFIG: join(dir, "config.toml") };
+  const codexEnv = { LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_CODEX_CONFIG: join(dir, "config.toml") };
   codexAdapter.applyManagedConfig(codexEnv, GATEWAY);
   keys.add("codex/openai");
 
   const pfPath = join(dir, "promptfooconfig.yaml");
   require("node:fs").writeFileSync(pfPath, "providers:\n  - id: openai:chat:gpt-5\n    config:\n      apiBaseUrl: http://127.0.0.1:8787/promptfoo/openai/v1\n", "utf8");
-  promptfooAdapter.applyManagedConfig({ LLMVETO_PROMPTFOO_CONFIG: pfPath, LLMVETO_INCLUDE_PROJECT_CONFIG: "1" }, GATEWAY);
+  promptfooAdapter.applyManagedConfig({ LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_PROMPTFOO_CONFIG: pfPath, LLMVETO_INCLUDE_PROJECT_CONFIG: "1" }, GATEWAY);
   keys.add("promptfoo/openai");
 
   return keys;

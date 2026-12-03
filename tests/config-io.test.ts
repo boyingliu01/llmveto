@@ -105,7 +105,7 @@ describe("adapters applyManagedConfig 写路径守卫 (REQ-VETO-009)", () => {
     it(`${c.name}：合法配置 → 深合并写入，非受管字段保留`, () => {
       const p = join(dir, `${c.name}-ok.json`);
       writeFileSync(p, JSON.stringify({ keep: { me: true }, ...(c.name === "opencode" ? { provider: { custom: { options: { baseURL: "http://x" } } } } : {}) }), "utf8");
-      const env: Env = { [c.envKey]: p };
+      const env: Env = { [c.envKey]: p, LLMVETO_CONFIRM_MANAGED_WRITE: "1" };
       c.adapter.applyManagedConfig(env, "http://127.0.0.1:8787");
       const written = readJsonConfig(p) as Record<string, unknown>;
       expect(written.keep).toEqual({ me: true }); // 非受管内容未被覆写

@@ -76,7 +76,7 @@ this project still does not cover.
 ```bash
 npm install -g llmveto
 llmveto start
-llmveto doctor --write-managed-config   # point your clients at the gateway
+LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config   # point your clients at the gateway
 llmveto doctor                          # confirm every managed path is covered
 ```
 
@@ -235,7 +235,7 @@ export LLMVETO_UPSTREAM_BASE_URL=https://api.openai.com   # catch-all; or use LL
 llmveto start                    # spawns a background daemon and returns immediately; pid/url/evidence live in the state dir
 
 # 2) Route managed clients through the gateway (writes real config-file baseURLs → gateway routing paths)
-llmveto doctor --write-managed-config   # points OpenCode/Delphi managed entries at http://127.0.0.1:8787/<client>/<provider>
+LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config   # points OpenCode/Delphi managed entries at http://127.0.0.1:8787/<client>/<provider>
 llmveto status                          # running pid=… url=… (real liveness probe; stale pid files are reported as not running)
 
 # 3) Audit the trail after trying it + stop
@@ -256,6 +256,7 @@ llmveto stop
 | `LLMVETO_MODELS_SNAPSHOT` | OpenCode model-catalog snapshot file; when set, `GET /opencode/models` is served locally (models URL locked, P1 mitigation) |
 | `LLMVETO_GATEWAY_URL` | Base URL for `doctor` liveness/drift checks, default `http://127.0.0.1:8787` |
 | `LLMVETO_OPENCODE_CONFIG` / `LLMVETO_DELPHI_CONFIG` | Override the managed config file locations (default: each client's real path) |
+| `LLMVETO_CONFIRM_MANAGED_WRITE` | Set to `1` to let `doctor --write-managed-config` actually overwrite client configs. **Unset by default: the gateway never re-points your endpoints unless you say so twice** |
 
 ## Development environment
 
@@ -295,7 +296,7 @@ llmveto stop                   # stop it
 llmveto status                 # liveness probe (stale pid files report as not running)
 
 llmveto doctor                 # coverage + drift + evidence + fingerprint + policy + TLS state
-llmveto doctor --write-managed-config   # write managed configs, then assert them
+LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config   # write managed configs, then assert them
 llmveto verify                 # evidence chain integrity and schema
 
 llmveto canary rotate          # rotate canary secrets (online via daemon, or offline marker)
@@ -306,9 +307,16 @@ llmveto audit                  # which declared agents have no gateway traffic
 llmveto tls init               # generate the local CA for TLS interception
 ```
 
-**First run:** `llmveto start` then `llmveto doctor --write-managed-config`. Without the
+**First run:** `llmveto start`, then `LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config`. Without the
 second step, `doctor` reports drift for every managed config and exits non-zero — that is
 the check working, not failing.
+
+Overwriting client configs takes **two** explicit signals: the flag *and* the env var. While
+the gateway is experimental, a hand-edited provider (say, one pointed straight at the upstream
+so you can keep working when the gateway is the problem) must not be re-pointed by a command
+you ran to *check* something. With the env var unset, `doctor` writes nothing and reports
+`doctor.write-managed-config` as **SKIP** with the reason — "not written" is never shown as
+"done".
 
 `doctor` runs a **closed enumeration** of checks; the list is fixed by the design, not
 open-ended. Alongside the managed-config and port checks it reports

@@ -65,7 +65,7 @@
 ```bash
 npm install -g llmveto
 llmveto start
-llmveto doctor --write-managed-config   # 把你的客户端指向网关
+LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config   # 把你的客户端指向网关
 llmveto doctor                          # 确认每条受管路径都被覆盖
 ```
 
@@ -204,7 +204,7 @@ export LLMVETO_UPSTREAM_BASE_URL=https://api.openai.com   # catch-all；或用 L
 llmveto start                    # 派生后台 daemon，立即返回；pid/url/evidence 落在 state 目录
 
 # 2) 让受管客户端的流量经网关（写真实配置文件 baseURL → 网关路由路径）
-llmveto doctor --write-managed-config   # 把 OpenCode/Delphi 的受管项指向 http://127.0.0.1:8787/<client>/<provider>
+LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config   # 把 OpenCode/Delphi 的受管项指向 http://127.0.0.1:8787/<client>/<provider>
 llmveto status                          # running pid=… url=…（真实探活，僵尸 pid 文件会被识别为 not running）
 
 # 3) 试用后审计留痕 + 停止
@@ -225,6 +225,7 @@ llmveto stop
 | `LLMVETO_MODELS_SNAPSHOT` | OpenCode 模型目录快照文件；设置后 `GET /opencode/models` 本地伺服（锁定 models URL，P1 缓解） |
 | `LLMVETO_GATEWAY_URL` | `doctor` 探活/漂移基准地址，默认 `http://127.0.0.1:8787` |
 | `LLMVETO_OPENCODE_CONFIG` / `LLMVETO_DELPHI_CONFIG` | 覆写受管配置文件位置（默认落各客户端真实路径） |
+| `LLMVETO_CONFIRM_MANAGED_WRITE` | 设为 `1` 才允许 `doctor --write-managed-config` 真正覆写客户端配置。**默认未设：网关不会替你改端点，除非你明确说了两次** |
 
 ## 开发环境
 
@@ -256,8 +257,13 @@ llmveto stop
 
 v2a 将命令集由 5 扩为 6（新增 `llmveto canary rotate`；未实现的命令仍不留 stub）。分发物为 `dist/cli/index.js`（`llmveto`）；开发态用 `bun run llmveto <cmd>` 或 `bun run src/cli/index.ts <cmd>`：
 
-**首次运行**：先 `llmveto start`，再 `llmveto doctor --write-managed-config`。
+**首次运行**：先 `llmveto start`，再 `LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config`。
 不做第二步的话，`doctor` 会对每个受管配置报 drift 并返回非零——那是检查在工作，不是坏了。
+
+覆写客户端配置需要**两个**显式信号：命令行参数**和**环境变量。网关还在测试阶段，
+你手工改成直连的 provider（比如网关自身出故障时用来继续排障的那条路）不该被你跑一条
+*检查*命令时顺手改回去。环境变量未设时 `doctor` 什么都不写，把
+`doctor.write-managed-config` 报成 **SKIP** 并给出原因——"没写"永远不会显示成"已完成"。
 
 `doctor` 跑的是一个**封闭枚举**的检查项，清单由设计固定，不是开放式的。除受管配置与端口检查外，
 还报告 `doctor.canary-registry`（canary registry 合法性与轮换状态）、
@@ -269,7 +275,7 @@ v2a 将命令集由 5 扩为 6（新增 `llmveto canary rotate`；未实现的�
 llmveto start      # 启动网关（loopback-only，后台 daemon；开发态：bun run src/cli/index.ts start）
 llmveto status     # 查看状态（真实探活，僵尸 pid 文件识别为 not running）
 llmveto stop       # 停止后台 daemon
-llmveto doctor     # 受管配置枚举的覆写/漂移断言 + 端口连通 + evidence 链；--write-managed-config 写真实配置
+llmveto doctor     # 受管配置枚举的覆写/漂移断言 + 端口连通 + evidence 链；--write-managed-config 写真实配置（另需 LLMVETO_CONFIRM_MANAGED_WRITE=1)
 llmveto verify     # evidence 链完整性 + schema 断言
 llmveto canary rotate  # 轮换 canary（在线经 daemon loopback 控制通道；离线写零字节 canary-rotate.request 哨兵）
 ```

@@ -61,7 +61,7 @@ async function post(url: string, body: unknown): Promise<number> {
 describe("SL-12 金丝雀边界（REQ-V2bA-13）", () => {
   it("Anthropic 形态：不注入，且 evidence 顶层出现 inject_skipped（AC-V2bA-13a）", async () => {
     const g = await boot();
-    claudeCodeAdapter.applyManagedConfig({ LLMVETO_CLAUDE_SETTINGS: join(dir, "c.json") }, g.url);
+    claudeCodeAdapter.applyManagedConfig({ LLMVETO_CONFIRM_MANAGED_WRITE: "1", LLMVETO_CLAUDE_SETTINGS: join(dir, "c.json") }, g.url);
     const base = (JSON.parse(require("node:fs").readFileSync(join(dir, "c.json"), "utf8")) as { env: { ANTHROPIC_BASE_URL: string } }).env.ANTHROPIC_BASE_URL;
     const body = { model: "claude-x", max_tokens: 8, messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] };
     expect(await post(`${base}/v1/messages`, body)).toBe(200);

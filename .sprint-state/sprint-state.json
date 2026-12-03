@@ -3,7 +3,7 @@
   "evidence_schema_version": 2,
   "id": "sprint-20261203-55",
   "task_description": "v0.16.6 超时误阻断修复：超时复核 + 流式预算分档 + 阻断原因落链 + G3 bench 假门禁",
-  "phase": 3,
+  "phase": 6,
   "status": "in_progress",
   "started_at": "2026-12-03T01:28:57.295Z",
   "phase_history": [
@@ -18,14 +18,42 @@
     {
       "phase": 2,
       "phase_name": "DESIGN",
-      "status": "in_progress",
-      "started_at": "2026-12-03T01:29:09.681Z"
+      "status": "completed",
+      "started_at": "2026-12-03T01:29:09.681Z",
+      "completed_at": "2026-12-03T01:56:11.391Z",
+      "duration_seconds": 1622
     },
     {
       "phase": 3,
       "phase_name": "BUILD",
-      "status": "in_progress",
-      "started_at": "2026-12-03T01:43:23.315Z"
+      "status": "completed",
+      "started_at": "2026-12-03T01:43:23.315Z",
+      "completed_at": "2026-12-03T01:56:11.650Z",
+      "duration_seconds": 768
+    },
+    {
+      "phase": 4,
+      "phase_name": "VERIFY",
+      "status": "completed",
+      "started_at": "2026-12-03T01:54:47.904Z",
+      "completed_at": "2026-12-03T01:56:11.911Z",
+      "duration_seconds": 84
+    },
+    {
+      "phase": 5,
+      "phase_name": "SHIP",
+      "status": "completed",
+      "started_at": "2026-12-03T01:54:48.427Z",
+      "completed_at": "2026-12-03T01:56:12.173Z",
+      "duration_seconds": 84
+    },
+    {
+      "phase": 6,
+      "phase_name": "CLOSE",
+      "status": "completed",
+      "started_at": "2026-12-03T01:54:52.288Z",
+      "completed_at": "2026-12-03T01:56:12.432Z",
+      "duration_seconds": 80
     }
   ],
   "isolation": {

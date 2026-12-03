@@ -56,6 +56,10 @@ export const MODEL_LABEL_CONSISTENCY_SPEC = {
   side: "response",
   synchronous: true,
   safetyClass: false, // → policy 层 finding=warn（观测/告警类）
+  // 本判定与帧内容无关：它回答"本响应的 model 是否等于请求的 model"，同一响应里每帧的
+  // 答案都一样。逐帧留痕会把它放大成 N 条（实测一条 556 帧的响应 = 556 条 finding），
+  // 于是"每次都有告警"= 没有告警。观测类去重，判定语义不变。
+  dedupeStreamFindings: "per-request",
   threat: "T3a",
   runNonStream: modelLabelConsistency,
 } as const;

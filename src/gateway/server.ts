@@ -303,6 +303,7 @@ function recordOutcomeEvidence(cfg: GatewayConfig, ctx: DispatchContext, outcome
     endpointHost: ctx.endpointHost,
     bodyText: ctx.bodyText,
     respText: outcome.body,
+    modelResponded: respondedModelOf(outcome),
     stream: transport === "stream",
     findings: outcome.findings,
     actionTaken: outcome.actionTaken,
@@ -408,8 +409,19 @@ async function blockedBeforeForwardUrl(
 ): Promise<void> {
   const body = JSON.stringify({ error: { code: "llmveto:rejected" } });
   finishFailureResponse(res, body);
-  writeEvidence(cfg, { ...id, endpointHost: p.endpointHost, bodyText: p.bodyText, respText: body, stream: false, findings: [],
+  writeEvidence(cfg, { ...id, endpointHost: p.endpointHost, bodyText: p.bodyText, respText: body, modelResponded: null, stream: false, findings: [],
     actionTaken: "blocked_before_forward", deliveredChunks: 0, partial: false, reason, t0: p.t0 });
+}
+
+/**
+ * 兜底路径的"实际交付面"：headers 已出时什么都没交付（respText 为空），否则就是读到的体。
+ *
+ * 响应模型与 respText 同源——两者必须描述同一份字节，分开各算一次 `forwarded ? ...` 会
+ * 让两处各自漏掉对方的变化（且把分支记在调用方的账上）。
+ */
+function deliveredFailureBody(forwarded: boolean, body: string): { readonly respText: string; readonly modelResponded: string | null } {
+  const delivered = forwarded ? "" : body;
+  return { respText: delivered, modelResponded: modelNameOf(delivered) };
 }
 
 /** 读请求体全文（dispatch 与兜底路径的共享入口）。 */
@@ -576,7 +588,7 @@ function respondNoUpstreamRoute(
   };
   writeEvidence(cfg, { sessionId: id.sessionId, turnId: id.turnId, requestId: id.requestId,
     client: id.client, providerId: id.providerId, endpointHost: p.endpointHost,
-    bodyText: p.bodyText, respText: body, stream: false, findings: [routerFinding],
+    bodyText: p.bodyText, respText: body, modelResponded: null, stream: false, findings: [routerFinding],
     actionTaken: "blocked_before_forward", deliveredChunks: 0, partial: false, t0: p.t0 });
 }
 
@@ -605,6 +617,14 @@ interface EvidenceWriteParams {
   readonly sessionId: string; readonly turnId: string; readonly requestId: string;
   readonly client: string; readonly providerId: string; readonly endpointHost: string;
   readonly bodyText: string; readonly respText: string;
+  /**
+   * 上游自报的响应模型。流式路径必须显式给出：`respText` 在流式下是 chunked 编码的 "0"
+   * （帧已逐条转发给客户端，不经 body 累积），从它解析恒得 null——2026-12-03 前每条流式
+   * 记录都是 `model_responded: null`，模型标签一致性判定对全部流式流量失效。
+   * 非流式与各兜底路径传 `modelNameOf(respText)` 即可（这里不做回落：让写盘函数只剩
+   * "落哪些字段"，回落属于调用方的取数逻辑）。
+   */
+  readonly modelResponded: string | null;
   /** D-04：实际转发给 upstream 的请求体（受管路径 = 注入后体）；缺席 = 与 bodyText 一致。 */
   readonly forwardedBody?: string;
   /** D-10 顶层 reason（gateway 值优先，checker error 重放为底）；无异常时缺席（键不落盘，非 null）。 */
@@ -626,6 +646,17 @@ interface EvidenceWriteParams {
 function modelNameOf(text: string): string | null {
   const parsed = safeParse(text);
   return parsed !== null && typeof parsed.model === "string" ? parsed.model : null;
+}
+
+/**
+ * 本次交互的响应模型：流式取各帧自报（outcome.modelResponded），其余从响应体解析。
+ *
+ * 落在这个函数里而不是调用点：它是"取数逻辑"，与"落哪些字段"应当分开；写在调用点会给
+ * recordOutcomeEvidence 加两个分支，而那个函数本来一个分支没有。
+ */
+function respondedModelOf(outcome: Awaited<ReturnType<typeof handleChatCompletions>>): string | null {
+  if (outcome.modelResponded !== undefined) return outcome.modelResponded;
+  return modelNameOf(outcome.body);
 }
 
 /**
@@ -655,7 +686,7 @@ function writeEvidence(cfg: GatewayConfig, p: EvidenceWriteParams): void {
   cfg.evidenceWriter.append({
     session_id: p.sessionId, turn_id: p.turnId, request_id: p.requestId,
     client: p.client, provider_id: p.providerId, endpoint_host: p.endpointHost,
-    model_requested: modelNameOf(p.bodyText), model_responded: modelNameOf(p.respText),
+    model_requested: modelNameOf(p.bodyText), model_responded: p.modelResponded,
     transport: p.stream ? "stream" : "non-stream",
     request_bytes: Buffer.byteLength(forwarded, "utf8"), response_bytes: Buffer.byteLength(p.respText, "utf8"),
     chunk_count: p.deliveredChunks,
@@ -762,7 +793,7 @@ function writeDispatchFailureEvidence(
     bodyText: "",
     // headers 已出时并未把 JSON body 交付给客户端——evidence 不虚报交付内容（respText 与
     // response_body_sha256 描述"实际交付面"），失败原因由 findings 承载。
-    respText: forwarded ? "" : body,
+    ...deliveredFailureBody(forwarded, body),
     // 传输形态取 dispatch 的判定值；判定前就抛错时 fwd.transport 为 undefined ⇒ 非流式
     // （那条路径必然一帧未转，与交付面一致）。交付事实仍由 fwd.chunks 独立申报，两者不互推。
     stream: fwd.transport === "stream",

@@ -506,6 +506,15 @@ export interface ChatOutcome {
   readonly reason?: string | undefined;
   readonly forwardedBody: string;
   readonly canaryMeta: CanaryRequestMeta | null;
+  /**
+   * 上游自报的响应模型（流式路径的唯一可靠来源）。
+   *
+   * 流式响应的 `body` 恒为空（帧逐条转发，不累积），从它解析 model 只能得到 null；
+   * 而**逐帧扫描单元里本来就有** `meta.model_responded`（每个 SSE 帧都带 model 字段）。
+   * 这里把它从扫描面接到留痕面，否则「checker 已判定」的事实会被写成「无从判定」。
+   * 流式路径由 getter 提供（随帧累积），其余路径不设（留痕回落到从 body 解析）。
+   */
+  readonly modelResponded?: string | null;
 }
 
 /** 请求侧 block 早退：canary 编排尚未执行 ⇒ 无 gateway reason 可携带（恒空）。 */
@@ -913,6 +922,10 @@ interface StreamState {
   /** 危险命令去重（0.6.0）：与请求侧共持一份，响应里复述请求中的同一命令不再二次告警。 */
   readonly cmdDedup: ReturnType<typeof createDangerousCommandDedup>;
   readonly allFindings: EvidenceFinding[];
+  /** 最近一帧上报的响应模型（上游逐帧自报；全流一致是常态，取最后一次以便缺帧时不丢）。 */
+  respondedModel: string | null;
+  /** 逐帧去重账本：仅观测类 checker 的重复留痕被合并（见 CheckerSpec.dedupeStreamFindings）。 */
+  readonly findingLedger: FindingLedger;
   pending: string;
   deliveredChunks: number;
   terminated: boolean;
@@ -920,14 +933,20 @@ interface StreamState {
   mergedOverflowReported: boolean;
 }
 
+/** 记下本帧的响应模型。`null` 帧不覆盖已有值：上游中途少报一帧不代表它换了模型。 */
+function captureRespondedModel(st: StreamState, parsed: Record<string, unknown> | null): void {
+  if (parsed !== null && typeof parsed.model === "string") st.respondedModel = parsed.model;
+}
+
 /** 交付前扫描（含非 SSE 内容）：命中 block → true，调用方改发 veto 终止流。 */
 function scanDelivered(st: StreamState, text: string): boolean {
   const scan = st.core.scanResponseStreamChunk(st.windows, text, st.requested, st.responseMeta);
+  captureRespondedModel(st, scan.parsed);
   st.argsMerger.feed(scan.parsed); // 帧内 delta 片段进归并桶（归并后统一扫描，不逐 chunk 扫碎片）
   // 0.6.0 去重只覆盖非流式与归并单元：逐帧窗口才承载跨帧命令拼接（dangerous-command-scan 的
   // 流式语义），用逐帧原文另做一遍去重扫描会丢跨帧命中（2026-11-24 实测回归）。
   const inputs = scan.inputs;
-  st.allFindings.push(...flattenFindings(inputs));
+  st.allFindings.push(...flattenFindings(inputs, st.findingLedger));
   const d = decide([...st.requestInputs, ...inputs], { acceptedRules: st.core.acceptedRules() });
   if (d.degraded) st.degradedSeen = true;
   return d.action === "block";
@@ -969,7 +988,7 @@ function scanMergedArgs(st: StreamState): boolean {
   const scan = st.core.scanResponseStreamUnit(st.windows, mergedUnit, { advance: false });
   const dedupInputs = st.core.scanWithDangerousCommandDedup(mergedUnit, st.cmdDedup);
   const inputs = withDedupScan(st.responseMeta, scan.inputs, dedupInputs);
-  st.allFindings.push(...flattenFindings(inputs));
+  st.allFindings.push(...flattenFindings(inputs, st.findingLedger));
   const d = decide([...st.requestInputs, ...inputs], { acceptedRules: st.core.acceptedRules() });
   if (d.degraded) st.degradedSeen = true;
   return d.action === "block";
@@ -1094,6 +1113,8 @@ function handleStreaming(p: StreamParams): ChatOutcome {
     argsMerger: createToolCallArgsMerger(),
     cmdDedup: p.cmdDedup,
     allFindings: [...reqFindings],
+    respondedModel: null,
+    findingLedger: new Map(),
     pending: "",
     deliveredChunks: 0,
     terminated: false,
@@ -1122,6 +1143,7 @@ function handleStreaming(p: StreamParams): ChatOutcome {
     get findings(): EvidenceFinding[] { return st.allFindings; },
     get reason(): string | undefined { return reasonOf(st.allFindings, p.gwReasons); },
     get deliveredChunks(): number { return st.deliveredChunks; },
+    get modelResponded(): string | null { return st.respondedModel; },
     get scenario(): BehaviorScenario { return pickScenario({ side: "response", transport: "stream", deliveredChunks: st.deliveredChunks }); },
   };
 }
@@ -1157,16 +1179,63 @@ function toEvidenceFinding(f: Finding): EvidenceFinding {
   };
 }
 
-function flattenFindings(inputs: readonly PolicyInput[]): EvidenceFinding[] {
+/**
+ * 流式留痕去重账本：checkerId → 本请求已记过的 rule_id。
+ *
+ * 只收 `dedupeStreamFindings: "per-request"` 的 checker（见 CheckerSpec），且只在流式路径
+ * 使用。缺席（非流式、归并重投影）时一律全量保留——非流式一次调用只跑一遍，没有可去重的
+ * 东西，多传一个空账本只会多一条分支。
+ *
+ * 删的是**重复留痕**，不是判定：PolicyInput 原样交给 decide()，action 与 reason 不受影响。
+ */
+type FindingLedger = Map<string, Set<string>>;
+
+/** 按账本去重：本请求记过 → true（调用方跳过）。 */
+function dedupeByLedger(ledger: FindingLedger): (checkerId: string, ruleId: string) => boolean {
+  return (checkerId, ruleId) => {
+    const seen = ledger.get(checkerId) ?? new Set<string>();
+    ledger.set(checkerId, seen);
+    if (seen.has(ruleId)) return true;
+    seen.add(ruleId);
+    return false;
+  };
+}
+
+/**
+ * 本 checker 在本请求的重复判定；`undefined`（不传）即全量保留。
+ *
+ * 拆出来是因为"是否 per-request""是否有账本"是两条正交的取值，留在 flattenFindings 里
+ * 会让它的圈复杂度跟着去重策略的每次扩展一起涨。
+ */
+function perRequestSkip(i: PolicyInput, ledger: FindingLedger | undefined): ((checkerId: string, ruleId: string) => boolean) | undefined {
+  const perRequest = ledger !== undefined && REGISTRY.some((c) => c.id === i.checkerId && c.dedupeStreamFindings === "per-request");
+  return perRequest ? dedupeByLedger(ledger) : undefined;
+}
+
+/**
+ * 一条 PolicyInput 的留痕：error 条目在前，其后是（可去重的）checker findings。
+ * 去重与连接拆成两层：`keptEvidence` 只做筛选，主循环只做拼接，各自的分支数各自记。
+ */
+function keptEvidence(i: PolicyInput, skip: ((checkerId: string, ruleId: string) => boolean) | undefined): PolicyInput["result"]["evidence"] {
+  if (skip === undefined) return i.result.evidence;
+  // 无 rule_id 的 finding 无从比对：宁可重复也不合并（不同命中可能只是没写 rule_id）。
+  return i.result.evidence.filter((f) => f.rule_id === undefined || !skip(i.checkerId, f.rule_id));
+}
+
+function flattenFindings(inputs: readonly PolicyInput[], ledger?: FindingLedger): EvidenceFinding[] {
   const out: EvidenceFinding[] = [];
   for (const i of inputs) {
     const errorFinding = errorFindingOf(i);
     if (errorFinding !== null) out.push(errorFinding);
-    for (const f of i.result.evidence) out.push(toEvidenceFinding(f));
+    for (const f of keptEvidence(i, perRequestSkip(i, ledger))) out.push(toEvidenceFinding(f));
   }
   return out;
 }
 
+/**
+ * 一条 PolicyInput 的留痕：error 条目在前，其后是（可去重的）checker findings。
+ * 去重与连接拆成两层：`keptEvidence` 只做筛选，主循环只做拼接，各自的分支数各自记。
+ */
 export function sha256Hex(s: string): string {
   return createHash("sha256").update(s, "utf8").digest("hex");
 }

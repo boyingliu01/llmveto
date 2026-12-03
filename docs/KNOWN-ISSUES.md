@@ -357,6 +357,29 @@
 - **Workaround**: Cross-check critical responses against multiple providers
 - **Planned fix**: fingerprint patrol + provider trust scoring (v2b)
 
+### T3a: the model-label warning was inert for every streamed response (fixed 0.16.8)
+
+- **Observed 2026-12-03**: 688 of 688 streamed evidence records read `model_requested: X ->
+  model_responded: null`, and `model-label-mismatch` accounted for **158,139 of 163,717
+  findings (96.6%)**. A warning that fires on every request is not a warning.
+- **Two defects, each hiding the other.** ① `writeEvidence` derived `model_responded` from
+  `outcome.body`, but on the streaming path `body` is the chunked-encoding terminator `"0"` —
+  every SSE frame is forwarded to the client and never accumulated, so the value parsed to
+  `null` for *all* streamed traffic. ② The per-frame window re-ran the checker on every frame,
+  so each frame contributed another copy of the same fact: a 556-frame response produced 556
+  findings for one comparison.
+- **Fix**: the streaming path now reports the `model` it already parsed from each frame
+  (`StreamOutcome.modelResponded`, no re-parsing of a body that does not exist), and
+  `CheckerSpec.dedupeStreamFindings: "per-request"` collapses repeated
+  `(checker, rule_id)` records within one request. Only observation-only checkers may declare
+  it — a guard test fails if a blocking checker does, because dropping a frame's finding there
+  could hide a real hit. Deduplication changes what is **recorded, not what is judged**: the
+  `PolicyInput` list still reaches `decide()` in full, so `action_taken` and `reason` are
+  unchanged.
+- **What this does not fix**: an upstream that reports one model per frame for ten frames and a
+  different one on the eleventh still lands one finding, attributed to the last reported model.
+  `model-label-consistency` compares labels, not authenticity — T3b/T3c below is unchanged.
+
 ### T3b/T3c: Advanced Model Impersonation
 
 - **Status**: Unmitigated

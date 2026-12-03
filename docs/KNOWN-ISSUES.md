@@ -726,6 +726,24 @@ not tested in CI. Use the npm distribution for production.
   `npm run build && llmveto stop && llmveto start` and confirm `ps -o lstart= -p $(cat ~/.llmveto/gateway.pid)`
   is **newer** than `dist/`. Verifying with `node dist/...` in a separate process proves the code is
   right, not that the running gateway is running it.
+- **2026-12-03: the link was silently replaced by a real copy, and the restart looked successful.**
+  Running `npm run release:gate` on this machine leaves the global install **not** as a symlink but
+  as a copied directory: the gate's teardown restores the prior install with `npm i -g <checkout>`
+  (`restoreGlobalInstall`), and npm treats that as a normal install of the *carried* version — here
+  `package.json` said 0.16.9 while the restored version was 0.16.6, so the fallback took
+  `npm i -g llmveto@0.16.6` and materialised a **0.16.6 copy**. The service then restarts cleanly,
+  reports `active`, and serves the old code from the copy — every observable signal says the deploy
+  worked. Compare inodes to catch it: `stat -c %i ~/.npm-global/lib/node_modules/llmveto/dist/gateway/core.js`
+  must equal the same path under the checkout; a different number means a copy is being served.
+  Recovery: move the copy aside, `ln -s <checkout> ~/.npm-global/lib/node_modules/llmveto`, then
+  `npm run build` and restart.
+- **2026-12-03: `tsc` output is not executable, so `llmveto` broke after a bare rebuild.** The bin
+  shim `~/.npm-global/bin/llmveto` points at `dist/cli/index.js`; npm sets the executable bit when
+  it installs, but a plain `npm run build` rewrites that file **without** the bit, and the command
+  then fails with `Permission denied` while the daemon (started via `node …` directly by systemd)
+  keeps running. Symptom: the gateway is healthy but the CLI is unusable, so `llmveto status` and
+  `llmveto doctor` — the tools used to confirm a deploy — are the thing that is broken. Recovery:
+  `chmod +x dist/cli/index.js`.
 
 ### `release:gate` cannot be re-run once the version is on npm
 

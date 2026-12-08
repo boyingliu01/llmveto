@@ -235,14 +235,37 @@ function installShutdownHandlers(ctx: CliCtx, close: () => Promise<void>): void 
   process.on("SIGINT", shutdown);
 }
 
+/** 写 pid/url 句柄；失败即抛（见调用点的说明）。 */
+function writeRuntimeHandle(ctx: CliCtx, url: string): void {
+  try {
+    writeFileSync(pidFile(ctx), String(process.pid), "utf8");
+    writeFileSync(urlFile(ctx), url, "utf8");
+  } catch (err) {
+    throw new Error(`runtime handle write failed in ${stateDir(ctx)}`, { cause: err });
+  }
+}
+
+/** 默认监听端口（`LLMVETO_PORT` 未设时）。与 README 的 8787 是同一个约定值。 */
+const DEFAULT_GATEWAY_PORT = 8787;
+
+/** 建状态目录；失败必须让 start 失败——目录不可写时后续 pid/url 写入也会失败，
+ *  报告"以默认端口起来了"会让用户以为网关在跑。 */
+function ensureStateDir(dir: string): void {
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch (err) {
+    throw new Error(`state directory not writable: ${dir}`, { cause: err });
+  }
+}
+
 async function cmdStartDaemon(ctx: CliCtx, env: Readonly<Record<string, string | undefined>>): Promise<CliResult> {
   const dir = stateDir(ctx);
-  mkdirSync(dir, { recursive: true });
+  ensureStateDir(dir);
   const parsed = parseUpstreams(env.LLMVETO_UPSTREAMS);
   if ("error" in parsed) {
     return { exitCode: 1, stdout: "", stderr: `invalid LLMVETO_UPSTREAMS: ${parsed.error}\n` };
   }
-  const port = env.LLMVETO_PORT !== undefined ? Number(env.LLMVETO_PORT) : 8787;
+  const port = env.LLMVETO_PORT !== undefined ? Number(env.LLMVETO_PORT) : DEFAULT_GATEWAY_PORT;
   const gw = await startGateway({
     port,
     config: {
@@ -259,8 +282,9 @@ async function cmdStartDaemon(ctx: CliCtx, env: Readonly<Record<string, string |
       ...(env.LLMVETO_MODELS_SNAPSHOT === undefined ? {} : { modelsSnapshotPath: env.LLMVETO_MODELS_SNAPSHOT }),
     },
   });
-  writeFileSync(pidFile(ctx), String(process.pid), "utf8");
-  writeFileSync(urlFile(ctx), gw.url, "utf8");
+  // pid/url 是后续 stop/status/doctor 定位网关的唯一线索：写不进去必须让 start 失败，
+  // 否则网关在跑而 CLI 报"not running"，下一次 start 会再起一个。
+  writeRuntimeHandle(ctx, gw.url);
   const scheduler = startFingerprintPatrol(env, dir, parsed.upstreams ?? {});
   installShutdownHandlers(ctx, async () => {
     scheduler?.stop();
@@ -585,8 +609,11 @@ function auditReportResult(ctx: CliCtx, list: { readonly agents: readonly string
   return { exitCode: r.hasMissing ? 2 : 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
 }
 /** 单行的展示形态；`stale` 附"早于窗口"提示，`missing` 是最需要行动的那类。 */
+/** agent 名在覆盖表里的列宽（对齐用；超出则自然撑开，不截断）。 */
+const AGENT_COLUMN_WIDTH = 14;
+
 function formatCoverageLine(e: CoverageEntry): string {
-  const pad = e.agent.padEnd(14);
+  const pad = e.agent.padEnd(AGENT_COLUMN_WIDTH);
   if (e.state === "active") return `  active   ${pad}${e.count} requests, last ${e.lastSeen ?? "?"}`;
   if (e.state === "stale") return `  stale    ${pad}0 requests in window, last ${e.lastSeen ?? "?"}  (older than window)`;
   return `  missing  ${pad}0 requests — declared but never seen`;
@@ -900,9 +927,14 @@ export function assertNoV2Stubs(): void {
   if ((COMMANDS as readonly string[]).includes("report")) throw new Error("v1 must not register report");
 }
 
-function probeReachable(baseUrl: string, timeoutMs = 500): Promise<boolean> {
+/** 探活上限：本机回环，500ms 足够；超时按"不可达"处理（宁可报 down 也不挂住 doctor）。 */
+const PROBE_TIMEOUT_MS = 500;
+const HTTP_PORT = 80;
+const HTTPS_PORT = 443;
+
+function probeReachable(baseUrl: string, timeoutMs = PROBE_TIMEOUT_MS): Promise<boolean> {
   const url = new URL(baseUrl);
-  const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
+  const port = url.port ? Number(url.port) : url.protocol === "https:" ? HTTPS_PORT : HTTP_PORT;
   return new Promise((resolve) => {
     const sock = createConnection({ host: url.hostname, port });
     const timer = setTimeout(() => { sock.destroy(); resolve(false); }, timeoutMs);

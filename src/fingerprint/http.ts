@@ -48,7 +48,10 @@ export interface ProbeHttpOptions {
 
 /** 从 HTTP 状态码映射到错误分类。 */
 function errorClassFor(status: number): ProbeErrorClass {
-  if (status === 429) return "http_429";
+  /** 429：上游限流。指纹探针据此走退避，不当作失败归因。 */
+const HTTP_STATUS_TOO_MANY_REQUESTS = 429;
+
+  if (status === HTTP_STATUS_TOO_MANY_REQUESTS) return "http_429";
   return "http_5xx";
 }
 

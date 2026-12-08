@@ -24,6 +24,10 @@
  */
 
 import { performance } from "node:perf_hooks";
+import { G3_TIER_512KB, G3_TIER_TABLE } from "./budget-tiers.ts";
+
+// 转发保持既有导入面：`budget.ts` 仍是预算相关一切的单入口，拆分的只是实现所在文件。
+export { G1_PER_CHUNK, G3_TIER_8KB, G3_TIER_64KB, G3_TIER_512KB, G3_TIER_TABLE } from "./budget-tiers.ts";
 import type {
   CheckerResult,
   NonStreamChecker,
@@ -31,21 +35,6 @@ import type {
   ScanWindow,
   StreamChecker,
 } from "../shared/types.ts";
-
-/** G3 档位常量（ms）—— 2-design-v1.md:79 G3 行源表值（单笔硬超时门）。 */
-export const G3_TIER_8KB = 20 as const;
-export const G3_TIER_64KB = 50 as const;
-export const G3_TIER_512KB = 120 as const;
-
-/** G1 每 chunk 门（ms）—— 2-design-v1.md:77 G1 行 p99<12ms 封顶（流式路径逐调用）。 */
-export const G1_PER_CHUNK = 12 as const;
-
-/** G3 档位表：≤ maxBytes 归该档（边界含入）；超表尾按顶档。fixture 引用非复抄。 */
-export const G3_TIER_TABLE: readonly { readonly maxBytes: number; readonly ms: number }[] = Object.freeze([
-  { maxBytes: 8 * 1024, ms: G3_TIER_8KB },
-  { maxBytes: 64 * 1024, ms: G3_TIER_64KB },
-  { maxBytes: 512 * 1024, ms: G3_TIER_512KB },
-]);
 
 /** 按 body UTF-8 字节数选 G3 档：≤8192→20 / ≤65536→50 / 其余→120（超档归顶）。 */
 export function g3BudgetForBodyBytes(bodyBytes: number): number {

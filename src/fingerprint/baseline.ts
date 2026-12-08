@@ -1,4 +1,5 @@
 // @no-test-required: 测试在 tests/unit/fingerprint/baseline.test.ts（Gate 5a 仅识别同目录/根 tests/ 六种路径）
+import { absoluteLabel } from "./absolute-baseline.ts";
 import type { FeatureResult } from "./features.ts";
 
 /**
@@ -96,30 +97,6 @@ export interface VerdictResult {
  * 它提供的是**归因**而不是**发现**——主判据说"这一维偏离了"，
  * 辅判据说"看起来像 4-bit 量化"。对用户来说后者可行动得多。
  */
-export interface AbsoluteSignatures {
-  readonly [signature: string]: {
-    /** 该形态的判据：观测值落在区间内即匹配。 */
-    readonly min: number;
-    readonly max: number;
-    readonly label: string;
-  };
-}
-
-/** 登记的降级形态（数值维度用；区间是宽的——归因不需要精确）。 */
-export const KNOWN_DEGRADATIONS: AbsoluteSignatures = Object.freeze({
-  quantized_4bit: { min: 0.5, max: 0.72, label: "疑似 4-bit 量化的 tokenizer 偏差" },
-  quantized_8bit: { min: 0.72, max: 0.85, label: "疑似 8-bit 量化" },
-  smaller_model: { min: 0.85, max: 1.0, label: "疑似被替换成明显更小的模型" },
-});
-
-/** 数值观测是否匹配某个已登记的降级形态（返回 label 或 undefined）。 */
-function absoluteLabel(deviation: number): string | undefined {
-  for (const sig of Object.values(KNOWN_DEGRADATIONS)) {
-    if (deviation >= sig.min && deviation < sig.max) return sig.label;
-  }
-  return undefined;
-}
-
 /** 观测值是否偏离基线（各维度各自的判据）。 */
 function deviates(input: VerdictInput): { deviated: boolean; deviation: number } {
   if (input.kind === "numeric") {

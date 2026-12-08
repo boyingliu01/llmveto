@@ -1,6 +1,7 @@
 // @no-test-required: 测试在 tests/unit/adapters/promptfoo.test.ts（本项目测试布局为 tests/ 目录；Gate 5a 仅识别同目录/根 tests/ 六种路径）
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { readWithContext, writeWithContext } from "./config-io.ts";
 
 /**
  * @test REQ-V2bA-08 / AC-V2bA-08a
@@ -64,7 +65,7 @@ function insertScalar(lines: string[], range: { from: number; to: number }, key:
  */
 export function writePromptfooScalar(path: string, providerId: string, key: string, value: string): boolean {
   if (!existsSync(path)) throw new Error(`promptfoo 配置不存在：${path}（本适配器不创建项目文件）`);
-  const raw = readFileSync(path, "utf8");
+  const raw = readWithContext(path, "promptfoo config");
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const lines = raw.split(/\r?\n/);
   const range = providerRange(lines, providerId);
@@ -85,9 +86,12 @@ function joinLikeOriginal(lines: readonly string[], raw: string, eol: string): s
 
 /** 原子落盘 + 覆盖前留 .bak。 */
 function persist(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  copyFileSync(path, path + BACKUP_SUFFIX);
   const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, text, "utf8");
-  renameSync(tmp, path);
+  // 与 codex-io 同语义：失败必须向上抛（调用方据此判"没写成"），包装只补上下文。
+  writeWithContext(path, "promptfoo config write", () => {
+    mkdirSync(dirname(path), { recursive: true });
+    copyFileSync(path, path + BACKUP_SUFFIX);
+    writeFileSync(tmp, text, "utf8");
+    renameSync(tmp, path);
+  });
 }

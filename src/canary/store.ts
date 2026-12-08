@@ -52,7 +52,10 @@ interface MutableEntry {
   last_seen: number;
 } // 单条 registry 条目的可变形态（Map 内部用；持久化经 RegistryFile schema）
 
-const defaultEntropy = (): string => CANARY_TOKEN_PREFIX + randomBytes(6).toString("hex");
+/** 随机熵的字节数：6 字节 = 12 个 hex 字符（48 bit），够区分会话且不撑长标记。 */
+const CANARY_TOKEN_BYTES = 6;
+
+const defaultEntropy = (): string => CANARY_TOKEN_PREFIX + randomBytes(CANARY_TOKEN_BYTES).toString("hex");
 
 export class CanaryStore {
   private readonly entries = new Map<string, MutableEntry>();

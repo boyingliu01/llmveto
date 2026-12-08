@@ -49,9 +49,12 @@ export interface EnsureOptions {
 }
 
 /** 探测 openssl 是否可用。 */
+/** `openssl version` 的探活上限：本机二进制，5s 已远超正常耗时，超时即判不可用。 */
+const OPENSSL_PROBE_TIMEOUT_MS = 5_000;
+
 function opensslAvailable(bin: string): boolean {
   try {
-    execFileSync(bin, ["version"], { stdio: "pipe", timeout: 5000 });
+    execFileSync(bin, ["version"], { stdio: "pipe", timeout: OPENSSL_PROBE_TIMEOUT_MS });
     return true;
   } catch {
     return false;
@@ -97,9 +100,14 @@ function prepareDir(dir: string): CaInfo | null {
   if (hasSymlinkAncestor(dir)) {
     return { status: "symlink", detail: `CA 目录或其祖先目录是符号链接：${dir}` };
   }
-  mkdirSync(dir, { recursive: true, mode: DIR_MODE });
-  // mkdirSync 的 mode 受 umask 影响，显式 chmod 一次保证生效
-  chmodSync(dir, DIR_MODE);
+  try {
+    mkdirSync(dir, { recursive: true, mode: DIR_MODE });
+    // mkdirSync 的 mode 受 umask 影响，显式 chmod 一次保证生效
+    chmodSync(dir, DIR_MODE);
+  } catch (err) {
+    // 目录建不出来就不能继续：后续几步会往里写 CA 私钥。返回 null 等于报"成功"。
+    throw new Error(`CA directory preparation failed: ${dir}`, { cause: err });
+  }
   return null;
 }
 

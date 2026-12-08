@@ -50,8 +50,11 @@ export interface SignOptions {
  * 拒绝路径分隔符与 `..`：host 来自 CONNECT 的客户端输入，直接当文件名用
  * 就是路径穿越。
  */
+/** 单个 DNS 标签 ≤63 字节、整名 ≤253 字节（RFC 1035）。这里只需整名上限做粗筛。 */
+const MAX_HOSTNAME_LENGTH = 253;
+
 function isSafeHostName(host: string): boolean {
-  if (host === "" || host.length > 253) return false;
+  if (host === "" || host.length > MAX_HOSTNAME_LENGTH) return false;
   if (host.includes("/") || host.includes("\\") || host.includes("..")) return false;
   return /^[a-z0-9.\-[\]:]+$/.test(host);
 }
@@ -59,7 +62,13 @@ function isSafeHostName(host: string): boolean {
 /** 读已有缓存；不存在返回 undefined。 */
 function readCached(certPath: string, keyPath: string): SignResult | undefined {
   if (!existsSync(certPath) || !existsSync(keyPath)) return undefined;
-  return { status: "ok", cert: readFileSync(certPath, "utf8"), key: readFileSync(keyPath, "utf8") };
+  // 读失败（权限、半截文件）不抛出而是当作"没有缓存"：调用方会重新签发一张，
+  // 这比把一个读不出来的证书交给 TLS 握手安全——后者表现为难以归因的握手失败。
+  try {
+    return { status: "ok", cert: readFileSync(certPath, "utf8"), key: readFileSync(keyPath, "utf8") };
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -71,7 +80,12 @@ function readCached(certPath: string, keyPath: string): SignResult | undefined {
 function writeExtFile(dir: string, host: string): string {
   const extPath = join(dir, `san-${host.replace(/[^a-z0-9.-]/g, "_")}.ext`);
   const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
-  writeFileSync(extPath, `subjectAltName=${isIp ? "IP" : "DNS"}:${host}\n`, "utf8");
+  try {
+    writeFileSync(extPath, `subjectAltName=${isIp ? "IP" : "DNS"}:${host}\n`, "utf8");
+  } catch (err) {
+    // 没有 SAN 扩展就签不出现代客户端认可的证书；静默继续会让失败推迟到握手阶段。
+    throw new Error(`SAN extension write failed: ${extPath}`, { cause: err });
+  }
   return extPath;
 }
 
@@ -96,8 +110,13 @@ export function signForHost(host: string, opts: SignOptions): SignResult {
   const cached = readCached(certPath, keyPath);
   if (cached !== undefined) return cached;
 
-  mkdirSync(opts.hostDir, { recursive: true, mode: DIR_MODE });
-  chmodSync(opts.hostDir, DIR_MODE);
+  try {
+    mkdirSync(opts.hostDir, { recursive: true, mode: DIR_MODE });
+    chmodSync(opts.hostDir, DIR_MODE);
+  } catch (err) {
+    // 签出来的私钥要落到这个目录；建不出来就不要开始签发，否则失败会推迟到 openssl 阶段。
+    throw new Error(`certificate directory preparation failed: ${opts.hostDir}`, { cause: err });
+  }
   return issueCertificate({ normalized, caCert, caKey, certPath, keyPath, hostDir: opts.hostDir, bin: opts.opensslPath ?? "openssl" });
 }
 

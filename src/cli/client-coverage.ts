@@ -110,11 +110,23 @@ function hasManagedKeys(adapter: Adapter, current: Record<string, unknown>, _gat
 }
 
 /** 配置文件存在、但读回来的对象是空的（解析失败）→ 视为损坏。 */
+/** 文件有非空内容，或根本读不出来（两者对用户来说都是"它在但不属于没配"）。 */
+function hasContentOrUnreadable(path: string): boolean {
+  try {
+    return readFileSync(path, "utf8").trim().length > 0;
+  } catch {
+    return true;
+  }
+}
+
 function isUnreadableConfig(path: string, current: Record<string, unknown>): boolean {
   if (!existsSync(path)) return false;
   // 适配器可以自己申报"读到了但解析不出来"（如 promptfoo 的 providers 为空块）
   if (current.__unreadable === true) return true;
-  return Object.keys(current).length === 0 && readFileSync(path, "utf8").trim().length > 0;
+  if (Object.keys(current).length !== 0) return false;
+  // 解析结果为空但文件有内容 → 让用户知道"它在，但读不懂"。读失败同样归入这一类：
+  // 报"没配"会比报"读不了"更能误导人去做错误的下一步。
+  return hasContentOrUnreadable(path);
 }
 
 /**

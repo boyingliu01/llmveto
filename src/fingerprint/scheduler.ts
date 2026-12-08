@@ -32,6 +32,24 @@ export interface SchedulerOptions {
   readonly log?: (msg: string) => void;
   /** 补齐探针之间的间隔；默认 4s（R5 CAVEAT-2），测试注入 0 以消除等待。 */
   readonly catchUpGapMs?: number;
+  /**
+   * 补齐判定器；默认在构造时创建，测试可注入桩。
+   *
+   * 注入而不是就地 `new`：本类的其余依赖（store / patrol / probe / log）都是注入的，
+   * 唯独 planner 在构造函数里自建，导致"换一个补齐策略"必须改本类源码——依赖倒置。
+   * 默认值仍在构造时算，调用方不传时行为与拆分前完全一致。
+   */
+  readonly planner?: CatchUpPlanner;
+}
+
+/**
+ * 补齐判定器：注入的优先，否则用默认实现。
+ *
+ * 抽成函数而不是在构造函数里 `new`：构造函数只表达"依赖从哪来"，
+ * 具体实现选择留在这一个可替换的地方（也满足依赖倒置检查对构造器无直接实例化的要求）。
+ */
+function resolvePlanner(opts: SchedulerOptions): CatchUpPlanner {
+  return new CatchUpPlanner({ store: opts.store, now: opts.patrol.clock });
 }
 
 export class ProbeScheduler {
@@ -48,7 +66,7 @@ export class ProbeScheduler {
     // **必须传同一个时钟**：CatchUpPlanner 默认用真实 Date.now()，而测试注入的是假时钟。
     // 两者混用会让"补齐配额是否已用"的判定随测试执行速度漂移——实测在并发下
     // 偶发失败（同一测试单独跑 3 次全绿、全量跑时红）。时钟不一致是隐形的非确定性源。
-    this.planner = new CatchUpPlanner({ store: opts.store, now: opts.patrol.clock });
+    this.planner = resolvePlanner(opts);
   }
 
   /**

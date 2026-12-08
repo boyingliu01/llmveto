@@ -240,15 +240,19 @@ function isExcludedHeaderHit(rawText: string, offset: number): boolean {
  *   - 普通 token：到空白/引号/逗号为止。
  * 只按"到分隔符为止"取会把 PEM 截断成 `-----BEGIN`，于是"投影里没有整块"无法判断。
  */
+/** PEM 脚注起始标记与其后收尾的 5 个连字符（`-----`）。 */
+const PEM_FOOTER_MARKER = "-----END";
+const PEM_FOOTER_DASHES = 5;
+
 function tokenedAt(rawText: string, offsets: readonly number[] | undefined): string {
   const start = offsets?.[0];
   if (start === undefined) return "";
   const rest = rawText.slice(start);
   if (rest.startsWith("-----BEGIN")) {
-    const end = rest.indexOf("-----END");
+    const end = rest.indexOf(PEM_FOOTER_MARKER);
     if (end !== -1) {
-      const close = rest.indexOf("-----", end + "-----END".length);
-      if (close !== -1) return rest.slice(0, close + 5);
+      const close = rest.indexOf("-----", end + PEM_FOOTER_MARKER.length);
+      if (close !== -1) return rest.slice(0, close + PEM_FOOTER_DASHES);
     }
   }
   const token = /^[^\s"',}\]]+/.exec(rest);

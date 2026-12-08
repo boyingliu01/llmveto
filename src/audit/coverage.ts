@@ -1,4 +1,5 @@
 // @no-test-required: 测试在 tests/unit/audit/coverage.test.ts（Gate 5a 仅识别同目录/根 tests/ 六种路径）
+import { DAY_MS } from "../shared/time-constants.ts";
 
 /**
  * 对比"用户声明的 agent"与"evidence 里的实际流量"，产出三态覆盖结果。
@@ -48,7 +49,7 @@ export interface CoverageOptions {
   readonly windowDays: number;
 }
 
-const DAY_MS = 24 * 3600 * 1000;
+
 
 /** 单条记录的时间戳是否落在 `[now - window, now]`（左闭右开）。 */
 function inWindow(sample: EvidenceSample, nowMs: number, windowMs: number): boolean {

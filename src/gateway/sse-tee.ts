@@ -12,11 +12,14 @@ export interface SseFrame {
 
 /** 单帧字段解析：`event:` 取末次，`data:` 多行以 `\n` 拼接（SSE 规范）。 */
 function toFrame(raw: string): SseFrame {
+  // SSE 字段名含冒号（协议规定 `field: value`）；切片直接按名字长度走，免得再写一遍数字。
+  const SSE_EVENT_FIELD = "event:";
+  const SSE_DATA_FIELD = "data:";
   let event: string | undefined;
   let data: string | undefined;
   for (const line of raw.split("\n")) {
-    if (line.startsWith("event:")) event = line.slice(6).trim();
-    else if (line.startsWith("data:")) data = (data ? data + "\n" : "") + line.slice(5).trimStart();
+    if (line.startsWith(SSE_EVENT_FIELD)) event = line.slice(SSE_EVENT_FIELD.length).trim();
+    else if (line.startsWith(SSE_DATA_FIELD)) data = (data ? data + "\n" : "") + line.slice(SSE_DATA_FIELD.length).trimStart();
   }
   return { raw, ...(event !== undefined ? { event } : {}), ...(data !== undefined ? { data } : {}) };
 }

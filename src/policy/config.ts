@@ -1,4 +1,5 @@
 // @no-test-required: 测试在 tests/unit/policy/config.test.ts（Gate 5a 仅识别同目录/根 tests/ 六种路径）
+import { DAY_MS } from "../shared/time-constants.ts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 /**
@@ -26,7 +27,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
  */
 
 /** 允许的 finding 动作。 */
-export type FindingAction = "allow" | "warn" | "block";
+import type { AcknowledgedRisk, FindingAction, PolicyConfig, PolicyConfigFile, PolicyOverride } from "./config-types.ts";
+
+export type { AcknowledgedRisk, FindingAction, PolicyConfig, PolicyConfigFile, PolicyOverride };
 
 const ALLOWED_ACTIONS: ReadonlySet<string> = new Set(["allow", "warn", "block"]);
 
@@ -36,42 +39,7 @@ const PROTECTED_RULES: ReadonlySet<string> = new Set(["credential-file-read"]);
 /** 豁免有效期上限（设计文档：没有上限的话写 2099 就等于永久关闭）。 */
 export const ACK_MAX_DAYS = 90;
 
-const DAY_MS = 24 * 3600 * 1000;
 
-export interface PolicyOverride {
-  readonly checker: string;
-  readonly rule_id?: string;
-  readonly finding_action: FindingAction;
-}
-
-export interface AcknowledgedRisk {
-  readonly rule_id: string;
-  readonly action: FindingAction;
-  readonly reason: string;
-  readonly expires_at: string;
-}
-
-export interface PolicyConfigFile {
-  readonly schema_version: number;
-  readonly overrides?: readonly PolicyOverride[];
-  readonly acknowledged_risks?: readonly AcknowledgedRisk[];
-}
-
-export interface PolicyConfig {
-  readonly status: "ok" | "rejected";
-  /** 被降级的 checker/rule 列表；空表示**没有任何降级生效**。 */
-  readonly degraded: readonly string[];
-  /**
-   * 其中属于"阻断规则的风险接受"的部分（C 类）。
-   *
-   * 与 `degraded` 分开是因为语义不同：观测类降级是调低灵敏度，
-   * 阻断类降级是**接受一次凭据出境的风险**。医生报告要能区分这两件事。
-   */
-  readonly acceptedRisks: readonly string[];
-  /** 加载失败时检查项应以默认策略继续运行（AC-8）。 */
-  readonly fallback: boolean;
-  readonly error?: string;
-}
 
 const OK: PolicyConfig = Object.freeze({ status: "ok", degraded: [], acceptedRisks: [], fallback: false });
 

@@ -4,6 +4,48 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.16.10] - 2026-12-04
+
+### Changed
+
+**Gate 4 (Clean Code + SOLID) went from 207 violations to a clean run, and two of them were
+real defects rather than style.** The work was driven by a decision to clear every rule, not
+just the ones that looked useful, because a gate that is permanently red is a gate nobody reads.
+
+**A duplicate that its own comment said could never happen.** `src/shared/private-address.ts`
+opens by explaining that the "what counts as an internal address" table was lifted out of
+`dangerous-command-scan.ts` *because two definitions of it necessarily drift, and drift there is
+the most dangerous SSRF failure mode*. The copy was never deleted. Both tables are now one; the
+two predicates stay separate on purpose, because they answer different questions (a strict
+four-octet literal versus a loose host-name fragment).
+
+**Twenty-six IO functions "missing error handling" were not all missing it.** Several must throw —
+`prepareDir` refuses to continue when a CA directory cannot be created because the next step
+writes a private key into it. Wrapping those in `try/catch` would have turned fail-closed into
+fail-open, so the fix was to keep the throw and attach context (`new Error(msg, { cause })`),
+which also makes the diagnosis say which file and which step instead of a bare `ENOENT`. Two
+places genuinely changed behaviour: a corrupt certificate cache is now treated as *no* cache and
+the certificate is re-issued (handing a half-read certificate to a TLS handshake failed much
+later and much less legibly), and an unreadable client config is reported as "present but
+unreadable" rather than "not configured".
+
+**Structure, where the module was the problem.** `core.ts` was 1 243 lines against a 1 150 limit;
+the streaming delivery path (frame scanning, veto, tool-call merging) came out as
+`gateway/stream-delivery.ts` with a narrow injected interface instead of a reference to
+`GatewayCore` — so a unit test can judge one frame without building a whole core. Five modules
+over the ten-export limit were split along seams that already existed (`budget-tiers`,
+`rule-hit-reason`, `checker-spec`, `config-types`, `absolute-baseline`), each keeping its original
+import surface so no caller changed. `CatchUpPlanner` is now injectable instead of being
+constructed inside `ProbeScheduler`, matching the four dependencies already injected there.
+
+**Where the number *is* the value, the file is exempted by name, not by silencing the rule.** A
+new `.principlesrc` excludes four data tables (HTTP status codes, CIDR ranges, budget tiers,
+degradation signatures) from `magic-numbers` only. Each exemption was checked both ways: the
+exempted file reports clean while a probe file in the same directory still reports violations,
+so the pass means "nothing here" rather than "nothing ran".
+
+Regression suite unchanged at 1253 passing; `xp-gate check --all` Gate 4 now passes.
+
 ## [0.16.9] - 2026-12-03
 
 ### Fixed

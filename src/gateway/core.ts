@@ -1,25 +1,15 @@
 import { createHash } from "node:crypto";
 import { checkersFor, CHECKER_THREAT_BY_ID, REGISTRY } from "./registry.ts";
+import { handleStreaming } from "./stream-delivery.ts";
+import { HTTP_STATUS } from "../shared/http-status.ts";
 import { G1_PER_CHUNK, g3BudgetForBodyBytes, runStreamWithBudget, runWithBudget } from "./budget.ts";
-import {
-  createWindowStore,
-  initialWindow,
-  isWindowStore,
-  recombineWindow,
-  type WindowStore,
-} from "./window-store.ts";
-import {
-  buildMergedToolCallScanUnit,
-  buildRequestScanUnit,
-  buildResponseScanUnit,
-  createToolCallArgsMerger,
-  declaredToolsMeta,
-} from "./scan-unit.ts";
-import { encodeVetoEvent, parseSseFrames, tryParseJson, type SseFrame } from "./sse-tee.ts";
+import { initialWindow, isWindowStore, recombineWindow, type WindowStore } from "./window-store.ts";
+import { buildRequestScanUnit, buildResponseScanUnit, declaredToolsMeta } from "./scan-unit.ts";
+import { tryParseJson } from "./sse-tee.ts";
 import type { WireFormat } from "./protocols/types.ts";
 import { protocolFor } from "./protocols/table.ts";
 import { shapeVerdict } from "./protocols/outcome.ts";
-import { decide, pickScenario, pickTopReasonFromErrorFindings, type BehaviorScenario } from "../policy/engine.ts";
+import { decide, pickTopReasonFromErrorFindings, type BehaviorScenario } from "../policy/engine.ts";
 import type { PolicyInput } from "../policy/engine.ts";
 import { resolveActionTaken } from "../policy/mapping.ts";
 import { directionsOf } from "../shared/types.ts";
@@ -567,7 +557,7 @@ function blockedBeforeForward(reqFindings: EvidenceFinding[], degraded: boolean,
 }
 
 /** 阻断响应的冻结形状（`status` + body 单点声明，避免两处字面量各写一遍）。 */
-const REJECT_STATUS = 502 as const;
+const REJECT_STATUS = HTTP_STATUS.BAD_GATEWAY;
 const REJECT_BODY = JSON.stringify({ error: { code: "llmveto:rejected" } });
 
 /** 阻断 outcome 的组装（纯数据拼装，无分支）。 */
@@ -701,7 +691,7 @@ function handleNonStreamResponse(p: NonStreamResponseParams): ChatOutcome {
   const allFindings = [...p.reqFindings, ...flattenFindings(combinedResp)];
   if (respDecision.action === "block" || shapeReason !== undefined) {
     return {
-      status: 502,
+      status: HTTP_STATUS.BAD_GATEWAY,
       body: "",
       actionTaken: resolveActionTaken([
         "blocked_before_deliver",
@@ -719,7 +709,7 @@ function handleNonStreamResponse(p: NonStreamResponseParams): ChatOutcome {
     ...(respDecision.action === "warn" ? (["warned"] as const) : []),
     ...(respDecision.degraded ? (["degraded_observational"] as const) : []),
   ]);
-  return { status: 200, body: p.text, actionTaken, findings: allFindings, reason: reasonOf(allFindings, p.gwReasons), forwardedBody: p.forwardedBody, canaryMeta: p.canaryMeta, deliveredChunks: 1, scenario: "2" };
+  return { status: HTTP_STATUS.OK, body: p.text, actionTaken, findings: allFindings, reason: reasonOf(allFindings, p.gwReasons), forwardedBody: p.forwardedBody, canaryMeta: p.canaryMeta, deliveredChunks: 1, scenario: "2" };
 }
 
 /**
@@ -883,6 +873,11 @@ async function deliverUpstream(d: UpstreamDelivery): Promise<ChatOutcome> {
   // 流式：tee（逐帧交付逻辑独立成 handleStreaming，主 handler 只保留分支骨架）
   return handleStreaming({
     core: d.core,
+    helpers: {
+      flatten: flattenFindings,
+      reasonOf,
+      withDedupScan,
+    },
     body: d.upstream.body,
     requested: d.requestedModel,
     responseMeta: d.responseMeta,
@@ -893,259 +888,7 @@ async function deliverUpstream(d: UpstreamDelivery): Promise<ChatOutcome> {
     canaryMeta: d.canaryMeta,
     gwReasons: d.gwReasons,
     cmdDedup: d.cmdDedup,
-  });
-}
-
-/** handleStreaming 入参：请求侧扫描结果 + 已注入的转发体 + 上游响应体流。 */
-interface StreamParams {
-  readonly core: GatewayCore;
-  readonly body: ReadableStream<Uint8Array> | null;
-  readonly requested: string | null;
-  readonly responseMeta: Record<string, unknown>;
-  readonly requestInputs: readonly PolicyInput[];
-  readonly degraded: boolean;
-  readonly reqFindings: readonly EvidenceFinding[];
-  readonly forwardedBody: string;
-  readonly canaryMeta: CanaryRequestMeta | null;
-  readonly gwReasons: readonly string[] | undefined;
-  readonly cmdDedup: ReturnType<typeof createDangerousCommandDedup>;
-}
-
-/** 流式交付的跨帧可变状态：扫描窗口、归并桶与交付计数同住一处，收束时由 getter 读真值。 */
-interface StreamState {
-  readonly core: GatewayCore;
-  readonly windows: WindowStore;
-  readonly requested: string | null;
-  readonly responseMeta: Record<string, unknown>;
-  readonly requestInputs: readonly PolicyInput[];
-  readonly argsMerger: ReturnType<typeof createToolCallArgsMerger>;
-  /** 危险命令去重（0.6.0）：与请求侧共持一份，响应里复述请求中的同一命令不再二次告警。 */
-  readonly cmdDedup: ReturnType<typeof createDangerousCommandDedup>;
-  readonly allFindings: EvidenceFinding[];
-  /** 最近一帧上报的响应模型（上游逐帧自报；全流一致是常态，取最后一次以便缺帧时不丢）。 */
-  respondedModel: string | null;
-  /** 逐帧去重账本：仅观测类 checker 的重复留痕被合并（见 CheckerSpec.dedupeStreamFindings）。 */
-  readonly findingLedger: FindingLedger;
-  pending: string;
-  deliveredChunks: number;
-  terminated: boolean;
-  degradedSeen: boolean;
-  mergedOverflowReported: boolean;
-}
-
-/** 记下本帧的响应模型。`null` 帧不覆盖已有值：上游中途少报一帧不代表它换了模型。 */
-function captureRespondedModel(st: StreamState, parsed: Record<string, unknown> | null): void {
-  if (parsed !== null && typeof parsed.model === "string") st.respondedModel = parsed.model;
-}
-
-/** 交付前扫描（含非 SSE 内容）：命中 block → true，调用方改发 veto 终止流。 */
-function scanDelivered(st: StreamState, text: string): boolean {
-  const scan = st.core.scanResponseStreamChunk(st.windows, text, st.requested, st.responseMeta);
-  captureRespondedModel(st, scan.parsed);
-  st.argsMerger.feed(scan.parsed); // 帧内 delta 片段进归并桶（归并后统一扫描，不逐 chunk 扫碎片）
-  // 0.6.0 去重只覆盖非流式与归并单元：逐帧窗口才承载跨帧命令拼接（dangerous-command-scan 的
-  // 流式语义），用逐帧原文另做一遍去重扫描会丢跨帧命中（2026-11-24 实测回归）。
-  const inputs = scan.inputs;
-  st.allFindings.push(...flattenFindings(inputs, st.findingLedger));
-  const d = decide([...st.requestInputs, ...inputs], { acceptedRules: st.core.acceptedRules() });
-  if (d.degraded) st.degradedSeen = true;
-  return d.action === "block";
-}
-
-/**
- * SL-01 归并增量扫描：把归并文本作为**整体**进扫描域（交付当前帧之前），命中则
- * 当前帧起不交付。归并文本是已消费内容的重投影：findings 收编，但窗口零推进
- * （advance:false + REPROJECTION_META_KEY 标记；消费计数只认逐帧口径，
- * 窗口归属/offsets 语义由 D-07/D-08 接管）。
- *
- * AC-V2a-14：归并器在 256 KiB 处封顶；越顶本身就是安全类判定（window_overflow），
- * 不再重扫已封顶文本，也不得让上游继续喂大（内存/CPU 有界）。
- * 本函数运行在 sse() 惰性 generator 内：任何 throw 都会冒泡出 for-await，headers
- * 已发出时无法再收敛为 HTTP 错误，且未处理的 rejection 可能杀 daemon（fail-open）。
- * 因此注册表缺项也不得抛错——合成 scanner_error 条目并照常 block。
- */
-/** 归并缓冲溢出只报一次（window_overflow）；注册表缺项也不得抛错，合成 scanner_error 的威胁面兜底。 */
-function reportArgsOverflow(st: StreamState): void {
-  if (st.mergedOverflowReported) return;
-  st.mergedOverflowReported = true;
-  const spec = REGISTRY.find((c) => c.id === "tool-call-shape");
-  st.allFindings.push({
-    checker: "tool-call-shape",
-    threat: spec?.threat ?? CHECKER_THREAT_BY_ID["tool-call-shape"] ?? "T2a",
-    verdict: "error",
-    rule_id: "window_overflow",
-  });
-}
-
-function scanMergedArgs(st: StreamState): boolean {
-  if (st.argsMerger.overflowed) {
-    reportArgsOverflow(st);
-    return true;
-  }
-  const merged = st.argsMerger.mergedText();
-  if (merged === "") return false;
-  const mergedUnit = buildMergedToolCallScanUnit(merged, st.responseMeta);
-  const scan = st.core.scanResponseStreamUnit(st.windows, mergedUnit, { advance: false });
-  const dedupInputs = st.core.scanWithDangerousCommandDedup(mergedUnit, st.cmdDedup);
-  const inputs = withDedupScan(st.responseMeta, scan.inputs, dedupInputs);
-  st.allFindings.push(...flattenFindings(inputs, st.findingLedger));
-  const d = decide([...st.requestInputs, ...inputs], { acceptedRules: st.core.acceptedRules() });
-  if (d.degraded) st.degradedSeen = true;
-  return d.action === "block";
-}
-
-type FrameStep =
-  | { readonly kind: "veto" }
-  | { readonly kind: "emit"; readonly text: string; readonly delivers: boolean };
-
-/** 单帧处置：非 `data:` 帧（上游按 body 判模态而回整段 JSON 时即此类）同样先扫描后转发：
- * transport=stream 由本端判定（`?stream=1` / 头），与上游模态可能不一致，免检直通会让
- * 该子类的响应侧 checker 全部落空（R2-N1 扫描回归）。 */
-function stepForFrame(st: StreamState, f: SseFrame): FrameStep {
-  if (f.data === undefined) return stepRawFrame(st, f.raw);
-  if (f.data === "[DONE]") return { kind: "emit", text: `data: ${f.data}\n\n`, delivers: false };
-  // SL-01：归并增量扫描在交付当前帧之前——跨帧才完整的载荷此刻已可判定
-  if (scanDelivered(st, f.data) || scanMergedArgs(st)) return { kind: "veto" };
-  return { kind: "emit", text: `data: ${f.data}\n\n`, delivers: true };
-}
-
-/** 无 data 字段的帧：按原文扫描，命中即 veto。 */
-function stepRawFrame(st: StreamState, raw: string): FrameStep {
-  if (scanDelivered(st, raw)) return { kind: "veto" };
-  return { kind: "emit", text: raw + "\n\n", delivers: false };
-}
-
-/** EOF 残尾（未以空行收束的最后一帧，含"上游返回非 SSE JSON 体"的整段内容）：
- * 补帧终止符后按帧规则解析出可扫描文本，命中则不发残尾直接 veto。 */
-function scanPendingTail(st: StreamState): boolean {
-  const tail = parseSseFrames(st.pending + "\n\n").frames[0];
-  return scanDelivered(st, tail?.data ?? tail?.raw ?? st.pending);
-}
-
-/** 上游响应体的最小读取面（只取 `read()`，避免绑定 DOM/Node 两套 ReadableStream 类型）。 */
-interface ByteReader {
-  read(): Promise<{ readonly done: boolean; readonly value?: Uint8Array | undefined }>;
-}
-
-/** 逐帧 generator：读上游流 → 扫描 → 产出待转发文本；命中则发 veto 事件并终止（置 terminated）。 */
-async function* streamSseFrames(
-  st: StreamState,
-  reader: ByteReader,
-  decoder: TextDecoder,
-): AsyncIterable<string> {
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    st.pending += decoder.decode(value, { stream: true });
-    const batch = takeFrames(st);
-    // 先交付本批已判定通过的帧，再按需收束——命中前的 benign 帧必须已送达客户端
-    // （AC-VETO-014：delivered_chunks 反映真实交付数，不可因后帧 veto 而回退）。
-    yield* batch.texts;
-    if (batch.veto) {
-      yield encodeVetoEvent(st.deliveredChunks);
-      st.terminated = true;
-      return;
-    }
-  }
-  yield* flushStreamTail(st);
-}
-
-/**
- * 从 st.pending 切出一批完整帧并逐帧判定：遇 veto 立即停止（后续帧不再交付），
- * 记录已交付计数。返回值里 texts 是待交给客户端的帧文本。
- */
-function takeFrames(st: StreamState): { readonly texts: string[]; readonly veto: boolean } {
-  const { frames, rest } = parseSseFrames(st.pending);
-  st.pending = rest;
-  const texts: string[] = [];
-  for (const f of frames) {
-    const step = stepForFrame(st, f);
-    if (step.kind === "veto") return { texts, veto: true };
-    texts.push(step.text);
-    if (step.delivers) st.deliveredChunks += 1;
-  }
-  return { texts, veto: false };
-}
-
-/**
- * 流收束：残尾（未以空行收束的最后一帧）先行判定与交付，再对归并文本做末次整体扫描
- * （SL-01：残尾帧可能补进最后的 arguments 片段）。命中则产 veto 并置 terminated。
- */
-async function* flushStreamTail(st: StreamState): AsyncIterable<string> {
-  if (st.pending.length === 0) return;
-  if (scanPendingTail(st)) {
-    yield encodeVetoEvent(st.deliveredChunks);
-    st.terminated = true;
-    return;
-  }
-  yield st.pending;
-  if (scanMergedArgs(st)) {
-    yield encodeVetoEvent(st.deliveredChunks);
-    st.terminated = true;
-  }
-}
-
-/** 上游 200 但无响应体：按"零交付 + 场景 3"收束（reason / 降级仍取请求侧结果）。 */
-function emptyStreamOutcome(p: StreamParams): ChatOutcome {
-  return {
-    status: 200,
-    body: "",
-    actionTaken: resolveActionTaken([
-      "allowed",
-      ...(p.degraded ? (["degraded_observational"] as const) : []),
-    ]),
-    findings: [...p.reqFindings],
-    reason: reasonOf(p.reqFindings, p.gwReasons),
-    forwardedBody: p.forwardedBody, canaryMeta: p.canaryMeta,
-    deliveredChunks: 0,
-    scenario: "3",
-  };
-}
-
-/** 流式交付：逐帧扫描 + veto 截断 + tool_call arguments 归并；上游无 body 时按空交付收束。 */
-function handleStreaming(p: StreamParams): ChatOutcome {
-  const { core, body, requested, responseMeta, requestInputs, reqFindings } = p;
-  if (!body) return emptyStreamOutcome(p);
-  // D-07：窗口按 checkerId 分持的 store（含 per-checker 字节账本）；推进/落账在
-  // scanResponseStreamUnit 重组点单点发生，本层不再持有任何单一窗口变量。
-  const st: StreamState = {
-    core, windows: createWindowStore(), requested, responseMeta, requestInputs,
-    argsMerger: createToolCallArgsMerger(),
-    cmdDedup: p.cmdDedup,
-    allFindings: [...reqFindings],
-    respondedModel: null,
-    findingLedger: new Map(),
-    pending: "",
-    deliveredChunks: 0,
-    terminated: false,
-    // D-11：流式路径的观测类降级累积——任一帧扫描出现观测类 error 即置位；
-    // 收束时（即便无 veto）action_taken 如实降级为 degraded_observational。
-    degradedSeen: p.degraded,
-    mergedOverflowReported: false,
-  };
-  // 用 getter 而不是快照：sse() 是惰性 generator，调用方 server.ts 在 `for await` 完成后才写 evidence；
-  // 届时 actionTaken / deliveredChunks / scenario / findings 需要反映终止时的真值（AC-VETO-014-05 场景 4）。
-  // D-11：action_taken 经 resolveActionTaken 单值化——顶层档（terminated）> degraded_observational
-  // > allowed；流式路径不掺 warned 候选（v1 流式 warn 语义本就不改 action_taken，零回归）。
-  // D-10：reason 同为 getter —— findings 是惰性累积的，终止时刻的 error 条目集才完整。
-  return {
-    status: 200,
-    body: "",
-    sse: streamSseFrames(st, body.getReader(), new TextDecoder("utf-8", { fatal: false })),
-    forwardedBody: p.forwardedBody, canaryMeta: p.canaryMeta, // 注入产物请求侧定型（流式只改请求体，SL-02 债边界）
-    get actionTaken(): ActionTaken {
-      return resolveActionTaken([
-        ...(st.terminated ? (["terminated_after_delivery"] as const) : []),
-        ...(st.degradedSeen ? (["degraded_observational"] as const) : []),
-        "allowed",
-      ]);
-    },
-    get findings(): EvidenceFinding[] { return st.allFindings; },
-    get reason(): string | undefined { return reasonOf(st.allFindings, p.gwReasons); },
-    get deliveredChunks(): number { return st.deliveredChunks; },
-    get modelResponded(): string | null { return st.respondedModel; },
-    get scenario(): BehaviorScenario { return pickScenario({ side: "response", transport: "stream", deliveredChunks: st.deliveredChunks }); },
-  };
+  }, (id) => CHECKER_THREAT_BY_ID[id]);
 }
 
 /** D-10 第二层：verdict=error 的输入本身落一条 error 条目（rule_id 承载成因）。

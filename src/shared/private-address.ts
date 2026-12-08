@@ -11,14 +11,24 @@
  * 一边拒绝了 172.16/12，另一边忘了，攻击面就出现了。所以提到 shared 共用。
  */
 
-/** IPv4 私网段：首段固定，第二段落在闭区间。 */
-interface V4Range {
+/**
+ * IPv4 私网段：首段固定，第二段落在闭区间。
+ *
+ * 导出是因为 `checkers/dangerous-command-scan.ts` 需要同一张表做**宽松**判定
+ * （URL 主机名可能只有一两段，见 `matchesPrivateRange`）。表共用、判定函数各留一个：
+ * 两者对"什么算完整 IP"的要求不同，硬合并会改变任一侧的行为。
+ */
+export interface V4Range {
   readonly first: number;
   readonly lo: number;
   readonly hi: number;
 }
 
-const V4_PRIVATE: readonly V4Range[] = Object.freeze([
+/** IPv4 点分十进制的一段：0–255，共 4 段。 */
+const OCTET_MAX = 255;
+const IPV4_SEGMENTS = 4;
+
+export const V4_PRIVATE: readonly V4Range[] = Object.freeze([
   { first: 0, lo: 0, hi: 255 }, // 0.0.0.0/8     本网络
   { first: 10, lo: 0, hi: 255 }, // 10.0.0.0/8
   { first: 127, lo: 0, hi: 255 }, // 127.0.0.0/8   回环
@@ -43,7 +53,9 @@ export function normalizeIpLiteral(ip: string): string {
 /** 点分十进制 IPv4 是否是私网段。非 IPv4 字面量返回 false（判定域之外）。 */
 function isPrivateV4(ip: string): boolean {
   const parts = ip.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  if (parts.length !== IPV4_SEGMENTS || parts.some((n) => !Number.isInteger(n) || n < 0 || n > OCTET_MAX)) {
+    return false;
+  }
   const [a, b] = parts as [number, number, number, number];
   return V4_PRIVATE.some((r) => r.first === a && b >= r.lo && b <= r.hi);
 }
@@ -70,4 +82,15 @@ export function isPrivateAddress(ip: string): boolean {
   // 含冒号 → IPv6 路径；IPv4-mapped 已在 normalizeIpLiteral 里转成点分
   if (normalized.includes(":")) return isPrivateV6(normalized);
   return isPrivateV4(normalized);
+}
+
+/**
+ * 宽松判定：给定首段与第二段，是否落在任一私网段内。
+ *
+ * 与 `isPrivateV4` 的区别是**不要求完整四段**——调用方拿到的是 URL 主机名的一部分
+ * （`192.168.x` 这种写法在正则命中里很常见），此时仍应识别为内网。完整 IP 的严格判定
+ * 仍走 `isPrivateAddress`。
+ */
+export function matchesPrivateRange(first: number, second: number): boolean {
+  return V4_PRIVATE.some((r) => r.first === first && second >= r.lo && second <= r.hi);
 }

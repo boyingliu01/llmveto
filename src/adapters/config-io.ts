@@ -17,6 +17,32 @@ import { dirname } from "node:path";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
+/**
+ * 带上下文的 IO 包装（2026-12-04）。
+ *
+ * 适配器的写路径约定"失败必须向上抛"——调用方据此判"没写成"并如实上报。但原始
+ * `ENOENT`/`EACCES` 不说明是哪个文件的哪一步，运维拿到它无法定位。
+ *
+ * 抽成两个独立函数而不是在每个调用点包 `try/catch`：就地包装会给每个函数加一个分支，
+ * 而那正是复杂度棘轮会记账的地方（新增分支 ≠ 新增逻辑）。这里失败语义不变，只补上下文。
+ */
+export function readWithContext(path: string, what: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (err) {
+    throw new Error(`${what} unreadable: ${path}`, { cause: err });
+  }
+}
+
+/** 执行一次可能失败的写操作；失败时抛带 `what` 与 `path` 的错误（原异常挂在 `cause`）。 */
+export function writeWithContext(path: string, what: string, write: () => void): void {
+  try {
+    write();
+  } catch (err) {
+    throw new Error(`${what} failed: ${path}`, { cause: err });
+  }
+}
+
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }

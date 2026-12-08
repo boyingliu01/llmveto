@@ -8,6 +8,23 @@ import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { GatewayCore, handleChatCompletions, sha256Hex } from "./core.ts";
+import { HTTP_STATUS } from "../shared/http-status.ts";
+
+/**
+ * 派生标识的截断长度。`requestId` 是 UUID（36 字符），派生出的 session/turn 前缀取前
+ * 8 位：够在同一请求内区分，又不把整个 UUID 抄进每一行证据。改这个值等于改变已落盘
+ * 证据里派生的格式，故具名而不是就地写 8。
+ */
+const DERIVED_ID_PREFIX_LEN = 8;
+
+/** `upstream-unreachable` 的 rule_id 截断长度：evidence 是 append-only 审计面，不因超长错误串膨胀。 */
+const MAX_RULE_ID_LEN = 160;
+
+/** API 版本段。路由必须认得它，才能把 `base/v1` + `rest=/v1/x` 归一成一处 `/v1`。 */
+const API_VERSION_SEGMENT = "/v1";
+
+/** 路径路由的最小段数：`/<client>/<provider>/<rest…>`。 */
+const ROUTE_MIN_SEGMENTS_WITH_PROVIDER = 3;
 import type { GatewayConfig } from "./core.ts";
 import { redactSink } from "../evidence/redact-sink.ts";
 import type { EvidenceFinding } from "../evidence/schema.ts";
@@ -71,12 +88,12 @@ function handleAdminRoute(pathname: string, method: string, res: ServerResponse,
     res.statusCode = status; res.setHeader("content-type", "application/json"); res.end(JSON.stringify(payload));
   };
   if (pathname === "/_llmveto/canary/rotate" && method === "POST") {
-    if (core.canary === null) { adminJson(503, { error: { code: "llmveto:canary-not-configured" } }); return; }
-    adminJson(200, core.canary.rotate());
+    if (core.canary === null) { adminJson(HTTP_STATUS.SERVICE_UNAVAILABLE, { error: { code: "llmveto:canary-not-configured" } }); return; }
+    adminJson(HTTP_STATUS.OK, core.canary.rotate());
   } else if (pathname === "/_llmveto/metrics" && method === "GET") {
-    adminJson(200, { ...core.canaryMetrics }); // D-14 live p50/p95/max 属 SL-12 handoff，本切片只接计数面
+    adminJson(HTTP_STATUS.OK, { ...core.canaryMetrics }); // D-14 live p50/p95/max 属 SL-12 handoff，本切片只接计数面
   } else {
-    adminJson(404, { error: { code: "llmveto:not-found" } });
+    adminJson(HTTP_STATUS.NOT_FOUND, { error: { code: "llmveto:not-found" } });
   }
 }
 
@@ -100,7 +117,7 @@ export function parseRoute(urlPath: string): RouteInfo {
     return { client: null, providerId: null, rest: "/" + segs.join("/") };
   }
   const client = segs[0]!;
-  const provider = segs.length >= 3 ? segs[1]! : null;
+  const provider = segs.length >= ROUTE_MIN_SEGMENTS_WITH_PROVIDER ? segs[1]! : null;
   const rest = "/" + segs.slice(provider !== null ? 2 : 1).join("/");
   return { client, providerId: provider, rest: rest === "/" ? "" : rest };
 }
@@ -155,7 +172,9 @@ export function joinUpstream(base: string, rest: string, viaHeader: boolean, sea
   if (viaHeader) return base; // TEST 契约 #1：头注入的是完整目标 URL
   if (!rest) return base + search;
   const trimmed = base.replace(/\/+$/, "");
-  if (trimmed.endsWith("/v1") && (rest === "/v1" || rest.startsWith("/v1/"))) return trimmed + rest.slice(3) + search;
+  if (trimmed.endsWith(API_VERSION_SEGMENT) && (rest === API_VERSION_SEGMENT || rest.startsWith(API_VERSION_SEGMENT + "/"))) {
+    return trimmed + rest.slice(API_VERSION_SEGMENT.length) + search;
+  }
   return trimmed + rest + search;
 }
 
@@ -454,11 +473,11 @@ function maybeServeModelsSnapshot(
   if (!cfg.modelsSnapshotPath) return false;
   try {
     const snapshot = readFileSync(cfg.modelsSnapshotPath, "utf8");
-    res.statusCode = 200;
+    res.statusCode = HTTP_STATUS.OK;
     res.setHeader("content-type", "application/json");
     res.end(snapshot);
   } catch {
-    res.statusCode = 502; // 快照丢失 = models URL 锁死失效，fail-closed 不回落真源
+    res.statusCode = HTTP_STATUS.BAD_GATEWAY; // 快照丢失 = models URL 锁死失效，fail-closed 不回落真源
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ error: { code: "llmveto:models-snapshot-missing" } }));
   }
@@ -489,8 +508,8 @@ function resolveIdentity(route: RouteInfo, headers: Readonly<Record<string, stri
     client: firstDefined(route.client, headers["x-llmveto-client"]) ?? "unknown",
     providerId: firstDefined(route.providerId, headers["x-llmveto-provider"], cfg.providerId) ?? "unknown",
     requestId,
-    sessionId: firstDefined(headers["x-llmveto-session-id"]) ?? "s-" + requestId.slice(0, 8),
-    turnId: firstDefined(headers["x-llmveto-turn-id"]) ?? "t-" + requestId.slice(0, 8),
+    sessionId: firstDefined(headers["x-llmveto-session-id"]) ?? "s-" + requestId.slice(0, DERIVED_ID_PREFIX_LEN),
+    turnId: firstDefined(headers["x-llmveto-turn-id"]) ?? "t-" + requestId.slice(0, DERIVED_ID_PREFIX_LEN),
   };
 }
 
@@ -538,7 +557,7 @@ async function handleConnect(req: IncomingMessage, socket: Socket, allowlist: re
   const authority = req.url ?? "";
   const checked = await checkConnectTarget(authority, { allowlist });
   if (!checked.ok) {
-    rejectSocket(socket, 403, checked.detail);
+    rejectSocket(socket, HTTP_STATUS.FORBIDDEN, checked.detail);
     return;
   }
   establishTunnel({ authority, socket, core, cfg });
@@ -553,7 +572,7 @@ async function handleConnect(req: IncomingMessage, socket: Socket, allowlist: re
 function establishTunnel(p: { authority: string; socket: Socket; core: GatewayCore; cfg: GatewayConfig }): void {
   const target = parseConnectTarget(p.authority);
   if (target === null) {
-    rejectSocket(p.socket, 403, "无法解析 CONNECT 目标");
+    rejectSocket(p.socket, HTTP_STATUS.FORBIDDEN, "无法解析 CONNECT 目标");
     return;
   }
   const caDir = p.cfg.tlsCaDir ?? join(homedir(), ".llmveto", "tls");
@@ -569,7 +588,7 @@ function establishTunnel(p: { authority: string; socket: Socket; core: GatewayCo
     mitm.emit("connection", p.socket);
     p.socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
   } catch (err) {
-    rejectSocket(p.socket, 502, err instanceof Error ? err.message : String(err));
+    rejectSocket(p.socket, HTTP_STATUS.BAD_GATEWAY, err instanceof Error ? err.message : String(err));
   }
 }
 /** fail-closed：无任何路由可解析 → 502，不转发，evidence 记录 router finding。 */
@@ -580,7 +599,7 @@ function respondNoUpstreamRoute(
   p: { readonly bodyText: string; readonly endpointHost: string; readonly t0: number },
 ): void {
   const body = JSON.stringify({ error: { code: "llmveto:no-upstream-route" } });
-  res.statusCode = 502;
+  res.statusCode = HTTP_STATUS.BAD_GATEWAY;
   res.setHeader("content-type", "application/json");
   res.end(body);
   const routerFinding: EvidenceFinding = {
@@ -712,7 +731,7 @@ function finishFailureResponse(res: ServerResponse, body: string): boolean {
   const forwarded = res.headersSent;
   try {
     if (!forwarded) {
-      res.statusCode = 502;
+      res.statusCode = HTTP_STATUS.BAD_GATEWAY;
       res.setHeader("content-type", "application/json");
       res.end(body);
     } else {
@@ -743,7 +762,7 @@ function failureIdentity(
   endpointHost: string;
 } {
   const requestId = headers["x-llmveto-request-id"] ?? randomUUID();
-  const short = requestId.slice(0, 8);
+  const short = requestId.slice(0, DERIVED_ID_PREFIX_LEN);
   // 兜底值集中在表里，逐个 `??` 会让这个函数的分支数等于字段数（实测 8）。
   // `""` 表示"该字段没有独立兜底，用派生值"。
   const fallback: Readonly<Record<string, string>> = {
@@ -773,7 +792,7 @@ function upstreamFailureFinding(err: unknown): EvidenceFinding {
     verdict: "error",
     severity: "high",
     // 截断到 160 字符：evidence 是 append-only 审计面，不因超长错误串膨胀。
-    rule_id: `upstream-unreachable: ${detail}`.slice(0, 160),
+    rule_id: `upstream-unreachable: ${detail}`.slice(0, MAX_RULE_ID_LEN),
   };
 }
 

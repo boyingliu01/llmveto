@@ -1,6 +1,7 @@
 // @no-test-required: 测试在 tests/unit/tls/tunnel.test.ts（Gate 5a 仅识别同目录/根 tests/ 六种路径）
 import { createServer as createHttpsServer } from "node:https";
 import { type GatewayCore, type ChatOutcome, handleChatCompletions } from "../gateway/core.ts";
+import { HTTP_STATUS } from "../shared/http-status.ts";
 import { signForHost } from "./cert-cache.ts";
 import { buildUpstreamTlsOptions } from "./tunnel.ts";
 
@@ -79,7 +80,11 @@ function readBody(req: import("node:http").IncomingMessage, limitBytes: number):
 }
 
 /** 请求体上限（与网关既有行为一致；超限直接拒）。 */
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
+/** 单个 MITM 请求体的硬顶：超过即拒绝，不缓冲进内存。 */
+const MAX_BODY_MIB = 8;
+const BYTES_PER_MIB = 1024 * 1024;
+
+const MAX_BODY_BYTES = MAX_BODY_MIB * BYTES_PER_MIB;
 
 /**
  * 处理一条解密后的请求。
@@ -110,7 +115,7 @@ async function handleRequest(
     writeOutcome(res, outcome);
   } catch (err) {
     // 失败必须收敛成这一个请求的错误，不能冒泡杀死网关
-    res.writeHead(502, { "content-type": "application/json" });
+    res.writeHead(HTTP_STATUS.BAD_GATEWAY, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: { code: "llmveto:tls-tunnel-failed", message: err instanceof Error ? err.message : String(err) } }));
   }
 }

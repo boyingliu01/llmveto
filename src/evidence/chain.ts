@@ -12,7 +12,11 @@ import type { EvidenceRecord } from "./schema.ts";
  *   哈希输入前缀参与计算，避免重复计入）。
  */
 
-export const GENESIS_HASH = "0".repeat(64);
+/** 链首 hash：64 个 0（= SHA-256 的十六进制长度，且不可能是任何真实摘要）。 */
+/** SHA-256 摘要的十六进制长度。 */
+const HASH_HEX_LENGTH = 64;
+
+export const GENESIS_HASH = "0".repeat(HASH_HEX_LENGTH);
 
 /** 对象分支：键排序后逐个序列化（排序是"规范"二字的全部含义）。 */
 function canonicalObject(obj: Record<string, unknown>): string {

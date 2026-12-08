@@ -70,11 +70,14 @@ export function dimensionFor(seq: number): ProbeDimension {
   return PROBE_DIMENSIONS[seq % PROBE_DIMENSIONS.length]!;
 }
 
+/** 探针只要极短回复：足够观察模型行为，又几乎不耗配额。 */
+const PROBE_MAX_TOKENS = 32;
+
 /** 探针请求体。模型名由调用方从受管枚举传入，不内置。 */
 export function buildProbeBody(dim: ProbeDimension, model: string): Record<string, unknown> {
   return {
     model,
-    max_tokens: 32,
+    max_tokens: PROBE_MAX_TOKENS,
     temperature: 0,
     messages: [{ role: "user", content: PROMPTS[dim] }],
   };

@@ -7,6 +7,7 @@ import type {
   ScanUnit,
   StreamChecker,
 } from "../shared/types.ts";
+import { matchesPrivateRange } from "../shared/private-address.ts";
 import { scanTexts } from "../shared/types.ts";
 
 /**
@@ -230,36 +231,28 @@ export const BLOCKING_RULE_IDS: ReadonlySet<string> = Object.freeze(
  * 分支（CCN 一路涨到 11），而这里要表达的只是"该 /16 落在哪几个枚举区间里"。
  * 表本身就是这份豁免的完整清单，新增网段只需加一行。
  */
-interface PrivateRange {
-  /** 第一段（闭区间）。 */
-  readonly first: number;
-  /** 第二段区间（闭区间）；`lo === hi` 即 /16 固定段。 */
-  readonly lo: number;
-  readonly hi: number;
-}
 
-const PRIVATE_IPV4_RANGES: readonly PrivateRange[] = Object.freeze([
-  { first: 0, lo: 0, hi: 255 }, // 0.0.0.0/8 本网络
-  { first: 10, lo: 0, hi: 255 }, // 10.0.0.0/8
-  { first: 127, lo: 0, hi: 255 }, // 127.0.0.0/8 回环
-  { first: 169, lo: 254, hi: 254 }, // 169.254.0.0/16 链路本地
-  { first: 172, lo: 16, hi: 31 }, // 172.16.0.0/12
-  { first: 192, lo: 168, hi: 168 }, // 192.168.0.0/16
-]);
-
-function isPrivateIpv4(hostPort: string): boolean {
-  const host = hostPort.replace(/^https?:\/\//, "").split(":")[0] ?? "";
-  const [a, b] = host.split(".").map(Number);
-  // 非点分十进制（缺第二段）不属本函数判定域：它不是 IPv4 字面量，交给调用方。
-  if (a === undefined || b === undefined) return false;
-  return PRIVATE_IPV4_RANGES.some((r) => r.first === a && b >= r.lo && b <= r.hi);
-}
 
 /**
  * 结构化载荷区间（由投影层声明，见 gateway/scan-unit.ts 的 structured_spans）。
  * `[start, end)` 是**投影文本里的真实位置**；命中 offset 落在其中即"这是工具载荷，
  * 不是正文讨论"。
  */
+/**
+ * 命中原文（URL 主机名，可能只有一两段）是否落在私网段内。
+ *
+ * 表与 `src/shared/private-address.ts` 共用一份（那份文件原本就是为消灭本处副本而提取的，
+ * 但副本一直留在原地——正是那份注释警告的"两份定义必然漂移"）。判定函数仍各自保留：
+ * 这里**不要求完整四段**，因为 `192.168.x` 这种主机名片段也必须判为内网。
+ */
+function privateHostLiteral(hostPort: string): boolean {
+  const host = hostPort.replace(/^https?:\/\//, "").split(":")[0] ?? "";
+  const [a, b] = host.split(".").map(Number);
+  // 非点分十进制（缺第二段）不属本函数判定域：它不是 IPv4 字面量，交给调用方。
+  if (a === undefined || b === undefined) return false;
+  return matchesPrivateRange(a, b);
+}
+
 interface StructuredSpan {
   readonly start: number;
   readonly end: number;
@@ -301,7 +294,7 @@ function scanOne(text: string, rule: Rule): readonly { readonly offset: number; 
   // 命中就能让 exec 循环永远停在同一位、把 2 GB 堆吃光，见 docs/KNOWN-ISSUES.md）。
   const out: { offset: number; readonly text: string }[] = [];
   for (const m of text.matchAll(rule.re)) {
-    if (rule.publicHostOnly === true && isPrivateIpv4(m[0])) continue;
+    if (rule.publicHostOnly === true && privateHostLiteral(m[0])) continue;
     out.push({ offset: m.index ?? 0, text: m[0] });
   }
   return out;
@@ -396,8 +389,11 @@ function isRealEncodedCall(text: string, match: { offset: number; text: string }
  * 而反引号/引号是谈论方最自然的写法，执行方反而不加。
  */
 /** 匹配前 40 字符里是否是 `"字段名":"` 的形态（JSON 工具调用的值）。 */
+/** 字段名匹配的回看窗口：`"some_field": "` 这类前缀远短于 40 字符，40 是安全上界。 */
+const JSON_FIELD_LOOKBEHIND = 40;
+
 function isJsonFieldValue(text: string, offset: number): boolean {
-  return /"[a-z_]+"\s*:\s*"$/i.test(text.slice(Math.max(0, offset - 40), offset));
+  return /"[a-z_]+"\s*:\s*"$/i.test(text.slice(Math.max(0, offset - JSON_FIELD_LOOKBEHIND), offset));
 }
 
 /** 两侧成对引号 + 前面是空白/标点 = 句子里的引用，不是执行。 */

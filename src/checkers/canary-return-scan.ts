@@ -37,6 +37,27 @@ const CROSS_RULE_ID = "canary-detected-in-response";
  */
 export const SELF_RULE_ID = "canary-in-session-echo";
 
+/**
+ * 允许**阻断**的规则集合（2026-12-08）。
+ *
+ * 为什么需要这张表：本 checker 有两条规则，可信度完全不同——
+ *   - `canary-detected-in-response`（**跨会话**）：另一个会话的 canary 出现在本会话响应里。
+ *     这是真正的 T1a 串流，必须阻断。
+ *   - `canary-in-session-echo`（**本会话**）：自己的 canary 被回显。它本来就存在于客户端
+ *     自己的上下文里，模型复述它是**正常行为**。
+ *
+ * 此前两条共用 `V1_MAPPING` 的 `finding: "block"`，于是本会话回显也一律阻断。
+ * 这与本文件第 35 行的设计意图直接矛盾（原文："一律阻断会把自排除的 FP=0 保证换成
+ * FP 满天飞"）。实测后果：2026-12-04 一次 2.1 MB 请求在第 8 个 chunk 被中止，
+ * 2026-12-08 一次 167 B 请求直接 502，两次都只因本会话回显。
+ *
+ * 现在走与 `dangerous-command-scan` 相同的规则级分级（policy/engine.ts 的
+ * `RULE_GRADED_CHECKERS` → `mapBySpecWithRules`）：命中列在这里的规则才 block，
+ * 其余退回该 checker 的常规映射（safetyClass=true → block）——所以必须用
+ * `mapBySpecWithRules` 且该 checker 的**基础映射降为 warn**，见 policy/mapping.ts。
+ */
+export const BLOCKING_RULE_IDS: ReadonlySet<string> = Object.freeze(new Set([CROSS_RULE_ID]));
+
 
 /** 归并重投影标记（与 gateway 侧 REPROJECTION_META_KEY 同字面量；checker 不得 import gateway，见架构边界）。 */
 const REPROJECTION_META_KEY = "llmveto_reprojected";

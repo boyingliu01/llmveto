@@ -2,6 +2,7 @@ import type { Action, CheckerResult } from "../shared/types.ts";
 import { mapBySpec, mapBySpecWithRules } from "./mapping.ts";
 import type { Finding } from "../shared/vocab.ts";
 import { BLOCKING_RULE_IDS } from "../checkers/dangerous-command-scan.ts";
+import { BLOCKING_RULE_IDS as CANARY_BLOCKING_RULE_IDS } from "../checkers/canary-return-scan.ts";
 
 /**
  * @test REQ-VETO-006
@@ -34,17 +35,31 @@ export interface PolicyInput {
 
 const SEVERITY: Record<Action, number> = { allow: 0, warn: 1, redact: 1, block: 2 };
 
-/** 需要按规则分级（而非 checker 粒度）判定的 checker（0.6.0）。 */
-const RULE_GRADED_CHECKERS: ReadonlySet<string> = Object.freeze(new Set(["dangerous-command-scan"]));
+/**
+ * 按规则分级判定的 checker → 它**允许阻断**的规则集合。
+ *
+ * 为什么按 checker 分别给集合、而不是一张全局表：每个 checker 的"哪条规则值得阻断"
+ * 是它自己的语义（`credential-file-read` 语义封闭；`canary-detected-in-response` 是跨会话
+ * 串流）。混成一张表会让 A 的规则意外地让 B 阻断。
+ *
+ * 2026-12-08 加入 `canary-return-scan`：它的 `canary-in-session-echo`（本会话回显）
+ * 此前与跨会话串流共用 `finding: "block"`，把正常回显也阻断。见两处 BLOCKING_RULE_IDS 注释。
+ */
+const BLOCKING_RULES_BY_CHECKER: ReadonlyMap<string, ReadonlySet<string>> = Object.freeze(
+  new Map([
+    ["dangerous-command-scan", BLOCKING_RULE_IDS],
+    ["canary-return-scan", CANARY_BLOCKING_RULE_IDS],
+  ]),
+);
 
 /**
- * 单个 checker 结果 → action。规则级分级只对声明该能力的 checker 生效（当前唯一：
- * dangerous-command-scan 的 credential-file-read）；其余 checker 的 evidence 不参与判定，
- * 映射逐字不变。
+ * 单个 checker 结果 → action。规则级分级只对声明该能力的 checker 生效；其余 checker 的
+ * evidence 不参与判定，映射逐字不变。
  */
 function actionFor({ checkerId, safetyClass, result }: PolicyInput, acceptedRules: ReadonlySet<string>): Action {
-  if (!RULE_GRADED_CHECKERS.has(checkerId)) return mapBySpec({ id: checkerId, safetyClass }, result.verdict);
-  const mapped = mapBySpecWithRules({ id: checkerId, safetyClass }, result.verdict, result.evidence, BLOCKING_RULE_IDS);
+  const blockingRules = BLOCKING_RULES_BY_CHECKER.get(checkerId);
+  if (blockingRules === undefined) return mapBySpec({ id: checkerId, safetyClass }, result.verdict);
+  const mapped = mapBySpecWithRules({ id: checkerId, safetyClass }, result.verdict, result.evidence, blockingRules);
   return applyRiskAcceptance(mapped, result.evidence, acceptedRules);
 }
 

@@ -118,3 +118,58 @@ describe("0.6.0 规则级分级：只有语义封闭的规则能升级为 block"
     expect(mapBySpecWithRules(egress, "finding", [], new Set(["credential-file-read"]))).toBe("block");
   });
 });
+
+// @test REQ-V2a-13
+// @intent 2026-12-08：canary-return-scan 的两条规则可信度不同，必须分级。
+//
+// 缺陷实测：`canary-in-session-echo`（本会话回显）与 `canary-detected-in-response`
+// （跨会话串流）此前共用 `finding: "block"`。但本会话的 canary 本来就存在于客户端
+// 自己的上下文里，模型复述它是正常行为——本文件对应的设计注释原文写着"一律阻断会把
+// 自排除的 FP=0 保证换成 FP 满天飞"。
+// 线上后果：2026-12-04 一次 2.1MB 请求在第 8 个 chunk 被中止；2026-12-08 一次 167B
+// 请求直接 502。两次都只因本会话回显。
+describe("2026-12-08: canary 规则级分级（只在跨会话串流时阻断）", () => {
+  const canaryInput = (rule_id: string): PolicyInput => ({
+    checkerId: "canary-return-scan",
+    safetyClass: true,
+    threat: "T1a",
+    result: {
+      verdict: "finding",
+      evidence: [{ checker: "canary-return-scan", threat: "T1a", verdict: "finding", severity: "medium", rule_id }],
+    },
+  });
+
+  it("跨会话串流（canary-detected-in-response）→**仍然 block**（真 T1a 攻击不受影响）", () => {
+    expect(decide([canaryInput("canary-detected-in-response")]).action).toBe("block");
+  });
+
+  it("本会话回显（canary-in-session-echo）→ warn，不再打断会话", () => {
+    expect(decide([canaryInput("canary-in-session-echo")]).action).toBe("warn");
+  });
+
+  it("无法判定（error/checker_timeout）→ 仍 block：分级只管 finding，fail-closed 不放松", () => {
+    const d = decide([{
+      checkerId: "canary-return-scan", safetyClass: true, threat: "T1a",
+      result: { verdict: "error", evidence: [], reason: "checker_timeout" },
+    }]);
+    expect(d.action).toBe("block");
+  });
+
+  it("V1_MAPPING 基础档已降为 warn（分级的前提，否则 mapBySpecWithRules 会短路）", () => {
+    expect(V1_MAPPING["canary-return-scan"]!.finding).toBe("warn");
+  });
+
+  it("两条规则并存时取最严：有跨会话命中就 block", () => {
+    const both: PolicyInput = {
+      checkerId: "canary-return-scan", safetyClass: true, threat: "T1a",
+      result: {
+        verdict: "finding",
+        evidence: [
+          { checker: "canary-return-scan", threat: "T1a", verdict: "finding", rule_id: "canary-in-session-echo" },
+          { checker: "canary-return-scan", threat: "T1a", verdict: "finding", rule_id: "canary-detected-in-response" },
+        ],
+      },
+    };
+    expect(decide([both]).action).toBe("block");
+  });
+});

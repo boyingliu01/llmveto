@@ -4,6 +4,35 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.16.11] - 2026-12-08
+
+### Fixed
+
+**A session was blocked for quoting its own canary back.** `canary-return-scan` carries two
+rules with very different trust:
+
+- `canary-detected-in-response` — *another* session's canary appeared in this response. That is
+  the T1a cross-session leak, and it must block.
+- `canary-in-session-echo` — *this* session's own canary appeared in the response. The gateway
+  injected that string into this client's context in the first place, so the model repeating it
+  is ordinary behaviour, not an attack.
+
+Both shared `V1_MAPPING`'s `finding: "block"`, so the second one blocked too. The checker's own
+comment had already stated the problem and predicted the symptom: *"blocking on all of them
+turns the FP=0 guarantee of self-exclusion into false positives everywhere."*
+
+Measured cost while it was live: on 2026-12-04 a 2.1 MB request was terminated after 8 chunks,
+and on 2026-12-08 a 167-byte request returned 502 outright. Both blocked on nothing but the
+session's own echo. A clean session with a fresh id never reproduced it — only sessions whose
+history still contained the canary, which is exactly the case the rule exists to observe rather
+than to punish.
+
+The fix reuses the rule-graded blocking that `dangerous-command-scan` already had rather than
+inventing a second mechanism: `canary-return-scan` now maps each rule through its own
+`BLOCKING_RULE_IDS`, and its base `finding` tier drops to `warn`. Cross-session leaks still
+block; in-session echoes leave a `warned` record and the session continues. `error` still maps
+to `block` — grading narrows *which findings* block, it does not relax fail-closed.
+
 ## [0.16.10] - 2026-12-04
 
 ### Changed

@@ -22,7 +22,11 @@ interface Mapping {
 }
 
 export const V1_MAPPING: Readonly<Record<string, Mapping>> = Object.freeze({
-  "canary-return-scan":           Object.freeze({ clean: "allow", finding: "block", error: "block" }), // T1a 安全类
+  // T1a 安全类，但**规则级分级**（2026-12-08）：`finding` 的基础档是 warn，只有
+  // `canary-detected-in-response`（跨会话串流）经 `mapBySpecWithRules` 升为 block。
+  // 本会话回显 `canary-in-session-echo` 保持 warn——它本来就是客户端上下文里已有的串，
+  // 模型复述属正常行为。`error` 仍 block（无法判定 → fail-closed，与分级无关）。
+  "canary-return-scan":           Object.freeze({ clean: "allow", finding: "warn",  error: "block" }),
   "dangerous-command-scan":       Object.freeze({ clean: "allow", finding: "warn",  error: "warn"  }), // T2a 内容侧观测类（文本规则有教程正例误报面）
   "egress-secret-scan":           Object.freeze({ clean: "allow", finding: "block", error: "block" }),
   "invisible-unicode-scan":       Object.freeze({ clean: "allow", finding: "block", error: "block" }),

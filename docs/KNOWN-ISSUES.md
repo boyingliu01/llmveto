@@ -152,6 +152,14 @@
 - **What it does**: allocates a 27-character canary per session, appends it to the last user text
   before forwarding, and blocks (stream termination for streaming) when a response contains
   **another session's** canary
+- **Scope of blocking narrowed 2026-12-08**: only `canary-detected-in-response` (another
+  session's canary) blocks. `canary-in-session-echo` (this session's own canary) records a
+  `warned` entry and lets the session continue. Until this change both shared the same `block`
+  mapping, so a model quoting the canary the gateway had put in its own context was treated as
+  an attack — 2026-12-04 terminated a 2.1 MB stream after 8 chunks and 2026-12-08 returned a
+  bare 502 for a 167-byte request, both on nothing but the session's own echo. The trade accepted
+  here: an upstream that echoes the session's own canary is now visible in evidence but not
+  stopped; only cross-session leakage — the case this check exists for — still interrupts.
 - **Recording replay re-established 2026-11-24 (P1-1)**: the v2a recording was overwritten by
   probe traffic, so this item sat as an accepted residual. It is now re-run against real traffic:
   `scripts/canary-replay.mjs` rebuilds the corpus from this machine's 11 DSH session recordings

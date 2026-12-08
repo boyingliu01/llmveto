@@ -33,6 +33,30 @@ inventing a second mechanism: `canary-return-scan` now maps each rule through it
 block; in-session echoes leave a `warned` record and the session continues. `error` still maps
 to `block` — grading narrows *which findings* block, it does not relax fail-closed.
 
+## [0.16.12] - 2026-12-09
+
+### Fixed
+
+**Completes the Gate 4 cleanup that 0.16.11 started, and fixes what 0.16.11 got wrong.** Three
+corrections to that release, none of which changed its intended outcome:
+
+1. **0.16.11 shipped mid-work.** It published from a commit that still had 8 complexity-ratchet
+   blocks and an un-refreshed secrets baseline. The publish succeeded (npm has it) but the tree at
+   that tag does not pass its own gates. This release is the one that does.
+2. **The exemption mechanism is now verified before being relied on.** `excludePaths` is not a key
+   this xp-gate implements; it was silently ignored, which is what made Gate 4 look clean when the
+   real count was 48. The control is a negative test — literals outside the exemption list must
+   still report.
+3. **The two-gate conflict has a stated resolution.** `missing-error-handling` wants IO and its
+   `try/catch` in one function; the CCN ratchet forbids that function gaining a branch. The IO now
+   lives in a named helper (`listSessionFiles`, `runLdd`, `npmGlobalPrefix`, `spawnOrError`), so
+   the call site has neither flagged IO nor a new branch. Where the `try/catch` fits under the
+   recorded CCN it stays inline.
+
+`xp-gate check --all` now passes every gate except `python-health`, which is recorded in
+`KNOWN-ISSUES.md` as not applicable: the repository has no Python files, and the gate fails on the
+machine lacking a virtualenv it would never use.
+
 ## [0.16.11] - 2026-12-09
 
 ### Fixed

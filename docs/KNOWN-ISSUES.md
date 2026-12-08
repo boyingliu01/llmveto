@@ -718,13 +718,20 @@ not tested in CI. Use the npm distribution for production.
 
 - **What happens**: `xp-gate check --all` reports one failure on this repository — `python-health` —
   whose own output says `Tools: (not probed — no Python signal in this project)` and skips every
-  tool, then fails on `No virtual environment detected`.
-- **Why it is not fixed here**: the condition is a property of the machine (no venv configured),
-  not of the project (zero `.py` files). Creating a venv to satisfy it would add a dependency and
-  an environment the project never uses, and would make the gate green without making anything
-  true — exactly the failure mode this file exists to prevent.
-- **What to do with the verdict**: treat this gate as **not applicable** for this repository. Every
-  other gate passes. If the project ever gains Python, this entry stops applying.
+  tool, then fails.
+- **The trigger is narrower than "no venv"** (corrected 2026-12-09): the gate walks the tree
+  looking for a `.py` file and gives up after depth 4 (or 5000 entries), returning `inconclusive`.
+  An `inconclusive` walk is then reported as unhealthy. So the failure appears only because this
+  repository has a directory at depth 4 (`tests/unit/gateway/protocols/__snapshots__/`); remove it
+  and the same repository reports healthy. Measured both ways.
+- **Why it is not fixed here**: it is a defect in the gate, not in the project. Creating a venv or
+  flattening the tree to suit a directory-depth heuristic would make the gate green without making
+  anything true.
+- **Upstream**: reported as [xp-gate#921](https://github.com/boyingliu01/xp-gate/issues/921),
+  including the minimal reproduction (a fixture with zero `.py` files and one deep directory fails;
+  the same fixture without it passes).
+- **What to do with the verdict**: treat this gate as **not applicable** for this repository until
+  #921 is fixed. Every other gate passes.
 
 ### A gate configuration key that does not exist fails silently
 
@@ -732,11 +739,14 @@ not tested in CI. Use the npm distribution for production.
   .excludePaths` produced clean results. The installed xp-gate (v0.41.91) does not implement
   `excludePaths`; the rule supports only a global list of exempted **values** (`exclude`). The
   unknown key was ignored without a warning, so the gate reported "nothing here" while the real
-  count was 48.
+  count was 48. A configuration treating a value as exempt and a configuration that does nothing
+  are indistinguishable on stdout.
 - **How it was found**: by removing the file and re-measuring, not by any signal from the tool.
-- **Working practice**: after adding any configuration to a gate, verify it **changes** the result
-  in the direction expected *and* run a negative control (a case that must still fail). A config
-  that makes everything pass is indistinguishable from a config that does nothing.
+- **Upstream**: reported as [xp-gate#922](https://github.com/boyingliu01/xp-gate/issues/922).
+- **Working practice, independent of whether the report is acted on**: after adding any
+  configuration to a gate, verify it **changes** the result in the expected direction *and* run a
+  negative control (a case that must still fail). This is the same discipline as the probe-validity
+  rule in AGENTS.md, applied to configuration rather than to tools.
 
 ## Release Tooling Limitations
 

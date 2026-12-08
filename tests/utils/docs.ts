@@ -4,7 +4,13 @@ import { fileURLToPath } from "node:url";
 
 /** 读取仓库根下的文本文件（测试用，避免每个文件各写一遍路径拼接）。 */
 export function readText(rel: string): string {
-  return readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), "utf8");
+  // 文档断言读不到文件时必须失败：静默返回空串会让"文档里没有这句"与"文件不存在"
+  // 变成同一个结果，而前者才是测试要抓的。
+  try {
+    return readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), "utf8");
+  } catch (err) {
+    throw new Error(`test fixture unreadable: ${rel}`, { cause: err });
+  }
 }
 
 export interface SliceEntry {

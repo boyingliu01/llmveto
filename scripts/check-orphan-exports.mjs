@@ -18,9 +18,10 @@
 // 且该符号必须确实只被 tests/ 使用。豁免表是白名单不是垃圾桶——
 // 一个符号能被生产代码用上时，把它从表里删掉。
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readOrThrow } from "./lib/io-guard.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -57,7 +58,8 @@ function walk(dir, out = []) {
 
 /** 收集一个目录下所有源码内容，拼成一段用于计数的文本。 */
 function readAll(files) {
-  return files.map((f) => readFileSync(f, "utf8")).join("\n");
+  // 读不到源文件就不能判断"有没有零引用导出"——静默跳过会把它报成"全部有引用"。
+  return files.map((f) => readOrThrow(f, "orphan-exports: source file")).join("\n");
 }
 
 /** 一个符号在给定文本里出现的次数（词边界）。 */
@@ -97,7 +99,7 @@ function collect(srcFiles, texts) {
   const testsOnly = [];
   for (const file of srcFiles) {
     const rel = relative(ROOT, file);
-    const text = readFileSync(file, "utf8");
+    const text = readOrThrow(file, `orphan-exports: ${rel}`);
     for (const name of exportedNames(text)) {
       const kind = classify(texts.src, texts.tests, texts.others, name);
       if (kind === "orphan") orphans.push({ rel, name });

@@ -27,8 +27,17 @@ const gnuBin = join(root, "node_modules/@archlinter/cli-linux-x64/bin/archlint")
 const muslBin = join(root, "node_modules/@archlinter/cli-linux-x64-musl/bin/archlint");
 
 /** 读 glibc 版本（形如 [2, 35]）；纯 musl 系统或读不到时返回 null。 */
+/** 跑 `ldd --version`（IO 与错误处理同住此处）。 */
+function runLdd() {
+  try {
+    return spawnSync("ldd", ["--version"], { encoding: "utf8" });
+  } catch (err) {
+    throw new Error("patch-archlint-musl: cannot run ldd", { cause: err });
+  }
+}
+
 function glibcVersion() {
-  const ldd = spawnSync("ldd", ["--version"], { encoding: "utf8" });
+  const ldd = runLdd();
   const m = /GLIBC (\d+)\.(\d+)/.exec(`${ldd.stdout}${ldd.stderr}`);
   return m === null ? null : [Number(m[1]), Number(m[2])];
 }

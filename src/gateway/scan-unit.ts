@@ -51,12 +51,15 @@ export function isAuthHeader(name: string): boolean {
  *     会被 fromCodePoint 拒绝而丢字，是 `\uXXXX` 式没有的绕过面）。v1 冻结码点集全为 BMP。
  *   - URL 编码（`%E2%80%8B`）、base64 等**二次编码不还原**（排场外语，非疏漏）。
  */
+/** 十六进制基数：`\\uXXXX` / `\\xXX` 捕获组都是十六进制字面量。 */
+const HEX_RADIX = 16;
+
 export function decodeEscapes(s: string): string {
   if (!s.includes("\\")) return s;
   return s
-    .replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (_m, h: string) => safeFromCodePoint(parseInt(h, 16)))
-    .replace(/\\u([0-9a-fA-F]{4})/g, (_m, h: string) => safeFromCodePoint(parseInt(h, 16)))
-    .replace(/\\x([0-9a-fA-F]{2})/g, (_m, h: string) => safeFromCodePoint(parseInt(h, 16)));
+    .replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (_m, h: string) => safeFromCodePoint(parseInt(h, HEX_RADIX)))
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_m, h: string) => safeFromCodePoint(parseInt(h, HEX_RADIX)))
+    .replace(/\\x([0-9a-fA-F]{2})/g, (_m, h: string) => safeFromCodePoint(parseInt(h, HEX_RADIX)));
 }
 
 function safeFromCodePoint(cp: number): string {

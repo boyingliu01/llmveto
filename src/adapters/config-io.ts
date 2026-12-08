@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 /**
@@ -17,6 +17,9 @@ import { dirname } from "node:path";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
+/** 覆盖前的备份后缀（与适配器一侧的约定一致）。 */
+const BACKUP_SUFFIX = ".bak";
+
 /**
  * 带上下文的 IO 包装（2026-12-04）。
  *
@@ -31,15 +34,6 @@ export function readWithContext(path: string, what: string): string {
     return readFileSync(path, "utf8");
   } catch (err) {
     throw new Error(`${what} unreadable: ${path}`, { cause: err });
-  }
-}
-
-/** 执行一次可能失败的写操作；失败时抛带 `what` 与 `path` 的错误（原异常挂在 `cause`）。 */
-export function writeWithContext(path: string, what: string, write: () => void): void {
-  try {
-    write();
-  } catch (err) {
-    throw new Error(`${what} failed: ${path}`, { cause: err });
   }
 }
 
@@ -87,36 +81,12 @@ export function readJsonConfigStrict(path: string): Record<string, unknown> {
   return parsed;
 }
 
-/**
- * 全局写盘确认（2026-12-03）。
- *
- * 背景：`doctor --write-managed-config` 会覆写用户**真实**的客户端配置。网关仍在测试阶段，
- * 用户手工把某个 provider 改回直连、以便在网关故障时继续排障，一次写盘就把它改回去——
- * 而该动作从不询问。逐适配器 opt-in（`LLMVETO_INCLUDE_PROJECT_CONFIG`）只保护项目文件，
- * 护不住"用户手工改过的用户级配置"。
- *
- * 所以写盘需要**第二个显式信号**，且必须与命令行参数分开：只敲 `--write-managed-config`
- * 不足以覆写，还要环境里设 `LLMVETO_CONFIRM_MANAGED_WRITE=1`。失败方向是"不写"，
- * 由 doctor 把未写的原因报出来（见 doctor.write-managed-config 的 SKIP 消息）。
- */
-export const MANAGED_WRITE_CONFIRM_ENV = "LLMVETO_CONFIRM_MANAGED_WRITE";
-
-export function managedWriteConfirmed(env: Env): boolean {
-  return env[MANAGED_WRITE_CONFIRM_ENV] === "1";
-}
-
-/**
- * 未确认时抛错，由 doctor 降级为"未写入"（SKIP），而不是当成写成功。
- * 抛在**适配器内部**而不是 CLI 调用点：这样任何未来新增的写盘调用方都自动受约束，
- * 不会因为漏接一个 if 就绕过确认。
- */
-export function requireManagedWriteConfirmation(env: Env): void {
-  if (managedWriteConfirmed(env)) return;
-  throw new Error(
-    `managed write not confirmed: set ${MANAGED_WRITE_CONFIRM_ENV}=1 to overwrite client configs ` +
-      `(--write-managed-config alone is not enough; the gateway never rewrites your endpoints implicitly)`,
-  );
-}
+// 写盘确认已抽到 ./managed-write-confirm.ts；此处转发保持既有导入面。
+export {
+  MANAGED_WRITE_CONFIRM_ENV,
+  managedWriteConfirmed,
+  requireManagedWriteConfirmation,
+} from "./managed-write-confirm.ts";
 
 export function writeJsonConfig(path: string, data: Record<string, unknown>): void {
   try {
@@ -124,6 +94,27 @@ export function writeJsonConfig(path: string, data: Record<string, unknown>): vo
     writeFileSync(path, JSON.stringify(data, null, 2) + "\n", "utf8");
   } catch (err) {
     throw new Error(`failed to write config: ${path} (${err instanceof Error ? err.message : String(err)})`);
+  }
+}
+
+/**
+ * 原子落盘 + 覆盖前备份（TOML / YAML 适配器共用，2026-12-04 收拢）。
+ *
+ * 两个适配器原先各有一份逐字相同的实现，只有"是否先判存在再备份"和错误前缀不同。
+ * 收拢后只有一处需要维持"先写临时文件再 rename"这个不变式——半截文件比写失败更糟：
+ * 它会让下一次读取拿到非法配置，而写失败的调用方本可以如实上报。
+ *
+ * 失败**必须向上抛**（调用方据此判"没写成"），这里只补上下文。
+ */
+export function persistWithBackup(path: string, text: string, what: string): void {
+  const tmp = `${path}.tmp-${process.pid}`;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    if (existsSync(path)) copyFileSync(path, path + BACKUP_SUFFIX);
+    writeFileSync(tmp, text, "utf8");
+    renameSync(tmp, path);
+  } catch (err) {
+    throw new Error(`${what} failed: ${path}`, { cause: err });
   }
 }
 

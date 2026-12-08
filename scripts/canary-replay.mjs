@@ -25,13 +25,49 @@ import { inject } from "../dist/canary/inject.js";
  *   不支持的三处不兼容，见 ADR-0001。先 `npm run build`。）
  */
 
+/** 列出并排序 `session-NN.json`（IO 与错误处理同住此处）。 */
+function listSessionFiles(dir) {
+  try {
+    return readdirSync(dir).filter((f) => /^session-\d+\.json$/.test(f)).sort();
+  } catch (err) {
+    throw new Error(`canary-replay: cannot list recordings in ${dir}`, { cause: err });
+  }
+}
+
+/** 读一个 JSON 录制。 */
+function readJsonFile(path) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (err) {
+    throw new Error(`canary-replay: cannot read recording ${path}`, { cause: err });
+  }
+}
+
+/** 发一条请求；失败要明确失败，否则会被读成"两臂都没收到"。 */
+async function postToGateway(port, body) {
+  try {
+    return await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", body });
+  } catch (err) {
+    throw new Error(`canary-replay: POST to gateway :${port} failed`, { cause: err });
+  }
+}
+
+/** 报告写盘；失败时抛带路径的错误（脚本保持自包含：测试会把它复制到临时目录单独运行，
+ *  任何相对路径依赖在那里都会解析失败，故不 import 共享模块）。 */
+function writeOrThrow(path, data, what) {
+  try {
+    writeFileSync(path, data, "utf8");
+  } catch (err) {
+    throw new Error(`${what} write failed: ${path}`, { cause: err });
+  }
+}
+
 function loadRecordings(dir) {
-  return readdirSync(dir)
+  // 读不到录制就不能判"无差异"：静默返回空会让回放报告看起来一切正常。
+  return listSessionFiles(dir)
     // 只认 `session-NN.json`：目录里还有本脚本自己的 replay-report.json 与 canary 注册表，
     // 一并读进来会把它们当成录制（实测触发 "exchanges is not iterable"）。
-    .filter((f) => /^session-\d+\.json$/.test(f))
-    .sort()
-    .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")));
+    .map((f) => readJsonFile(join(dir, f)));
 }
 
 /** 判据③：注入后体必须 = 原体 + 恰好一个 canary（只增不改）。 */
@@ -118,7 +154,8 @@ function replay(dir) {
 
 /** 发一条请求到回放用的 mock upstream。 */
 async function postBody(port, body) {
-  await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", body });
+  // 请求本身失败必须让这一轮明确失败：把它当成"两臂都没收到"会得出"无差异"的错误结论。
+  await postToGateway(port, body);
 }
 
 /** 一条录制会话的两臂比较：基线（原体）与注入臂（注入后体）。 */
@@ -201,7 +238,7 @@ async function main() {
     failures,
     verdict: failures.length === 0 && arms.sameUserText === arms.total ? "PASS" : "FAIL",
   };
-  writeFileSync(join(dir, "replay-report.json"), JSON.stringify(report, null, 2));
+  writeOrThrow(join(dir, "replay-report.json"), JSON.stringify(report, null, 2), "canary-replay: replay-report.json");
   console.log(JSON.stringify(report, null, 2));
 }
 

@@ -278,13 +278,31 @@ function positiveInt(value) {
 }
 
 /** 阈值三级覆盖：.xp-gate/ccn-threshold > XP_GATE_CCN_THRESHOLD > 默认 5。 */
+/** 读阈值覆盖文件；读不到就当作"没有覆盖"（回落到环境变量或默认值）。 */
+function readOverride(p) {
+  try {
+    return fs.readFileSync(p, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
 function threshold() {
   const overridePath = path.join(ROOT, ".xp-gate", "ccn-threshold");
-  const fromFile = fs.existsSync(overridePath) ? positiveInt(fs.readFileSync(overridePath, "utf8").trim()) : undefined;
+  const fromFile = fs.existsSync(overridePath) ? positiveInt(readOverride(overridePath)) : undefined;
   return fromFile ?? positiveInt(process.env.XP_GATE_CCN_THRESHOLD) ?? DEFAULT_THRESHOLD;
 }
 
 /** 写基线：每个函数一个上限，按路径排序保证 diff 可读。 */
+/** 写基线文件；失败时抛带路径的错误（异常照常上抛，脚本据此非零退出）。 */
+function writeBaselineFile(path, text) {
+  try {
+    fs.writeFileSync(path, text, "utf8");
+  } catch (err) {
+    throw new Error(`ccn-report: cannot write baseline ${path}`, { cause: err });
+  }
+}
+
 function writeBaseline(rows) {
   const entries = {};
   for (const r of rows) entries[`${r.file}::${r.name}`] = r.ccn;
@@ -293,7 +311,7 @@ function writeBaseline(rows) {
     population: { roots: BASELINE_ROOTS, extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"] },
     entries: Object.fromEntries(Object.entries(entries).sort(([a], [b]) => a.localeCompare(b))),
   };
-  fs.writeFileSync(BASELINE_PATH, `${JSON.stringify(baseline, null, 2)}\n`, "utf8");
+  writeBaselineFile(BASELINE_PATH, `${JSON.stringify(baseline, null, 2)}\n`);
   return Object.keys(entries).length;
 }
 

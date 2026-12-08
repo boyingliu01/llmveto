@@ -10,7 +10,8 @@
 // （lint=biome check .（仅 lint）/ typecheck=两个 tsconfig / vitest include=tests+bench / coverage include=src）。
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readOrThrow } from "./lib/io-guard.mjs";
 import { hasReleaseBody } from "./changelog-section.ts";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -82,17 +83,31 @@ function resolveShim(cmd, args) {
   return { file: process.execPath, finalArgs: [entry(), ...args] };
 }
 
+/**
+ * 起子进程；起不来时返回 `{error}` 而不是抛出——调用方靠 `code` 判定，
+ * 抛出会让门链以未捕获异常结束，丢掉"哪一步失败"的诊断。
+ * cmd 仅为脚本内的固定调用名（bun/npm/llmveto/tar），无外部输入汇入。
+ */
+function spawnOrError(file, finalArgs, options) {
+  try {
+    return { result: spawnSync(file, finalArgs, options) };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 function run(cmd, args, opts = {}) {
   const { timeout = 300_000, ...rest } = opts;
   const { file, finalArgs } = resolveShim(cmd, args);
-  // cmd 仅为本脚本内的固定调用名（bun/npm/llmveto/tar，见 steps 与 SMOKE_ROWS），无外部输入汇入。
-  const r = spawnSync(file, finalArgs, { // nosemgrep: javascript.lang.security.detect-child-process.detect-child-process
-    encoding: "utf8",
-    cwd: ROOT,
-    timeout,
-    windowsHide: true,
-    ...rest,
-  });
+  return toRunResult(spawnOrError(file, finalArgs, { encoding: "utf8", cwd: ROOT, timeout, windowsHide: true, ...rest }));
+}
+
+/** 把 spawn 的两种结果（成功 / 起不来）统一成调用方消费的形状。 */
+function toRunResult(spawned) {
+  if (spawned.error !== undefined) {
+    return { code: null, signal: null, stdout: "", stderr: `spawn failed: ${spawned.error}`, err: undefined, timeoutHit: false };
+  }
+  const r = spawned.result;
   return {
     code: r.status,
     signal: r.signal,
@@ -115,13 +130,7 @@ function llmvetoEntry() {
   // 同 captureGlobalInstall：走 `npm` 命令，不拼 npm-cli.js 路径。
   // 原写法 `dirname(process.execPath)/node_modules/npm/bin/npm-cli.js` 在 node 装于
   // /usr/bin、npm 实际在 /usr/lib/node_modules 的机器上必然失败（实测本机即是）。
-  const r = spawnSync("npm", ["prefix", "-g"], {
-    encoding: "utf8",
-    cwd: ROOT,
-    timeout: 60_000,
-    windowsHide: true,
-    shell: IS_WIN,
-  });
+  const r = npmGlobalPrefix();
   if (r.status !== 0) fail("release-gate: `npm prefix -g` 失败，无法定位全局 llmveto 入口", [tail(r.stderr)]);
   const p = join(String(r.stdout).trim(), "node_modules", "llmveto", "dist", "cli", "index.js");
   if (!existsSync(p)) fail(`release-gate: global llmveto entry not found at ${p} —— install-tarball 步是否成功？`);
@@ -129,8 +138,27 @@ function llmvetoEntry() {
   return p;
 }
 
+/** `npm prefix -g`（IO 与错误处理同住此处）。 */
+function npmGlobalPrefix() {
+  try {
+    return spawnSync("npm", ["prefix", "-g"], { encoding: "utf8", cwd: ROOT, timeout: 60_000, windowsHide: true, shell: IS_WIN });
+  } catch (err) {
+    fail("release-gate: 无法执行 `npm prefix -g`", [err instanceof Error ? err.message : String(err)]);
+    return undefined;
+  }
+}
+
+/** 建目录（IO 与错误处理同住此处）。 */
+function ensureDir(dir) {
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch (err) {
+    fail("smoke 工作目录创建失败", [err instanceof Error ? err.message : String(err)]);
+  }
+}
+
 function readPkg() {
-  return JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  return JSON.parse(readOrThrow(join(ROOT, "package.json"), "release-gate: package.json"));
 }
 
 // ---- smoke 环境：受控 PATH（剥离含 bun 可执行文件的目录）+ 清除所有 LLMVETO_* ambient 干扰 ----
@@ -189,11 +217,20 @@ function managedConfigCopies(gatewayUrl) {
 
 function writeManagedCopies(ctx) {
   const copies = managedConfigCopies(ctx.gatewayUrl);
-  writeFileSync(join(ctx.ws, "opencode.smoke.json"), JSON.stringify(copies.opencode, null, 2), "utf8");
-  writeFileSync(join(ctx.ws, "delphi.smoke.json"), JSON.stringify(copies.delphi, null, 2), "utf8");
-  writeFileSync(join(ctx.ws, "claude.smoke.json"), JSON.stringify(copies.claudeCode, null, 2), "utf8");
-  writeFileSync(join(ctx.ws, "codex.smoke.toml"), copies.codex, "utf8");
-  writeFileSync(join(ctx.ws, "promptfoo.smoke.yaml"), copies.promptfoo, "utf8");
+  writeSmokeCopies(ctx, copies);
+}
+
+/** 把受管配置副本写进 smoke 工作区（IO 与错误处理同住此处）。 */
+function writeSmokeCopies(ctx, copies) {
+  try {
+    writeFileSync(join(ctx.ws, "opencode.smoke.json"), JSON.stringify(copies.opencode, null, 2), "utf8");
+    writeFileSync(join(ctx.ws, "delphi.smoke.json"), JSON.stringify(copies.delphi, null, 2), "utf8");
+    writeFileSync(join(ctx.ws, "claude.smoke.json"), JSON.stringify(copies.claudeCode, null, 2), "utf8");
+    writeFileSync(join(ctx.ws, "codex.smoke.toml"), copies.codex, "utf8");
+    writeFileSync(join(ctx.ws, "promptfoo.smoke.yaml"), copies.promptfoo, "utf8");
+  } catch (err) {
+    fail("smoke 副本写入失败", [err instanceof Error ? err.message : String(err)]);
+  }
 }
 
 async function seedEvidenceRecord(gatewayUrl) {
@@ -236,7 +273,7 @@ function assertSmokeRow(row, r) {
 }
 
 async function smokeStep(ctx) {
-  mkdirSync(ctx.stateDir, { recursive: true });
+  ensureDir(ctx.stateDir);
   ctx.smokeEnv = buildSmokeEnv();
   // D-01「纯 Node ≥18」判定：bun 在冒烟 PATH 中不可达（node ≥18 已在 preflight 断言）。
   const b = run("bun", ["--version"], { env: ctx.smokeEnv, timeout: 30_000 });
@@ -436,7 +473,7 @@ function preflight() {
   const major = Number(process.versions.node.split(".")[0]);
   if (!(major >= 18)) fail(`node >= 18 required, running ${process.versions.node}`);
   const pkg = readPkg();
-  const versionFile = readFileSync(join(ROOT, "VERSION"), "utf8").trim();
+  const versionFile = readOrThrow(join(ROOT, "VERSION"), "release-gate: VERSION").trim();
   if (versionFile !== pkg.version) fail(`Gate 0 镜像核对失败: VERSION(${versionFile}) != package.json(${pkg.version})`);
   if (pkg.private) fail("package.json 仍为 private:true —— 元数据转正未完成，npm publish 必被拒");
   if (!pkg.bin?.llmveto) fail("package.json 缺 bin.llmveto");
@@ -504,7 +541,7 @@ function mustRun(cmd, args, label) {
 /** CHANGELOG 节检查（对齐 .github/workflows/release.yml 的 GitHub Release 步判据）。 */
 function changelogStep() {
   const { version } = readPkg();
-  const text = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
+  const text = readOrThrow(join(ROOT, "CHANGELOG.md"), "release-gate: CHANGELOG.md");
   if (!hasReleaseBody(text, version)) {
     fail(
       `CHANGELOG.md 缺 '## [${version}]' 节或该节为空`,

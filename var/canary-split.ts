@@ -177,6 +177,34 @@ async function loadRaw(): Promise<Raw[]> {
   return out;
 }
 
+/** 挑出可参与判据的 chat 请求（按时间排序）；剔除的每一类都写明原因。 */
+function selectChatRequests(raws: Raw[], skipped: string[]): Raw[] {
+  return raws
+    .filter((r) => {
+      if (r.truncated) {
+        skipped.push(`#${r.capture_seq ?? "?"} ${r.path} -> ${r.response_status}（客户端中断/截断，不计入判据）`);
+        return false;
+      }
+      if (looksLikeChat(r.path, r.method)) return true;
+      skipped.push(`#${r.capture_seq ?? "?"} ${r.method} ${r.path} -> ${r.response_status}（非 chat 请求）`);
+      return false;
+    })
+    .sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+}
+
+/** 找这条请求延续的既有会话：同客户端同模型，且末轮 messages 是新 messages 的前缀。 */
+function findContinuation(
+  sessions: readonly Session[],
+  client: string,
+  model: string,
+  curStrs: readonly string[],
+  strsOf: (s: Session) => readonly string[],
+): Session | undefined {
+  return [...sessions]
+    .reverse()
+    .find((s) => s.client === client && s.model === model && isContinuation(strsOf(s), curStrs));
+}
+
 function buildSessions(raws: Raw[]): { sessions: Session[]; skipped: string[] } {
   const sessions: Session[] = [];
   const skipped: string[] = [];
@@ -191,19 +219,7 @@ function buildSessions(raws: Raw[]): { sessions: Session[]; skipped: string[] } 
     return c;
   };
 
-  const chat = raws
-    .filter((r) => {
-      if (r.truncated) {
-        skipped.push(`#${r.capture_seq ?? "?"} ${r.path} -> ${r.response_status}（客户端中断/截断，不计入判据）`);
-        return false;
-      }
-      if (looksLikeChat(r.path, r.method)) return true;
-      skipped.push(`#${r.capture_seq ?? "?"} ${r.method} ${r.path} -> ${r.response_status}（非 chat 请求）`);
-      return false;
-    })
-    .sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
-
-  for (const rec of chat) {
+  for (const rec of selectChatRequests(raws, skipped)) {
     let body: Record<string, unknown>;
     try {
       body = JSON.parse(rec.request_body) as Record<string, unknown>;
@@ -220,12 +236,7 @@ function buildSessions(raws: Raw[]): { sessions: Session[]; skipped: string[] } 
       response: parseResponse(rec).response,
     };
     const curStrs = messages.map((m) => JSON.stringify(m));
-    const cand = [...sessions]
-      .reverse()
-      .find(
-        (s) =>
-          s.client === client && s.model === model && isContinuation(strsOf(s), curStrs),
-      );
+    const cand = findContinuation(sessions, client, model, curStrs, strsOf);
     if (cand) {
       cand.exchanges.push(ex);
       prevCache.delete(cand);

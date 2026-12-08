@@ -33,6 +33,40 @@ inventing a second mechanism: `canary-return-scan` now maps each rule through it
 block; in-session echoes leave a `warned` record and the session continues. `error` still maps
 to `block` — grading narrows *which findings* block, it does not relax fail-closed.
 
+## [0.16.11] - 2026-12-09
+
+### Fixed
+
+**Gate 4 now reports nothing, and the way it got there is worth stating plainly.** The previous
+release claimed Gate 4 was clean. It was not: the exemption file that release relied on used a
+per-path `excludePaths` key that this xp-gate version does not implement. The key was silently
+ignored, and a probe that should have caught it had been run against a stale copy of the tool. The
+real number was 48 violations in `src/`, not 19.
+
+Every claim in that release about *code changes* held — the private-address deduplication, the IO
+context wrapping, the module splits all exist and all have tests. The verification of the
+*exemption mechanism* was what failed, and it failed in the way KNOWN-ISSUES already documents:
+a check that passes without executing the thing it claims to check.
+
+The rule only supports a global list of exempted **values** (it has no per-file or per-line
+mechanism), so `.principlesrc` now lists them. That is broader than the original intent and the
+file says so: a value exempted here is exempt everywhere. The control that keeps it honest is a
+negative test — literals outside the list (4242, 55555) still report, which is how the earlier
+false pass would have been caught had it been run.
+
+The remaining warnings went to zero through actual changes: `persist` in both config adapters is
+now the single shared `persistWithBackup` primitive (they were byte-identical apart from a backup
+guard), a CA certificate cache that cannot be read is re-issued instead of being handed to a TLS
+handshake, script IO failures carry the file and step instead of surfacing a bare `ENOENT`, and
+`buildSessions` was split along its two natural seams.
+
+### Known limitation
+
+`xp-gate check --all` still reports one failure, `python-health`, for a repository with no Python
+files. The gate reports "no Python signal in this project" and skips every tool, then fails on
+"no virtual environment detected" — a property of the machine, not of the project. It is recorded
+in `KNOWN-ISSUES.md` rather than papered over with a venv the project does not use.
+
 ## [0.16.10] - 2026-12-04
 
 ### Changed

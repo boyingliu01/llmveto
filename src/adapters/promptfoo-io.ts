@@ -1,7 +1,7 @@
 // @no-test-required: 测试在 tests/unit/adapters/promptfoo.test.ts（本项目测试布局为 tests/ 目录；Gate 5a 仅识别同目录/根 tests/ 六种路径）
-import { copyFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { readWithContext, writeWithContext } from "./config-io.ts";
+
+import { existsSync } from "node:fs";
+import { persistWithBackup, readWithContext } from "./config-io.ts";
 
 /**
  * @test REQ-V2bA-08 / AC-V2bA-08a
@@ -15,8 +15,6 @@ import { readWithContext, writeWithContext } from "./config-io.ts";
  */
 
 /** 写盘前的备份后缀。 */
-const BACKUP_SUFFIX = ".bak";
-
 /** 目标 provider 的行区间（从 `- id:` 到下一个 `- ` 或下一个顶层键）。 */
 function providerRange(lines: readonly string[], providerId: string): { from: number; to: number } | null {
   const start = lines.findIndex((l) => new RegExp(`^\\s*-\\s+(?:id:\\s*)?["']?${escapeRe(providerId)}["']?\\s*$`).test(l));
@@ -84,14 +82,7 @@ function joinLikeOriginal(lines: readonly string[], raw: string, eol: string): s
   return raw.endsWith("\n") ? joined : joined.replace(new RegExp(`${eol}$`), "");
 }
 
-/** 原子落盘 + 覆盖前留 .bak。 */
+/** 原子落盘：公共原语，失败向上抛（调用方据此判"没写成"）。 */
 function persist(path: string, text: string): void {
-  const tmp = `${path}.tmp-${process.pid}`;
-  // 与 codex-io 同语义：失败必须向上抛（调用方据此判"没写成"），包装只补上下文。
-  writeWithContext(path, "promptfoo config write", () => {
-    mkdirSync(dirname(path), { recursive: true });
-    copyFileSync(path, path + BACKUP_SUFFIX);
-    writeFileSync(tmp, text, "utf8");
-    renameSync(tmp, path);
-  });
+  persistWithBackup(path, text, "promptfoo config write");
 }

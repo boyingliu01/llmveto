@@ -712,6 +712,32 @@ not tested in CI. Use the npm distribution for production.
 
 ---
 
+## Gate Tooling Limitations
+
+### `python-health` fails on a repository with no Python
+
+- **What happens**: `xp-gate check --all` reports one failure on this repository — `python-health` —
+  whose own output says `Tools: (not probed — no Python signal in this project)` and skips every
+  tool, then fails on `No virtual environment detected`.
+- **Why it is not fixed here**: the condition is a property of the machine (no venv configured),
+  not of the project (zero `.py` files). Creating a venv to satisfy it would add a dependency and
+  an environment the project never uses, and would make the gate green without making anything
+  true — exactly the failure mode this file exists to prevent.
+- **What to do with the verdict**: treat this gate as **not applicable** for this repository. Every
+  other gate passes. If the project ever gains Python, this entry stops applying.
+
+### A gate configuration key that does not exist fails silently
+
+- **Observed 2026-12-04 → 2026-12-09**: a `.principlesrc` using `rules.clean-code.magic-numbers
+  .excludePaths` produced clean results. The installed xp-gate (v0.41.91) does not implement
+  `excludePaths`; the rule supports only a global list of exempted **values** (`exclude`). The
+  unknown key was ignored without a warning, so the gate reported "nothing here" while the real
+  count was 48.
+- **How it was found**: by removing the file and re-measuring, not by any signal from the tool.
+- **Working practice**: after adding any configuration to a gate, verify it **changes** the result
+  in the direction expected *and* run a negative control (a case that must still fail). A config
+  that makes everything pass is indistinguishable from a config that does nothing.
+
 ## Release Tooling Limitations
 
 ### The global install is a symlink into the source tree

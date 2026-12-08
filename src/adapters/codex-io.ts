@@ -1,7 +1,7 @@
 // @no-test-required: 测试在 tests/unit/adapters/codex.test.ts（定点编辑原语由适配器用例覆盖）（本项目测试布局为 tests/ 目录；Gate 5a 仅识别同目录/根 tests/ 六种路径）
-import { copyFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { readWithContext, writeWithContext } from "./config-io.ts";
+
+import { existsSync } from "node:fs";
+import { persistWithBackup, readWithContext } from "./config-io.ts";
 
 /**
  * @test REQ-V2bA-07 / AC-V2bA-07a~c / REQ-V2bA-08a2
@@ -18,8 +18,6 @@ import { readWithContext, writeWithContext } from "./config-io.ts";
  */
 
 /** 写盘前的备份后缀（覆盖已有文件时保留一份）。 */
-const BACKUP_SUFFIX = ".bak";
-
 /**
  * 读原文；文件不存在返回空串（= 全新安装）。
  *
@@ -168,19 +166,7 @@ function joinLikeOriginal(lines: readonly string[], raw: string, eol: string): s
   return raw.endsWith(eol) || raw.endsWith("\n") || raw.endsWith("\r\n") ? joined : joined.replace(new RegExp(`${eol}$`), "");
 }
 
-/**
- * 原子落盘：先写临时文件再 rename；覆盖已有文件前留一份 .bak。
- *
- * 失败**必须向上抛**（本函数的调用方据此判断"没写成"并如实上报），这里只加一层上下文：
- * 原始 `ENOENT`/`EACCES` 不说明是哪个文件的哪一步，运维拿到它无法定位。
- * 这与 `config-io.applyManagedPatch` 的失败语义一致——包装不等于吞掉。
- */
+/** 原子落盘：公共原语，失败向上抛（调用方据此判"没写成"）。 */
 function persist(path: string, text: string): void {
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeWithContext(path, "codex config write", () => {
-    mkdirSync(dirname(path), { recursive: true });
-    if (existsSync(path)) copyFileSync(path, path + BACKUP_SUFFIX);
-    writeFileSync(tmp, text, "utf8");
-    renameSync(tmp, path);
-  });
+  persistWithBackup(path, text, "codex config write");
 }

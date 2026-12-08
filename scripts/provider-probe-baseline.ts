@@ -29,6 +29,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { readOrThrow } from "./lib/io-guard.mjs";
 
 interface ProbeResult {
   readonly target: string;
@@ -279,7 +280,7 @@ function check(fromPath: string, baselinePath: string): void {
     console.error(`baseline not found: ${baselinePath}\n先建立基线: bun run scripts/provider-probe-baseline.ts save`);
     process.exit(2);
   }
-  const baseline = JSON.parse(readFileSync(baselinePath, "utf8")) as BaselineFile;
+  const baseline = JSON.parse(readOrThrow(baselinePath, "provider-probe-baseline: baseline")) as BaselineFile;
   if (baseline.version !== 1 || typeof baseline.targets !== "object") {
     console.error(`baseline 格式不支持（version=${String(baseline.version)}）: ${baselinePath}`);
     process.exit(2);

@@ -1,4 +1,5 @@
 // @no-test-required: 测试在 tests/unit/fingerprint/patrol.test.ts（Gate 5a 仅识别同目录/根 tests/ 六种路径）
+import { HOURS_PER_DAY, HOUR_MS } from "../shared/time-constants.ts";
 import type { ProbeDimension } from "./probe.ts";
 import type { FingerprintStore, PatrolStateEvent, ProbeErrorClass } from "./store.ts";
 
@@ -14,8 +15,8 @@ import type { FingerprintStore, PatrolStateEvent, ProbeErrorClass } from "./stor
  * 状态为什么落 store 而不是内存：③ 是硬要求，而 daemon 会重启。
  */
 
-/** 基准周期（6 小时，需求 C2a）。 */
-export const PROBE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+export const PROBE_INTERVAL_MS = HOURS_PER_DAY / 4 * HOUR_MS; // 6 小时（需求 C2a）
 
 /** 抖动幅度（需求 C2c：±20%）。 */
 export const JITTER_RATIO = 0.2;
@@ -24,7 +25,7 @@ export const JITTER_RATIO = 0.2;
 export const FAILURES_BEFORE_BACKOFF = 3;
 
 /** 退避基数；第 n 轮退避 = 基数 × 2^(n-1)（C7b：6h→12h→24h）。 */
-export const BACKOFF_BASE_MS = 6 * 60 * 60 * 1000;
+export const BACKOFF_BASE_MS = HOURS_PER_DAY / 4 * HOUR_MS; // 6 小时
 
 /** 退避轮数上限（防无限增长；24h 已足够）。 */
 export const MAX_BACKOFF_ROUNDS = 2;

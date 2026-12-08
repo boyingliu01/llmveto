@@ -119,15 +119,20 @@ export interface Delta {
  * 传输层已用 TCP_NODELAY + keep-alive 消除 64KB socket 缓冲边界的 Nagle/delayed-ACK 停顿，
  * 故配对相减不再出现历史上的 64KB 档假性回退。
  */
+/** 取采样参数，缺省回落到基准常量（默认值集中在此，签名里不再写解构默认）。 */
+function sampleCounts(opts: { readonly warmup?: number; readonly n?: number }): { readonly warmup: number; readonly n: number } {
+  return { warmup: opts.warmup ?? WARMUP, n: opts.n ?? N };
+}
+
 export async function sampleDelta(
   measure: (url: string, body: string) => Promise<number>,
   gatewayUrl: string,
   upstreamUrl: string,
   body: string,
   path: string,
-  warmup = WARMUP,
-  n = N,
+  opts: { readonly warmup?: number; readonly n?: number } = {},
 ): Promise<Delta> {
+  const { warmup, n } = sampleCounts(opts);
   const gwUrl = gatewayUrl + path;
   const dirUrl = upstreamUrl + BYPASS_PATH;
   for (let i = 0; i < warmup; i++) {

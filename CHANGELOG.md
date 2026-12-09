@@ -33,6 +33,51 @@ inventing a second mechanism: `canary-return-scan` now maps each rule through it
 block; in-session echoes leave a `warned` record and the session continues. `error` still maps
 to `block` — grading narrows *which findings* block, it does not relax fail-closed.
 
+## [0.17.0] - 2026-12-09
+
+### Added
+
+**A request-level scanning budget for streams.** Per-frame budgets already existed (G1/G3 tiers,
+capped at 120 ms); what was missing was a cap on the *whole* stream. The attack shape is not a frame
+that blows its budget — it is a frame count with no bound: per-frame cost is constrained, so total
+work is `frames × per-frame cost`, and the frame count is chosen by the upstream.
+
+Exceeding the budget stops delivery and records `reason: scan_budget_exhausted`. Two thresholds
+because two shapes need stopping: 20 000 frames (very many tiny frames) and 30 000 ms of accumulated
+checker time (a few frames that each burn their whole tier). Either alone leaves the other open.
+
+**The thresholds are a heuristic and are documented as one.** Measured on this machine across 1296
+evidence samples: p99.9 = 2772 frames, max = 2777. The ceiling sits at ~7× the observed maximum so
+normal long responses have room. A threshold set too low truncates legitimate traffic — the
+availability cost of failing closed, not a security gain.
+
+**It is deliberately not a content verdict.** Reaching the limit says how long the gateway spent on
+a stream, not whether the stream is suspicious, so the reason is neutral and **no finding is
+produced**. The distinction that matters downstream is carried by two existing fields:
+`response_delivered.partial` says delivery was cut short, and `reason` says why. `partial: true`
+with `scan_budget_exhausted` means the later portion of that stream was never inspected — as opposed
+to `rule_hit:*`, which means it was inspected and judged.
+
+**The signal exists on three surfaces, because consumers differ** (code walkthrough): `reason` in
+evidence for audit, `response_delivered.partial` for pipelines that only check delivery
+completeness, and a new `error.reason` field in the veto event for the client live. The client-side
+one is what changes behaviour — on `rule_hit` the bytes already received should be treated as
+suspect; on `scan_budget_exhausted` they are *unjudged*, so the right response is a retry or a
+shorter context, not treating the partial answer as malicious. That field is a deliberate contract
+change to the veto event (the byte-exact test was updated with the reason).
+
+The internal signal was also split: `scanDelivered` returned `true` for both "rule hit" and "budget
+spent", so the two were indistinguishable at the call site. It now returns an explicit
+`continue | block | budget_exhausted`.
+
+**Degrading was rejected on purpose.** The alternative — stop scanning once the budget is spent and
+keep forwarding — hands an attacker a deterministic bypass: exhaust the budget first, then send
+whatever you like. Terminating means the attacker's reward for exhausting the budget is that the
+stream ends, not that uninspected bytes pass.
+
+This does not change streaming irrevocability: frames already forwarded cannot be recalled, and the
+budget does not claim otherwise.
+
 ## [0.16.12] - 2026-12-09
 
 ### Fixed

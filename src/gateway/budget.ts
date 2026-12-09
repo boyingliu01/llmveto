@@ -27,7 +27,7 @@ import { performance } from "node:perf_hooks";
 import { G3_TIER_512KB, G3_TIER_TABLE } from "./budget-tiers.ts";
 
 // 转发保持既有导入面：`budget.ts` 仍是预算相关一切的单入口，拆分的只是实现所在文件。
-export { G1_PER_CHUNK, G3_TIER_8KB, G3_TIER_64KB, G3_TIER_512KB, G3_TIER_TABLE } from "./budget-tiers.ts";
+export { G1_PER_CHUNK, G3_TIER_8KB, G3_TIER_64KB, G3_TIER_512KB, G3_TIER_TABLE, STREAM_BUDGET } from "./budget-tiers.ts";
 import type {
   CheckerResult,
   NonStreamChecker,

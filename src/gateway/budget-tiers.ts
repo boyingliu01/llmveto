@@ -20,3 +20,25 @@ export const G3_TIER_TABLE: readonly { readonly maxBytes: number; readonly ms: n
   { maxBytes: 64 * 1024, ms: G3_TIER_64KB },
   { maxBytes: 512 * 1024, ms: G3_TIER_512KB },
 ]);
+
+/**
+ * 流式**请求级**扫描预算（2026-12-09）。
+ *
+ * 已有的是每帧预算（G1/G3 分档），缺的是**一条流**的累计上限。攻击面不是"单帧耗爆预算"，
+ * 而是"帧数无界"：单帧耗时被约束，累计耗时 = 帧数 × 单帧耗时，而帧数由上游决定。
+ *
+ * 阈值是**启发式**，不是安全保证。依据是实测分布（本机 evidence 1296 条样本的
+ * chunk_count）：p50=150 / p90=568 / p99=1393 / p99.9=2772 / max=2777。
+ * 取约 7× 观测最大值，给正常长响应留出增长空间——阈值过低会截断正常流量，
+ * 那是 fail-closed 的可用性代价，不是安全增强。
+ *
+ * 双阈值各自防一种形态：
+ *   - `maxFrames` 防"极快无限流"（每帧极短，耗时不涨，但帧数无界）
+ *   - `maxScanMs` 防"少量大帧"（帧数不多，但每帧都吃满档位预算）
+ */
+export const STREAM_BUDGET = Object.freeze({
+  /** 每条流允许的扫描总耗时上限（毫秒，performance.now 单调时钟累计）。 */
+  maxScanMs: 30_000,
+  /** 每条流允许扫描的帧数上限（兜底，防极快流耗尽计时器精度）。 */
+  maxFrames: 20_000,
+} as const);

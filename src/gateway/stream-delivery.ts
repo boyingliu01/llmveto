@@ -10,6 +10,7 @@
  * 也让单测必须构造一个完整 core 才能测一帧的处置。
  */
 
+import { performance } from "node:perf_hooks";
 import type { ActionTaken, ScanUnit, ScanWindow } from "../shared/types.ts";
 import type { EvidenceFinding } from "../evidence/schema.ts";
 import type { PolicyInput } from "../policy/engine.ts";
@@ -19,6 +20,7 @@ import type { BehaviorScenario } from "../policy/engine.ts";
 import { decide, pickScenario } from "../policy/engine.ts";
 import { resolveActionTaken } from "../policy/mapping.ts";
 import { buildMergedToolCallScanUnit, createToolCallArgsMerger } from "./scan-unit.ts";
+import { STREAM_BUDGET } from "./budget-tiers.ts";
 import { createWindowStore, type WindowStore } from "./window-store.ts";
 import { HTTP_STATUS } from "../shared/http-status.ts";
 import { encodeVetoEvent, parseSseFrames, type SseFrame } from "./sse-tee.ts";
@@ -111,9 +113,26 @@ interface StreamState {
   readonly findingLedger: FindingLedger;
   pending: string;
   deliveredChunks: number;
+  /** 本流累计的 checker 实际耗时（毫秒，单调时钟）；请求级预算据此判断是否超限。 */
+  scannedMs: number;
+  /** 已扫描帧数（兜底计数，防极快流耗尽计时器精度）。 */
+  scannedFrames: number;
+  /** 因预算耗尽而终止（与"因内容命中而终止"区分，由 reason 区分两者）。 */
+  budgetExhausted: boolean;
   terminated: boolean;
   degradedSeen: boolean;
   mergedOverflowReported: boolean;
+}
+
+/**
+ * 本流是否已超出请求级预算。
+ *
+ * 这是**资源度量，不是内容判定**：达到阈值只说明"网关为这条流花了多少时间"，
+ * 不能推断该流可疑。因此超限时写的是 `reason: scan_budget_exhausted`，
+ * 不产生任何 finding——把资源事实伪装成内容命中会让 evidence 消费者误读。
+ */
+function budgetExceeded(st: StreamState): boolean {
+  return st.scannedFrames >= STREAM_BUDGET.maxFrames || st.scannedMs >= STREAM_BUDGET.maxScanMs;
 }
 
 /** 记下本帧的响应模型。`null` 帧不覆盖已有值：上游中途少报一帧不代表它换了模型。 */
@@ -121,9 +140,29 @@ function captureRespondedModel(st: StreamState, parsed: Record<string, unknown> 
   if (parsed !== null && typeof parsed.model === "string") st.respondedModel = parsed.model;
 }
 
-/** 交付前扫描（含非 SSE 内容）：命中 block → true，调用方改发 veto 终止流。 */
-function scanDelivered(st: StreamState, text: string): boolean {
+/**
+ * 一帧的处置结论。
+ *
+ * 用枚举而不是 `boolean`：`true` 曾同时表示"命中安全规则"与"预算耗尽"，
+ * 调用方无法区分这两件事——前者是内容判定，后者是资源事实，下游要据此做不同的决策
+ * （前者复核内容，后者复核"这段流没扫完"）。
+ */
+type ScanVerdict = "continue" | "block" | "budget_exhausted";
+
+/** 交付前扫描（含非 SSE 内容）：返回本帧的处置结论，调用方据 block/budget 改发 veto。 */
+function scanDelivered(st: StreamState, text: string): ScanVerdict {
+  // 请求级预算：累计**实际扫描耗时**（不是流存活时间），超限即终止。
+  // 判在扫描之前：已超限的流不该再花更多时间在它上面。
+  // 注意 `scanResponseStreamChunk` 内部会跑完所有 checker（经 scanResponseStreamUnit），
+  // 所以这里测到的就是完整的判定开销，不是只测了外壳。
+  if (budgetExceeded(st)) {
+    st.budgetExhausted = true;
+    return "budget_exhausted";
+  }
+  const t0 = performance.now();
   const scan = st.core.scanResponseStreamChunk(st.windows, text, st.requested, st.responseMeta);
+  st.scannedMs += performance.now() - t0;
+  st.scannedFrames += 1;
   captureRespondedModel(st, scan.parsed);
   st.argsMerger.feed(scan.parsed); // 帧内 delta 片段进归并桶（归并后统一扫描，不逐 chunk 扫碎片）
   // 0.6.0 去重只覆盖非流式与归并单元：逐帧窗口才承载跨帧命令拼接（dangerous-command-scan 的
@@ -132,7 +171,7 @@ function scanDelivered(st: StreamState, text: string): boolean {
   st.allFindings.push(...st.helpers.flatten(inputs, st.findingLedger));
   const d = decide([...st.requestInputs, ...inputs], { acceptedRules: st.core.acceptedRules() });
   if (d.degraded) st.degradedSeen = true;
-  return d.action === "block";
+  return d.action === "block" ? "block" : "continue";
 }
 
 /**
@@ -168,7 +207,7 @@ function scanMergedArgs(st: StreamState, threatOf: (id: string) => string | unde
 }
 
 type FrameStep =
-  | { readonly kind: "veto" }
+  | { readonly kind: "veto"; readonly why: "block" | "budget" }
   | { readonly kind: "emit"; readonly text: string; readonly delivers: boolean };
 
 /** 单帧处置：非 `data:` 帧（上游按 body 判模态而回整段 JSON 时即此类）同样先扫描后转发：
@@ -178,19 +217,23 @@ function stepForFrame(st: StreamState, f: SseFrame, threatOf: (id: string) => st
   if (f.data === undefined) return stepRawFrame(st, f.raw, threatOf);
   if (f.data === "[DONE]") return { kind: "emit", text: `data: ${f.data}\n\n`, delivers: false };
   // SL-01：归并增量扫描在交付当前帧之前——跨帧才完整的载荷此刻已可判定
-  if (scanDelivered(st, f.data) || scanMergedArgs(st, threatOf)) return { kind: "veto" };
+  const delivered = scanDelivered(st, f.data);
+  if (delivered !== "continue") return { kind: "veto", why: delivered === "budget_exhausted" ? "budget" : "block" };
+  if (scanMergedArgs(st, threatOf)) return { kind: "veto", why: "block" };
   return { kind: "emit", text: `data: ${f.data}\n\n`, delivers: true };
 }
 
 /** 无 data 字段的帧：按原文扫描，命中即 veto。 */
 function stepRawFrame(st: StreamState, raw: string, threatOf: (id: string) => string | undefined): FrameStep {
-  if (scanDelivered(st, raw) || scanMergedArgs(st, threatOf)) return { kind: "veto" };
+  const delivered = scanDelivered(st, raw);
+  if (delivered !== "continue") return { kind: "veto", why: delivered === "budget_exhausted" ? "budget" : "block" };
+  if (scanMergedArgs(st, threatOf)) return { kind: "veto", why: "block" };
   return { kind: "emit", text: raw + "\n\n", delivers: false };
 }
 
 /** EOF 残尾（未以空行收束的最后一帧，含"上游返回非 SSE JSON 体"的整段内容）：
  * 补帧终止符后按帧规则解析出可扫描文本，命中则不发残尾直接 veto。 */
-function scanPendingTail(st: StreamState): boolean {
+function scanPendingTail(st: StreamState): ScanVerdict {
   const tail = parseSseFrames(st.pending + "\n\n").frames[0];
   return scanDelivered(st, tail?.data ?? tail?.raw ?? st.pending);
 }
@@ -233,7 +276,7 @@ async function* streamSseFrames(
     // （AC-VETO-014：delivered_chunks 反映真实交付数，不可因后帧 veto 而回退）。
     yield* batch.texts;
     if (batch.veto) {
-      yield encodeVetoEvent(st.deliveredChunks);
+      yield encodeVetoEvent(st.deliveredChunks, st.budgetExhausted ? "scan_budget_exhausted" : "rule_hit");
       st.terminated = true;
       return;
     }
@@ -247,14 +290,14 @@ async function* streamSseFrames(
  */
 async function* flushStreamTail(st: StreamState, threatOf: (id: string) => string | undefined): AsyncIterable<string> {
   if (st.pending.length === 0) return;
-  if (scanPendingTail(st)) {
-    yield encodeVetoEvent(st.deliveredChunks);
+  if (scanPendingTail(st) !== "continue") {
+    yield encodeVetoEvent(st.deliveredChunks, st.budgetExhausted ? "scan_budget_exhausted" : "rule_hit");
     st.terminated = true;
     return;
   }
   yield st.pending;
   if (scanMergedArgs(st, threatOf)) {
-    yield encodeVetoEvent(st.deliveredChunks);
+    yield encodeVetoEvent(st.deliveredChunks, "rule_hit");
     st.terminated = true;
   }
 }
@@ -277,17 +320,20 @@ function emptyStreamOutcome(p: StreamParams): StreamOutcome {
   };
 }
 
-/** 流式交付：逐帧扫描 + veto 截断 + tool_call arguments 归并；上游无 body 时按空交付收束。 */
-export function handleStreaming(
-  p: StreamParams,
-  threatOf: (id: string) => string | undefined,
-): StreamOutcome {
-  const { core, body, requested, responseMeta, requestInputs, reqFindings } = p;
-  if (!body) return emptyStreamOutcome(p);
-  // D-07：窗口按 checkerId 分持的 store（含 per-checker 字节账本）；推进/落账在
-  // scanResponseStreamUnit 重组点单点发生，本层不再持有任何单一窗口变量。
-  const st: StreamState = {
-    core, helpers: p.helpers, windows: createWindowStore(), requested, responseMeta, requestInputs,
+/**
+ * 一条流的初始状态。
+ *
+ * 抽成工厂而不是写在 handleStreaming 里：这些字段的**默认值本身就是设计**（预算计数从 0 起、
+ * 去重账本每流一份、降级标记继承请求侧），与"如何逐帧处理"是两件事。分开后两者可以各自被读。
+ */
+function initialState(p: StreamParams, reqFindings: readonly EvidenceFinding[]): StreamState {
+  return {
+    core: p.core,
+    helpers: p.helpers,
+    windows: createWindowStore(),
+    requested: p.requested,
+    responseMeta: p.responseMeta,
+    requestInputs: p.requestInputs,
     argsMerger: createToolCallArgsMerger(),
     cmdDedup: p.cmdDedup,
     allFindings: [...reqFindings],
@@ -295,12 +341,28 @@ export function handleStreaming(
     findingLedger: new Map(),
     pending: "",
     deliveredChunks: 0,
+    // 请求级预算计数：每流从 0 起（跨流共享会让长会话逐渐失能）。
+    scannedMs: 0,
+    scannedFrames: 0,
+    budgetExhausted: false,
     terminated: false,
     // D-11：流式路径的观测类降级累积——任一帧扫描出现观测类 error 即置位；
     // 收束时（即便无 veto）action_taken 如实降级为 degraded_observational。
     degradedSeen: p.degraded,
     mergedOverflowReported: false,
   };
+}
+
+/** 流式交付：逐帧扫描 + veto 截断 + tool_call arguments 归并；上游无 body 时按空交付收束。 */
+export function handleStreaming(
+  p: StreamParams,
+  threatOf: (id: string) => string | undefined,
+): StreamOutcome {
+  const { body, reqFindings } = p;
+  if (!body) return emptyStreamOutcome(p);
+  // D-07：窗口按 checkerId 分持的 store（含 per-checker 字节账本）；推进/落账在
+  // scanResponseStreamUnit 重组点单点发生，本层不再持有任何单一窗口变量。
+  const st = initialState(p, reqFindings);
   // 用 getter 而不是快照：sse() 是惰性 generator，调用方 server.ts 在 `for await` 完成后才写 evidence；
   // 届时 actionTaken / deliveredChunks / scenario / findings 需要反映终止时的真值（AC-VETO-014-05 场景 4）。
   // D-11：action_taken 经 resolveActionTaken 单值化——顶层档（terminated）> degraded_observational
@@ -319,7 +381,12 @@ export function handleStreaming(
       ]);
     },
     get findings(): EvidenceFinding[] { return st.allFindings; },
-    get reason(): string | undefined { return p.helpers.reasonOf(st.allFindings, p.gwReasons); },
+    get reason(): string | undefined {
+      // 预算耗尽优先于内容成因地报告：它是本次交互的**资源事实**，
+      // 且必须可被下游与 `rule_hit:*` / `checker_timeout` 区分开。
+      if (st.budgetExhausted) return "scan_budget_exhausted";
+      return p.helpers.reasonOf(st.allFindings, p.gwReasons);
+    },
     get deliveredChunks(): number { return st.deliveredChunks; },
     get scenario(): BehaviorScenario { return pickScenario({ side: "response", transport: "stream", deliveredChunks: st.deliveredChunks }); },
     get modelResponded(): string | null { return st.respondedModel; },

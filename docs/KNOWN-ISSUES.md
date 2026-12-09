@@ -440,31 +440,52 @@ coverage and is not implemented.
 
 ---
 
-### No request-level scanning budget (streaming)
+### Streaming request budget: a resource limit, not a content verdict (2026-12-09)
 
-**Issue**: The per-frame checker budget (`MAX(G1_PER_CHUNK, G3-by-frame)`, capped at 120 ms) is a
-**per-frame** limit. There is no request-level or stream-level cap on total scanning work.
+**What it is**: each stream now carries a request-level budget — 30 000 ms of accumulated checker
+time, or 20 000 scanned frames, whichever comes first. Exceeding it terminates delivery and records
+`reason: scan_budget_exhausted`.
 
-**Consequence**: A very long upstream stream makes the gateway run all response-side checkers once
-per frame, for as long as the stream lasts. Measured on this machine, 3000 frames cost 66 ms of
-total checking (0.022 ms/frame) because the dominant checkers cut their text to a 4096-character
-tail — so the realistic cost is small. But the theoretical worst case has no bound: if every frame
-hit the ceiling, accumulated latency would grow linearly with stream length.
+**Why the two thresholds**: they stop different shapes. `maxFrames` stops a stream of very many
+tiny frames (each cheap, but the count is unbounded); `maxScanMs` stops a few frames that each burn
+their whole tier budget. Either alone leaves the other shape open.
 
-**Why this is not fixed here**: this is a pre-existing architectural gap, not something the
-2026-12-03 timeout fix introduced or worsened. Closing it requires a request-level budget with
-defined semantics for exceeding it (terminate / degrade / reject) and a decision about where the
-counter lives (per connection? per session?). That is a design item in its own right.
+**The numbers are a heuristic, not a guarantee.** Measured on this machine (1296 evidence samples
+with `chunk_count`): p50=150, p90=568, p99=1393, p99.9=2772, max=2777. The frame ceiling is set at
+~7× the observed maximum so normal long responses have room to grow. **A threshold set too low
+truncates legitimate traffic** — that is the availability cost of failing closed, not a security
+gain, and it is the main way this feature can hurt.
 
-**Affected**: only the streaming path. Non-streaming responses scan a bounded body once.
+**It is not a judgement about the content.** Reaching the limit says how long the gateway spent on
+this stream; it says nothing about whether the stream is suspicious. That is why the reason is
+`scan_budget_exhausted` and why **no finding is produced** — dressing a resource fact as a content
+hit would be read as one by every downstream consumer.
 
-**Mitigation today**: the stream length is set by the upstream, and the gateway binds to loopback
-and serves local clients only. A hostile upstream that streams indefinitely can keep the gateway
-busy; it cannot make it scan unbounded data per frame.
+**The signal is carried on three surfaces, because consumers differ** (code walkthrough, 5 rounds):
 
-**Reference**: [Delphi review R2, FC-02/AR-02/TC-02](plans/2026-12-03-timeout-confirm-design.md)
+| Surface | Value | Who reads it |
+|---|---|---|
+| `reason` (evidence) | `scan_budget_exhausted` | audit / dashboards |
+| `response_delivered.partial` | `true` | pipelines that only check delivery completeness |
+| veto event `error.reason` | `rule_hit` \| `scan_budget_exhausted` | the client, live |
 
----
+The client-side distinction is the one that changes behaviour: on `rule_hit` the bytes already
+received should be treated as suspect (recall/throttle); on `scan_budget_exhausted` they are
+**unjudged**, not judged-bad — the right response is to retry or send a shorter context, not to
+treat the partial answer as malicious.
+
+**What it does not do** — and why it cannot, in this form:
+
+- **Content already delivered is not guaranteed to have been fully checked.** Terminating stops
+  *further* delivery; it cannot recall frames already sent. This is the same streaming
+  irrevocability described above, and the budget feature does not change it.
+- **`terminated_after_delivery` does not imply "what was delivered was safe."** It means delivery
+  stopped. Use `response_delivered.partial` together with `reason` to decide what to do next: a
+  `partial: true` record whose reason is `scan_budget_exhausted` is a stream whose later portion was
+  never inspected.
+- Against a hostile upstream this bounds resource use, not exposure. An attacker who wants content
+  through does not gain from exhausting the budget (delivery stops), but content delivered *before*
+  the limit was still delivered.
 
 ### Evidence Chain Trust Boundary
 

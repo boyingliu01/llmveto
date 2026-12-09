@@ -41,8 +41,20 @@ describe("SL-09 gateway: scan-unit + sse-tee", () => {
   });
 
   it("AC-03 encodeVetoEvent：event:error + delivered_chunks 契约", () => {
-    const s = encodeVetoEvent(7);
-    expect(s).toBe('event: error\ndata: {"error":{"code":"llmveto:veto-mid-stream","delivered_chunks":7}}\n\n');
+    const s = encodeVetoEvent(7, "rule_hit");
+    // 2026-12-09 契约变更：新增 `reason` 字段。客户端需要区分"内容被判危险"与
+    // "网关预算耗尽"——前者要撤回已收内容，后者要重新请求或缩短上下文。
+    // 缺省保持 rule_hit，使既有调用点行为不变。
+    expect(s).toBe(
+      'event: error\ndata: {"error":{"code":"llmveto:veto-mid-stream","delivered_chunks":7,"reason":"rule_hit"}}\n\n',
+    );
+  });
+
+  it("AC-03b encodeVetoEvent：预算耗尽与内容命中必须可区分", () => {
+    const budget = encodeVetoEvent(9, "scan_budget_exhausted");
+    expect(budget).toContain('"reason":"scan_budget_exhausted"');
+    // 两者不可互换：客户端对它们的处置不同
+    expect(budget).not.toContain('"reason":"rule_hit"');
   });
 
   it("SSE 帧解析：多帧 + 残帧返回", () => {

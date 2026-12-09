@@ -436,7 +436,19 @@
 **Mitigation**: Terminate as early as possible. Chunk-level buffering would trade latency for
 coverage and is not implemented.
 
-**Reference**: [DESIGN §fail-closed](issues/2-design-v1.md#fail-closed-policy)
+**Why it is not fixed (decided 2026-12-09)**: this is not a missing feature — it is the cost of
+streaming, and every alternative was rejected on its own merits:
+
+| Alternative | Why rejected |
+|---|---|
+| Buffer the whole response, judge, then deliver | Turns a streaming gateway into batch. The client's first byte waits for the entire answer; that is a UX and timeout change for every user to cover a case detection rarely catches. |
+| Buffer only the first N frames | Detection that needs frame N+1 to fire still misses. It converts "sometimes unprotected" into "unprotected after N frames" — an attacker picks N+1. |
+| Re-scan on replay | The bytes are already delivered; re-scanning them finds them again, it does not recall them. |
+
+**What the gateway does instead**: it stops as early as it can and says so. `response_delivered
+.partial` is `true`, and `reason` distinguishes `rule_hit` (judged dangerous) from
+`scan_budget_exhausted` (unjudged). Consumers that need zero exposure must not use a streaming
+transport, or must treat every `partial: true` record as "the tail was not judged".
 
 ---
 

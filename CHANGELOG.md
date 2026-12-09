@@ -78,6 +78,24 @@ stream ends, not that uninspected bytes pass.
 This does not change streaming irrevocability: frames already forwarded cannot be recalled, and the
 budget does not claim otherwise.
 
+### Decided not to build
+
+**T2b response-borne prompt injection.** Two rounds of three-seat review, six rounds of voting, all
+REQUEST_CHANGES — and the reviewers were right. The plan was to detect dangerous commands appearing
+in a response, but the same `curl … | sh` bytes mean three different things depending on whether an
+attacker wrote them to steer the agent, a security document is explaining them, or a model generated
+them for review. A pure-function checker has nothing to tell those apart with. The `system:` marker
+has the same problem: request-side units carry a `role`, responses are generated prose where the
+word is just a word. And defaulting such a rule to block would repeat this project's own two
+incidents, where a security rule blocked its own documentation. Recorded in the requirements
+registry as **not planned**, not as pending work — this is a positioning limit, not a scheduling one.
+
+**Streaming byte irrevocability** stays as it is, now with the rejected alternatives written down:
+buffering the whole response turns a streaming gateway into a batch one; buffering the first N frames
+just moves the unprotected boundary to frame N+1; and re-scanning delivered bytes finds them again
+without recalling them. What the gateway does instead is stop early and say so, which is why the
+`partial` flag and the veto `reason` above matter.
+
 ## [0.16.12] - 2026-12-09
 
 ### Fixed

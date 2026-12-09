@@ -114,7 +114,25 @@ GitHub 同类项目两极分化（2026-09 调研，详见 [REUSE] issue）：
 | T1a prompt/上下文被记录转售 | **未缓解** | 无（金丝雀在 v2） | 金丝雀引擎排 v2；v1 无任何阳性检测手段 | v2 | `request_body_sha256`（仅证明发过该字节序列；默认 `metadata_only` 无原文不可读，亦无法证明"对方是否留存"） |
 | T1b 凭据窃取 | 部分 | `egress-secret-scan`（**G-LIC 决议后** v1 采**自建 top-5 高置信凭据模式**：OpenAI `sk-…` / Anthropic `sk-ant-…` / GitHub `ghp_…` / AWS `AKIA…` / PEM 私钥块；阻断。gitleaks BUSL 许可不通过 → 覆盖面缩小至上述 5 类，见 `docs/licenses.md`） | 仅覆盖**模式化**5 类凭据；自写 token / 内网 URL / 客户数据 / 变形 base64-hex 一律漏检。**另：为达致阻断类 FP=0，标准认证头（`Authorization`/`x-api-key`/`api-key`/`x-goog-api-key`/`Proxy-Authorization`/`Cookie`）被排除出扫描单元（DESIGN §扫描单元定义）→ 夹带/伪装在这些头里的额外凭据或追踪水印亦成 v1 扫描盲区（header 路径与 body 路径为两个独立缺口）。自定义头仍进扫描单元，凭据藏自定义头仍会被扫** | v2（+自定义模式库 + 归一化） | 命中/放行事件落 evidence（`findings[].rule_id` + `action_taken`；命中处明文受 `body_capture` 约束） |
 | T2a tool-call 篡改/恶意代码注入 | **未缓解**（但载荷已进扫描面） | 无专用 `tool-call-shape` checker（排 v2）。**2026-09-27 修复载体丢失**：`tool_calls[*].function.arguments` 与 legacy `function_call.arguments`（请求侧与响应侧均含）现已进入扫描单元，故 T2c（隐形字符）与 T1b（凭据）规则**对 tool-call 载荷同样生效**——修复前该载荷根本不进扫描单元（`content` 为 null 时 text 投影为空串），属"载体丢失"而非"能力未排期" | v1 无 tool-call **结构**判定（参数形态、危险命令、越权工具名），故"用正常字符写出的恶意命令"仍不被判定；流式已转发字节不可撤回 → 即便 v2 检出也无法阻止 agent 执行已收到的半截调用 | v2 | `response_body_sha256`（明文留存仅当 `body_capture≠metadata_only`，默认无明文，事后不可读回内容）；命中时 `findings[].rule_id` + `offsets` 指向 arguments 内位置 |
-| T2b 响应夹带 prompt 注入 | **未缓解** | 无 | v1 拒绝引入无 FP 门槛的文本规则（大面积误报会摧毁"告警可信"） | v2 | 同上（`response_body_sha256`，默认无明文） |
+| T2b 响应夹带 prompt 注入 | **未缓解** | 无 | v1 拒绝引入无 FP 门槛的文本规则；**2026-12-09 决定不做**（见下） | **不做** | 同上（`response_body_sha256`，默认无明文） |
+### T2b 决定不做（2026-12-09，经两轮三席评审）
+
+原计划"补齐 T2b 响应夹带注入检测"经 Delphi 评审两轮、共 6 轮投票，三席**全部 REQUEST_CHANGES**，
+结论是它**无法在本项目的"确定性验证"定位内成立**。记录否决理由，以免同一问题被反复重提：
+
+1. **A 类（响应中含危险命令）不能复用请求侧规则**。同一段 `curl … | sh` 出现在响应里可能是
+   攻击者指导 agent 执行、可能是安全文档在讲解、也可能是模型生成的待审代码。三者字节相同、
+   语义相反，纯函数 checker 没有区分它们的信息。
+2. **B 类（伪造系统消息）在响应侧不可判定**。请求侧有 `role` 字段；响应侧是模型生成的正文，
+   出现的 `system:` 只是一个词。要判定"伪造"，需要知道客户端如何解析这段文本，而网关不知道。
+3. **默认阻断会重演既有事故**。本项目 2026-11-24 与 2026-12-01 两次事故都是"安全规则拦住了
+   自己的文档"。把同一类规则放到响应侧且默认阻断，是在已知的高误报区上加阻断权。
+4. **结论与既有判断一致**：`docs/LANDSCAPE-2026-12.md:102` 已记载"依赖定向注入需要语义理解，
+   超出确定性验证定位——不做"。
+
+若将来要覆盖，正确的形态是**语义判定**（模型或规则引擎），那是另一个产品的定位，
+不是本网关能力的延伸。把它标为"不做"而非"待办"，是为了让读者知道这不是排期问题。
+
 | T2c 隐形字符水印 | 部分 | `invisible-unicode-scan`（跨 chunk 滚动窗口；非流式 block / 流式终止流）。**2026-09-27 修复编码层绕过**：扫描单元现额外投影一份"转义已还原"文本（`\uXXXX` / `\u{…}` / `\xXX`），checker 对原始与还原两份都扫 → 此前用**转义写法**书写同一字符可整类绕过（`"hello\u200bworld"` 判 clean） | 归一化（NFKC 后同形）与自定义 PUA 编码变体不覆盖；base64 等二次编码仍不还原（需解码链，属 v2） | v2 扩展码点集 | `findings[].offsets`（命中偏移，码点为偏移处字节的派生值）；转义投影命中时报 `rule_id: invisible-unicode-escaped` 且不报 offsets（两份文本长度口径不同） |
 | T0 上游不可达 / 连接重置 | 已缓解（fail-closed） | **2026-09-27 修复**：`dispatch` 的未捕获异常现由 `handleDispatchFailure` 收敛为单请求 502（`llmveto:upstream-error`）+ evidence 留痕（`rule_id: upstream-unreachable: …`）。修复前上游 `ECONNRESET` 会冒泡成 unhandledRejection **杀死整个 daemon**：客户端无响应、该次交互零留痕、此后全部流量失去保护 | v1 不重试、不切换到备用 upstream（无上游健康管理，属 v2 运营面）；不区分"上游故障"与"上游拒绝"以外的成因分类 | — | 每次故障落一条 evidence（`action_taken: blocked_before_forward` + `findings[].rule_id` 带成因摘要 ≤160 字符） |
 | T2d 条件投递（潜伏触发） | **未缓解** | 无 | v1 checker 全部为单请求作用域，无跨请求状态 | v2+（会话级统计） | 按 session 聚合的请求计数在 evidence 中 |

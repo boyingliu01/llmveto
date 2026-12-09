@@ -45,9 +45,19 @@ export function tryParseJson(s: string): Record<string, unknown> | null {
 }
 
 /** 生成 veto-mid-stream 终止流事件（AC-VETO-002-03 契约）。 */
-export function encodeVetoEvent(deliveredChunks: number): string {
+/**
+ * veto 事件：告诉客户端"流在这里被网关截断"。
+ *
+ * `reason` 区分截断成因——这对客户端是**可编程的信号**，不是日志措辞：
+ *   - `rule_hit`：内容被判为危险（客户端应把已收到的部分视为不可信）
+ *   - `scan_budget_exhausted`：网关的资源预算用完（内容是**未判定**，不是已判为危险）
+ * 客户端对这两种的响应应当不同：前者要撤回/告警，后者要重新请求或缩短上下文。
+ */
+export type VetoReason = "rule_hit" | "scan_budget_exhausted";
+
+export function encodeVetoEvent(deliveredChunks: number, reason: VetoReason): string {
   const payload = JSON.stringify({
-    error: { code: "llmveto:veto-mid-stream", delivered_chunks: deliveredChunks },
+    error: { code: "llmveto:veto-mid-stream", delivered_chunks: deliveredChunks, reason },
   });
   return `event: error\ndata: ${payload}\n\n`;
 }

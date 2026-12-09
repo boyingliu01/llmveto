@@ -118,9 +118,10 @@ install needs to know what is protected *now*, not the order things were built i
 **Not covered**
 
 Response-borne prompt injection (T2b) · model **authenticity** proof (a fingerprint can be
-spoofed by an adversary who reads this source) · usage **reconciliation against billing** (no
-authoritative price source) · TLS-pinned clients · URL-encoded, base64, and NFKC-homoglyph
-evasions · authentication headers (excluded from scan units by design).
+spoofed by an adversary who reads this source) · usage **reconciliation against official prices**
+(deliberately not built: prices expire, and a stale table would manufacture false over-billing
+warnings) · TLS-pinned clients · URL-encoded, base64, and NFKC-homoglyph evasions · authentication
+headers (excluded from scan units by design).
 
 **Installing the gateway ≠ being protected.** Traffic from clients that are not onboarded is
 entirely unmanaged. `llmveto doctor` reports which managed paths are actually covered.

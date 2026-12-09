@@ -280,7 +280,7 @@ llmveto verify     # evidence 链完整性 + schema 断言
 llmveto canary rotate  # 轮换 canary（在线经 daemon loopback 控制通道；离线写零字节 canary-rotate.request 哨兵）
 ```
 
-`report`（计费对账）仍属 v2b。`doctor` 检查项为**封闭枚举**，v2a 由 4 项扩为 6 项（新增 `doctor.canary-registry` 与 `doctor.coverage-counters`），权威清单见 DESIGN §组件 5；TLS/CA 信任检查项随 TLS 拦截能力（v3）才引入，**不注册恒空检查项**。
+`report`（计费对账）**不做**：官价是会过期的外部事实，内置价格表最终会给出错误的账单告警，而 `usage-reconcile` 已覆盖本网关真正能判定的部分（[ROADMAP](docs/issues/5-roadmap.md) v2b-B）。`doctor` 检查项为**封闭枚举**，v2a 由 4 项扩为 6 项（新增 `doctor.canary-registry` 与 `doctor.coverage-counters`），权威清单见 DESIGN §组件 5；TLS/CA 信任检查项随 TLS 拦截能力（v3）才引入，**不注册恒空检查项**。
 
 ## 状态
 

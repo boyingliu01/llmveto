@@ -234,9 +234,9 @@ For major changes, open an issue first to discuss design.
 | Usage reconciliation | ❌ | ✅ observational |
 | Canary injection & return scan | ❌ | ✅ block |
 | Evil-relay simulator | ❌ | ✅ CI integration |
-| Fingerprint patrol | ❌ | Planned v2b-C |
+| Fingerprint patrol | ❌ | ✅ v2b-C |
 | Multi-client onboarding (Claude/Codex) | ❌ | ✅ v2b-A |
-| Billing reconciliation CLI | ❌ | Planned v2b-B |
+| Billing reconciliation CLI | ❌ | **Not planned** — see note below |
 
 See [ROADMAP](issues/5-roadmap.md) for full timeline.
 
@@ -248,9 +248,8 @@ See [ROADMAP](issues/5-roadmap.md) for full timeline.
 - You want tool-call shape blocking and observational usage/thinking checks
 - You want to audit LLM traffic with evidence trails
 
-Wait for v2b if:
-- You need Claude Code / Codex / promptfoo support
-- You want automated billing reconciliation
-- You need fingerprint-based model authenticity proof
-
-v0.3.0 is the v2a detection core release; it is stable for internal use but lacks the v2b features above.
+Claude Code, Codex and promptfoo support and fingerprint patrol have since shipped (v2b-A and
+v2b-C). What is **not** planned is automated billing reconciliation: official prices are an
+external fact that expires, and a stale price table would produce false over-billing warnings —
+a new false-signal source in a security tool. `usage-reconcile` already compares the relay's
+reported token counts against a local estimate, which is the part this gateway can judge.

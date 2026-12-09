@@ -51,15 +51,23 @@ v1 先保证**受管路径流量 100% 过闸**（哪怕验证逻辑最简），v
 - checkers：`thinking-signature-presence` / `tool-call-shape`（T2a）/ `usage-reconcile`（T4a）/ `fingerprint-probe`（T3a 实质：模型真实性）
 - 金丝雀引擎（TS 重实现 canari 逻辑）+ `canary rotate` CLI → **自此 T1a 才有阳性检测能力**
 - 指纹巡检：集成 llm-fingerprint-detector，周期探针 + provider 信任分（fpverify 序贯检验判定）
-- 计费对账报告（usage×官价 vs 中转账单差值）+ provider 健康监测（错误率/超时趋势）+ `report` CLI
+- provider 健康监测（错误率/超时趋势）
 - **evil-relay 模拟器 + 双矩阵 CI 全量落地**（v1 已由 mock-upstream 承担最小恶意上游职能）
 - 接入扩展：Claude Code / Codex / promptfoo（各自补 `MANAGED_CONFIG_IDS` + doctor 断言）
   - **v2b-A 已交付（2026-11-24，SPEC-V2BA-001）**：三个客户端接入封闭枚举，`doctor` 报六态；
     同时补齐 Anthropic Messages 与 OpenAI Responses 两种线格式的投影（此前这两种格式的流量
     **几乎完全不可见**，凭据可径直出境）。能力边界见 `docs/protocol-capability-matrix.md`。
-  - **v2b-B 顺延**：计费对账 `report` CLI（阻塞项：官价基准数据源空白）。
-  - **v2b-C 顺延**：指纹巡检 + provider 信任分（阻塞项：`llm-fingerprint-detector` 许可未核实，
-    且主动探针与"最小暴露"承诺冲突）。
+  - **v2b-B 不做（2026-12-09 决定）**：计费对账 `report` CLI。原阻塞项是"官价基准数据源空白"，
+    权衡后判定它**不该由本网关承担**：
+    - 官价是会过期的外部事实。内置一份价格表，就要维护它；不维护，它就会在某天给出**错误的账单告警**——
+      一个安全网关引入一个新的假信号源，代价高于它带来的收益。
+    - 它要论证的是"上游多收了钱"，那是计费问题，本项目的判定面是**流量内容与模型真实性**。
+      `usage-reconcile` 已经覆盖了它能真正判定的部分（上游自报 usage 与本地估算的**量级**偏离）。
+    - 结论：从路线图移除，而不是永久挂起。若将来确有需求，正确的形态是**用户自备价格表**
+      （由用户承担时效性），而不是网关内置官价。
+  - **v2b-C 已交付（2026-12-09 核实）**：指纹巡检 + provider 信任分。原阻塞项是
+    `llm-fingerprint-detector` 许可未核实与"主动探针 vs 最小暴露"的冲突；实际实现没有引入该依赖
+    （`src/fingerprint/` 为自研，探针为可选、默认关闭），冲突由此消解。
 - **验收**：TEST 五件套 `@v2` 项全部 CI 化；金丝雀回流告警 E2E 通过；T2a/T2b 在登记表中的状态由"未缓解"升为"部分/已缓解"（流式已转发字节的边界仍按 REQ §场景 4 承诺，不得回改）
 
 ### v2a 登记表加注（S-DOCS 同批订正：AC-V2a-15 / AC-V2a-16⑥⑦）

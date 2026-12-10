@@ -12,6 +12,7 @@ import { opencodeAdapter } from "../adapters/opencode.ts";
 import { claudeCodeAdapter } from "../adapters/claude-code.ts";
 import { codexAdapter } from "../adapters/codex.ts";
 import { promptfooAdapter } from "../adapters/promptfoo.ts";
+import { dshAdapter } from "../adapters/dsh.ts";
 import { MANAGED_WRITE_CONFIRM_ENV, managedWriteConfirmed } from "../adapters/config-io.ts";
 import { clientCoverageChecks } from "./client-coverage.ts";
 import type { Adapter, Env } from "../adapters/index.ts";
@@ -220,6 +221,34 @@ function parseUpstreams(raw: string | undefined): { readonly upstreams?: Record<
   }
 }
 
+/**
+ * `LLMVETO_CANARY_ROUTES`：用户声明哪些路由要注入金丝雀（逗号分隔的 `client/provider`）。
+ *
+ * 为什么由用户声明而不是写死在 core.ts（2026-12-10）：注入判定域是随软件分发的编译期常量，
+ * 而"哪个 provider 走独立路由"是部署相关的。把某个用户的 provider 名写进常量，对其他用户
+ * 就等于"看着他自己的 provider 静默不注入"——流量被扫描、evidence 在涨，金丝雀却从没进过
+ * 请求体，所有表面都说正常。
+ *
+ * 空值 / 未设 → 不追加任何路由（每个条目都是用户显式写下的，没有默认值可回落）。
+ * 格式不合法（缺 `/`）→ **直接丢弃该条并告警到 stderr**，不静默接受一个永远不会命中的键。
+ */
+function canaryRoutesFrom(env: Readonly<Record<string, string | undefined>>): { readonly canaryRoutes?: readonly string[] } {
+  const raw = env.LLMVETO_CANARY_ROUTES;
+  if (raw === undefined || raw.trim() === "") return {};
+  const routes = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+  const valid = routes.filter((r) => /^[^/\s]+\/[^/\s]+$/.test(r));
+  if (valid.length !== routes.length) {
+    process.stderr.write(
+      `llmveto: ignoring malformed entries in LLMVETO_CANARY_ROUTES (want "client/provider"): ` +
+        `${routes.filter((r) => !valid.includes(r)).join(", ")}\n`,
+    );
+  }
+  return valid.length === 0 ? {} : { canaryRoutes: valid };
+}
+
 /** 优雅收尾：SIGTERM/SIGINT → 关 server + 清理 pid/url（Windows 下 stop 直接删文件，不走此路）。 */
 function installShutdownHandlers(ctx: CliCtx, close: () => Promise<void>): void {
   let closing = false;
@@ -280,6 +309,10 @@ async function cmdStartDaemon(ctx: CliCtx, env: Readonly<Record<string, string |
       })(),
       ...(parsed.upstreams === undefined ? {} : { upstreams: parsed.upstreams }),
       ...(env.LLMVETO_MODELS_SNAPSHOT === undefined ? {} : { modelsSnapshotPath: env.LLMVETO_MODELS_SNAPSHOT }),
+      // 2026-12-10：用户自己声明哪些路由要注入金丝雀（逗号分隔的 `client/provider`）。
+      // 不能把具体 provider 名写进 core.ts 的常量——那是随软件分发的，而 provider 名是
+      // 部署相关的；写死会让其他用户的 provider 静默不注入。
+      ...canaryRoutesFrom(env),
     },
   });
   // pid/url 是后续 stop/status/doctor 定位网关的唯一线索：写不进去必须让 start 失败，
@@ -774,7 +807,7 @@ function globalPolicyPath(): string {
 async function cmdDoctor(ctx: CliCtx, writeManaged: boolean): Promise<CliResult> {
   // AC-VETO-008-02 检查项封闭枚举：① 受管配置漂移 ② 端口连通 ③（可选）写托管 ④ evidence 链
   const env = ctx.env ?? process.env;
-  const adapters: readonly Adapter[] = [opencodeAdapter, delphiAdapter, claudeCodeAdapter, codexAdapter, promptfooAdapter];
+  const adapters: readonly Adapter[] = [opencodeAdapter, delphiAdapter, claudeCodeAdapter, codexAdapter, promptfooAdapter, dshAdapter];
   const checks: DoctorCheck[] = [];
   const baseUrl = env.LLMVETO_GATEWAY_URL ?? "http://127.0.0.1:8787";
   const evidencePath = evidenceFile(ctx);

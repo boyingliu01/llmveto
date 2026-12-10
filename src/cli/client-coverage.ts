@@ -7,6 +7,7 @@ import { opencodeAdapter } from "../adapters/opencode.ts";
 import { claudeCodeAdapter } from "../adapters/claude-code.ts";
 import { codexAdapter } from "../adapters/codex.ts";
 import { promptfooAdapter } from "../adapters/promptfoo.ts";
+import { dshAdapter } from "../adapters/dsh.ts";
 import { wireFormatOf } from "../shared/client-wire-format.ts";
 
 /**
@@ -52,6 +53,7 @@ const ADAPTERS: readonly Adapter[] = Object.freeze([
   claudeCodeAdapter,
   codexAdapter,
   promptfooAdapter as unknown as Adapter,
+  dshAdapter,
 ]);
 
 /**

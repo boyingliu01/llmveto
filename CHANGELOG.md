@@ -4,6 +4,84 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.1] - 2026-12-10
+
+### Fixed
+
+**No provider names are built in any more.** Two places had hard-coded one deployment's provider
+name into shipped code, and both were wrong for everyone else:
+
+1. `MANUAL_CANARY_MANAGED_ROUTES` listed a specific `dsh/<name>` route, so *that one name* got
+   canary injection and every other user's per-provider route silently did not — scanned and
+   recorded, evidence growing, canary never in the body.
+2. `LLMVETO_DSH_MANAGED_PROVIDERS` defaulted to the same name, so `--write-managed-config`
+   rewrote one particular provider by default on other people's machines.
+
+Injection routes are now declared by the user with `LLMVETO_CANARY_ROUTES` (`client/provider`,
+comma-separated), and the managed-write whitelist defaults to **empty** — this tool does not know,
+and will not guess, what anyone's providers are called. Unset means "write nothing", and `doctor`
+says so explicitly instead of silently succeeding.
+
+The regression guard is a pair of tests that differ only in whether the route is declared: if a
+name were ever built in again, both would pass and the pair would stop meaning anything. A
+negative control confirms that adding a name back turns one of them red.
+
+**A deliberately direct provider no longer fails `doctor` forever.** The drift check reported every
+provider pointed at an external upstream, which is right for a provider someone forgot to route and
+wrong for one kept direct on purpose — the escape hatch this project documents for when the gateway
+itself is the problem. A permanently red check teaches people to ignore the check. Those providers
+are now declared with `LLMVETO_DSH_DIRECT_PROVIDERS`; declaring one does not change where its
+traffic goes, only whether that is treated as a fault.
+
+**The release gate no longer depends on the releasing machine.** Two gaps surfaced while running it:
+`smoke` drove `doctor` against the real `~/.dsh/profiles/web/cordis.patch.yml`, and the dsh client
+had no wire-format declaration, so `doctor.client-coverage` reported `coverage_unknown`. Both meant
+the gate's result was a property of the developer's laptop rather than of the code. dsh is now
+registered as a chat client and the smoke run isolates every managed path, including the three new
+`LLMVETO_DSH_*` variables, which are also scrubbed from the ambient environment.
+
+**A gateway-routed DSH provider was scanned but never injected.** The dsh adapter writes one
+route per provider (`<gw>/dsh/<provider>`), but `MANUAL_CANARY_MANAGED_ROUTES` only listed the
+shared `dsh/cliproxy`. A provider pointed at its own path therefore fell outside the injection
+domain: every request was scanned and recorded, `_llmveto/metrics` grew, evidence grew — and the
+canary never entered the request body. Cross-session spill detection (T1a) was inert on that
+route while every observable surface said it was working.
+
+Measured: `whalecloud` has been routed to `/dsh/whalecloud` since 2026-12-03. Over 2026-12-08/09
+its requests produced evidence records and `canary_injected` stayed at 0 for that route.
+
+The fix adds `dsh/whalecloud` to `MANUAL_CANARY_MANAGED_ROUTES`. The set stays a closed
+enumeration: an unlisted `/dsh/*` path is still outside the domain, and a test now pins that
+negative direction, because adding a route should not be able to quietly widen the domain to
+"any dsh path".
+
+**Why this was not caught by existing tests**: the injection tests covered `dsh/cliproxy`, which
+is the route the *old* single-base-URL layout used. Once the adapter started writing per-provider
+routes, the tested route and the configured route stopped being the same thing. The new test posts
+to the path the client is actually configured with, and a negative control (removing the route
+from the set) turns it red.
+
+**Writing managed config no longer re-points every DSH provider.** `applyManagedConfig` looped
+over every provider in the profile and rewrote each `baseURL` to `<gw>/dsh/<id>`. A provider the
+user had deliberately left direct — to keep working when the gateway itself is the problem — was
+pulled back through the gateway by the *next* write, and the write reported success. Measured on
+2026-12-10: `ailb` was re-pointed twice within two minutes while the user was editing the same
+file by hand, and had produced 42 `blocked_before_forward` records the day before.
+
+Rewriting is now scoped by `LLMVETO_DSH_MANAGED_PROVIDERS` (default `whalecloud`); providers not
+listed are left byte-for-byte untouched. An empty value means "rewrite none" rather than falling
+back to the default — otherwise the variable could not be used to turn the behaviour off.
+
+**The existing test asserted the bug.** `applyManagedConfig` used to be tested with "the confirmed
+write re-points every provider", naming `ailb` explicitly — so the test was green *because* the
+defect was there. It was rewritten to assert the opposite (whitelisted provider changes, the rest
+stay identical), and a negative control confirms removing the guard turns it red.
+
+The docs were corrected alongside: `KNOWN-ISSUES.md` said a provider on its own path "is not
+covered", which was accurate but read as an accepted limitation for `whalecloud` specifically; it
+now states the two halves required to route a provider through the gateway for real
+(`LLMVETO_UPSTREAMS` entry *and* managed-route entry).
+
 ## [0.16.11] - 2026-12-08
 
 ### Fixed

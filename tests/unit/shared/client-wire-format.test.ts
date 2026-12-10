@@ -11,7 +11,10 @@ describe("SL-07 客户端线格式声明（REQ-V2bA-10）", () => {
     expect(wireFormatOf("codex")?.format).toBe("openai-responses");
     // promptfoo 的格式取决于用户配置，声明为 null 是一等值而不是"忘记写"
     expect(wireFormatOf("promptfoo")?.format).toBeNull();
-    expect(CLIENT_WIRE_FORMATS.map((c) => c.client)).toEqual(["opencode", "delphi", "claude-code", "codex", "promptfoo"]);
+    expect(wireFormatOf("dsh")?.format).toBe("chat");
+    expect(CLIENT_WIRE_FORMATS.map((c) => c.client)).toEqual([
+      "opencode", "delphi", "claude-code", "codex", "dsh", "promptfoo",
+    ]);
   });
 
   it("无法确定的客户端必须声明为 null（doctor 据此报 coverage_unknown）", () => {

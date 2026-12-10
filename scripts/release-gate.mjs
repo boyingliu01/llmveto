@@ -43,6 +43,14 @@ const SMOKE_ROWS = [
       LLMVETO_CLAUDE_SETTINGS: join(c.ws, "claude.smoke.json"),
       LLMVETO_CODEX_CONFIG: join(c.ws, "codex.smoke.toml"),
       LLMVETO_PROMPTFOO_CONFIG: join(c.ws, "promptfoo.smoke.yaml"),
+      // dsh 同理（2026-12-10 实测踩到）：不隔离会读发布机真实的
+      // `~/.dsh/profiles/web/cordis.patch.yml`，该文件里刻意直连的 provider 会让
+      // doctor.config-drift 恒 FAIL——门红的原因是被发布机器的配置，不是被测代码。
+      LLMVETO_DSH_PROFILE: join(c.ws, "cordis.smoke.yml"),
+      LLMVETO_DSH_MANAGED_PROVIDERS: "smoke-provider",
+      // 副本里指向外部上游的 provider 属于"刻意直连"，声明它才符合发布机的真实意图；
+      // 不声明会让 row 6 因这份副本自身的形状而红。
+      LLMVETO_DSH_DIRECT_PROVIDERS: "smoke-direct",
     }),
     expect: { exit: 0, stdout: ["[PASS] doctor.evidence-chain: chain ok (", "[PASS] doctor.port-reachable"] },
   },
@@ -180,6 +188,11 @@ function buildSmokeEnv() {
     "LLMVETO_STATE_DIR", "LLMVETO_PORT", "LLMVETO_GATEWAY_URL", "LLMVETO_OPENCODE_CONFIG",
     "LLMVETO_DELPHI_CONFIG", "LLMVETO_UPSTREAMS", "LLMVETO_UPSTREAM_BASE_URL",
     "LLMVETO_MODELS_SNAPSHOT", "LLMVETO_DAEMON_CHILD",
+    // 2026-12-10 新增的旋钮同样要剥掉：ambient 里设了它们会让 smoke 的结果随本机部署漂移。
+    "LLMVETO_DSH_PROFILE", "LLMVETO_DSH_MANAGED_PROVIDERS", "LLMVETO_CANARY_ROUTES",
+    "LLMVETO_DSH_DIRECT_PROVIDERS",
+    "LLMVETO_CLAUDE_SETTINGS", "LLMVETO_CODEX_CONFIG", "LLMVETO_PROMPTFOO_CONFIG",
+    "LLMVETO_CONFIRM_MANAGED_WRITE", "LLMVETO_INCLUDE_PROJECT_CONFIG",
   ]) delete env[k];
   return env;
 }

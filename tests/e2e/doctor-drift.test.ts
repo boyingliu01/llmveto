@@ -50,6 +50,11 @@ describe("SL-14 e2e: doctor drift detection (REQ-VETO-014)", () => {
       LLMVETO_INCLUDE_PROJECT_CONFIG: "1",
       LLMVETO_CONFIRM_MANAGED_WRITE: "1",
       LLMVETO_GATEWAY_URL: "http://127.0.0.1:8787",
+      // dsh 必须指向临时 profile：不隔离会读开发机真实 `~/.dsh/profiles/web/cordis.patch.yml`，
+      // 该文件里刻意直连的 provider（如 ailb）会让 config-drift 恒 FAIL——测试结果随开发机
+      // 当前配置漂移，而不是随被测行为变化。2026-12-10 实测踩到。
+      LLMVETO_DSH_PROFILE: join(dir, "managed", "cordis.patch.yml"),
+      LLMVETO_DSH_MANAGED_PROVIDERS: "whalecloud",
     };
     const w = await runCli("doctor", { stateDir: dir, args: ["--write-managed-config"], env });
     // 两个受管文件应被真实创建
@@ -86,6 +91,11 @@ describe("SL-14 e2e: doctor drift detection (REQ-VETO-014)", () => {
       LLMVETO_INCLUDE_PROJECT_CONFIG: "1",
       LLMVETO_CONFIRM_MANAGED_WRITE: "1",
       LLMVETO_GATEWAY_URL: "http://127.0.0.1:8787",
+      // dsh 必须指向临时 profile：不隔离会读开发机真实 `~/.dsh/profiles/web/cordis.patch.yml`，
+      // 该文件里刻意直连的 provider（如 ailb）会让 config-drift 恒 FAIL——测试结果随开发机
+      // 当前配置漂移，而不是随被测行为变化。2026-12-10 实测踩到。
+      LLMVETO_DSH_PROFILE: join(dir, "managed", "cordis.patch.yml"),
+      LLMVETO_DSH_MANAGED_PROVIDERS: "whalecloud",
     };
     // 先写一次干净配置
     await runCli("doctor", { stateDir: dir, args: ["--write-managed-config"], env });

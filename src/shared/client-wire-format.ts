@@ -51,6 +51,13 @@ export const CLIENT_WIRE_FORMATS: readonly ClientWireFormatSpec[] = Object.freez
     basis: "官方 config-reference：model_providers.<id>.wire_api 唯一支持值 responses（Responses 协议）",
   }),
   Object.freeze({
+    client: "dsh",
+    format: "chat",
+    // dsh 的 llm-pi-ai 插件只支持 OpenAI 兼容 provider（上游走 /v1/chat/completions），
+    // 本机 evidence 里 dsh 的记录也全部识别为 chat。
+    basis: "llm-pi-ai 插件下的 provider 均为 OpenAI 兼容，走 Chat Completions",
+  }),
+  Object.freeze({
     client: "promptfoo",
     format: null,
     // promptfoo 的 providers[].config 可指定 openai:chat:* 或 openai:responses:*，

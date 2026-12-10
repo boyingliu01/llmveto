@@ -87,7 +87,7 @@ describe("SL-11 doctor 六态（REQ-V2bA-09）", () => {
       "coverage_ok",
     ]);
     for (const c of checks) expect(states.has(c.state), `${c.client} 的状态 ${c.state} 不在封闭枚举内`).toBe(true);
-    expect(checks.map((c) => c.client)).toEqual(["opencode", "delphi", "claude-code", "codex", "promptfoo"]);
+    expect(checks.map((c) => c.client)).toEqual(["opencode", "delphi", "claude-code", "codex", "promptfoo", "dsh"]);
   });
 
   it("doctor 输出包含每条客户端检查项（接线断言）", async () => {

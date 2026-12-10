@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.3] - 2026-12-10
+
+### Removed
+
+**An import left behind by the canary-routes change.** `e80ef3d` replaced the shipped route name
+with a user-declared `LLMVETO_CANARY_ROUTES`, which left `CANARY_MANAGED_ROUTES` imported in
+`server.ts` with no remaining reader. Biome reports unused imports as warnings rather than errors,
+so the commit that introduced it passed every gate.
+
+Nothing is wrong with the running code — an unused import has no effect. It is removed because a
+warning that everyone has learned to ignore is the same as no warning, and this repository has
+already paid for that lesson (the G3 bench that could never fail, the Gate 8 that reported
+"0 clones" over zero files).
+
+### Note on the skipped version
+
+There is no published 0.17.2. The `v0.17.2` tag was pushed while `VERSION` in that commit still
+read `0.17.1`: the edit was made in the working tree but never staged, so the release workflow
+packed 0.17.1, npm refused the duplicate, and the tag stayed behind pointing at a version that
+was never produced. Tags are immutable here by design, so the correction is a new patch version
+rather than a moved tag.
+
+Why the local gates did not catch it: Gate 0 checks that VERSION and CHANGELOG agree with each
+other *in the index*, and they did — both said 0.17.1. It cannot tell that the author intended a
+different number. The CI step that compares tag against `package.json` (AC-REL-06a) is what
+noticed, and it noticed after the tag was already pushed.
+
+
 ## [0.17.1] - 2026-12-10
 
 ### Fixed

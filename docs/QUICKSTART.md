@@ -99,6 +99,22 @@ LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config
 只给参数时 `doctor` 什么都不写，并把 `doctor.write-managed-config` 报成 SKIP——网关不会
 在你只是做检查的时候替你改端点。
 
+**DSH profile 还有第三道限制：由你声明。** `~/.dsh/profiles/web/cordis.patch.yml` 里往往
+有多个 provider，其中一些是**刻意直连**的（用于网关本身出问题时继续排障）。本工具
+**不内置任何 provider 名**——provider 叫什么、哪个该过闸，是每个部署自己的事：
+
+```bash
+# 声明哪些 provider 允许被指向网关（不声明 = 一个都不改）
+LLMVETO_DSH_MANAGED_PROVIDERS=my-relay,another-one \
+  LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config
+
+# 网关侧：给走独立路由的 provider 开注入（例如 DSH 按 provider 分的 /dsh/<id>）
+LLMVETO_CANARY_ROUTES=dsh/my-relay
+```
+
+未列出的 provider **逐字节不动**。没声明白名单时 `doctor` 不会静默放过，而是在
+`doctor.write-managed-config` 里明确写出 "nothing written" 与缺哪个变量。
+
 **手动配置**（如需精细控制）：
 编辑 `~/.config/opencode/opencode.json`，在 provider 配置中添加：
 ```json

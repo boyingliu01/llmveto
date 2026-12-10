@@ -226,6 +226,9 @@ llmveto stop
 | `LLMVETO_GATEWAY_URL` | `doctor` 探活/漂移基准地址，默认 `http://127.0.0.1:8787` |
 | `LLMVETO_OPENCODE_CONFIG` / `LLMVETO_DELPHI_CONFIG` | 覆写受管配置文件位置（默认落各客户端真实路径） |
 | `LLMVETO_CONFIRM_MANAGED_WRITE` | 设为 `1` 才允许 `doctor --write-managed-config` 真正覆写客户端配置。**默认未设：网关不会替你改端点，除非你明确说了两次** |
+| `LLMVETO_DSH_DIRECT_PROVIDERS` | 你**刻意**保持直连上游的 provider，逗号分隔。`doctor` 不再把它们报成漂移。只改变"是否被当成故障"，不改变路由事实 |
+| `LLMVETO_DSH_MANAGED_PROVIDERS` | `--write-managed-config` 允许改写 DSH profile 里哪些 provider，逗号分隔。**未设 = 一个都不改**（本工具不内置任何 provider 名）。未列出的 provider 逐字节不动，所以刻意直连的 provider 不会被接回网关 |
+| `LLMVETO_CANARY_ROUTES` | 额外要注入金丝雀的路由键（`client/provider`，逗号分隔）。当 provider 走独立路由而不是共用路由时需要（例如 DSH 按 provider 分的 `/dsh/<id>`）。未设 = 仅内置路由 |
 
 ## 开发环境
 

@@ -91,6 +91,7 @@ describe("SL-14 存量审计表（REQ-V2bA-11）", () => {
       "opencode/mock",
       "delphi/default",
       "dsh/cliproxy",
+      "dsh/<provider>",
       "claude/anthropic",
       "codex/openai",
       "promptfoo/openai",

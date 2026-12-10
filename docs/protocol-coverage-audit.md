@@ -20,6 +20,7 @@
 | `opencode/mock` | chat | chat | full | 测试载体 |
 | `delphi/default` | chat | chat | full | endpoint 覆写为 `/v1/chat/completions` |
 | `dsh/cliproxy` | chat | chat | full | 本机 296 条记录；OpenAI 兼容 provider 共用单一 base URL |
+| `dsh/<provider>` | chat | chat | full | dsh adapter 给每个 provider 各写一条 `<gw>/dsh/<provider>`，故每个过闸 provider 都是一条独立路由。**本表不登记具体 provider 名**——是否注入由用户用 `LLMVETO_CANARY_ROUTES=dsh/<provider>` 声明。未声明时该路由"被扫描但从不注入"：evidence 照常增长，跨会话串流检测却整个失效 |
 | `claude/anthropic` | anthropic-messages | anthropic-messages | full | **v2b-A 新增** |
 | `codex/openai` | openai-responses | openai-responses | full | **v2b-A 新增** |
 | `promptfoo/openai` | chat | chat | full | **v2b-A 新增**；格式取决于用户项目配置 |

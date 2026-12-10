@@ -255,7 +255,7 @@ export class ProbeScheduler {
   /**
    * 探针请求里用的模型名。
    *
-   * 取自 provider 的 id 尾段（`opencode/whalecloud` → `whalecloud`）——
+   * 取自 provider 的 id 尾段（`opencode/<name>` → `<name>`）——
    * 这是一个无奈的选择：受管枚举里没有"该 provider 用哪个模型"。真实取值
    * 需要用户配置，而这不在 v2b-C 范围内，登记为已知限制。
    */

@@ -262,8 +262,9 @@ async function blockedBeforeForwardCheck(
   cfg: GatewayConfig,
   ctx: DispatchContext,
   managedRoute: boolean,
+  core: GatewayCore,
 ): Promise<boolean> {
-  const encodingReason = managedRouteSecretGuard(ctx.route, ctx.headers["content-encoding"]);
+  const encodingReason = managedRouteSecretGuard(ctx.route, ctx.headers["content-encoding"], core.canaryRoutes());
   if (encodingReason !== null) {
     await blockedBeforeForwardUrl(res, cfg, ctx.id, { bodyText: ctx.bodyText, endpointHost: ctx.endpointHost, t0: ctx.t0 }, encodingReason);
     return true;
@@ -292,8 +293,8 @@ async function dispatch(
   const prepared = await prepareDispatch(req, res, url, route, cfg, t0);
   if ("responded" in prepared) return;
   const ctx = prepared;
-  const managedRoute = isManagedRoute(route);
-  if (await blockedBeforeForwardCheck(res, cfg, ctx, managedRoute)) return;
+  const managedRoute = isManagedRoute(route, core.canaryRoutes());
+  if (await blockedBeforeForwardCheck(res, cfg, ctx, managedRoute, core)) return;
 
   const transport = resolveTransport(ctx.bodyText, ctx.url, ctx.headers);
   // 判定一出即登记进每请求状态：兜底路径的 evidence 传输字段据此写，不再由交付计数反推
@@ -338,16 +339,21 @@ function recordOutcomeEvidence(cfg: GatewayConfig, ctx: DispatchContext, outcome
  * SL-06（REQ-V2bA-15）：受管路由的判定域。
  *
  * 定义（设计 D-03，R2 评审要求写死）：
- *   受管路由 = **适配器实际配置的** `<client>/<provider>` 路由键 ∪ `CANARY_MANAGED_ROUTES`。
+ *   受管路由 = **适配器实际配置的** `<client>/<provider>` 路由键 ∪ 注入判定域
+ *   （`CANARY_MANAGED_ROUTES` ∪ 用户在 `LLMVETO_CANARY_ROUTES` 里声明的路由）。
  *
  * 为什么不是"前缀在表里就算受管"（code-walkthrough MAJOR-4）：那样 `opencode/<任意 provider>`
  * 都会被纳入，等于把 fail-closed 无声扩大到 v1 从未承诺的路径上——而 v1 的承诺域是
  * `MANAGED_CONFIG_IDS` 的封闭枚举。判定域必须与"适配器写了哪条 baseURL"同源，否则
  * "受管"这个词就不再指向任何一个可枚举的集合。
+ *
+ * `canaryRoutes` 由 **core 传入**而不是在这里读常量：用户声明的路由既要在注入时生效，
+ * 也要在"受管路由"的守卫里生效，两处必须是同一个集合，否则会出现"注入了但不按受管处理"
+ * 或反之的分裂判定。
  */
-function isManagedRoute(route: RouteInfo): boolean {
+function isManagedRoute(route: RouteInfo, canaryRoutes: ReadonlySet<string>): boolean {
   const key = `${route.client ?? ""}/${route.providerId ?? ""}`;
-  return MANAGED_ROUTE_KEYS.has(key) || CANARY_MANAGED_ROUTES.has(key);
+  return MANAGED_ROUTE_KEYS.has(key) || canaryRoutes.has(key);
 }
 
 /**
@@ -377,8 +383,8 @@ export const MANAGED_ROUTE_KEYS: ReadonlySet<string> = Object.freeze(
  *
  * @returns 需要阻断时返回 reason，否则 null
  */
-function managedRouteSecretGuard(route: RouteInfo, contentEncoding: string | undefined): string | null {
-  if (!isManagedRoute(route)) return null;
+function managedRouteSecretGuard(route: RouteInfo, contentEncoding: string | undefined, canaryRoutes: ReadonlySet<string>): string | null {
+  if (!isManagedRoute(route, canaryRoutes)) return null;
   const enc = (contentEncoding ?? "").trim().toLowerCase();
   if (enc === "" || enc === "identity") return null;
   return "unsupported_content_encoding";

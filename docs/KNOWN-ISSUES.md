@@ -175,11 +175,16 @@
   it cannot measure the *provider's* refusal rate — criterion ② is measured as "the forwarded body
   stays well-formed", which is the part the gateway controls. A provider that rejects inflected
   input for its own reasons is out of this measurement's reach.
-- **Operational note**: injection only applies to the managed routes listed above; traffic routed
-  through other `client/provider` paths is scanned but never injected. For dsh, this means every
-  OpenAI-compatible provider that shares the `/dsh/cliproxy` base URL is covered, but a provider
-  pointed at its own path (for example `/dsh/whalecloud`) is not — such a route must be added to
-  `MANUAL_CANARY_MANAGED_ROUTES` first.
+- **Operational note**: injection only applies to routes in the injection domain; traffic routed
+  through other `client/provider` paths is scanned but never injected. For dsh, the adapter writes
+  **one route per provider** (`<gw>/dsh/<provider>`), so a provider pointed at the gateway has its
+  own route key. **This tool ships no provider names** — declare yours with
+  `LLMVETO_CANARY_ROUTES=dsh/<your-provider>` (comma-separated for several). A route that is not
+  declared is scanned and recorded but **not** injected, which silently disables cross-session
+  spill detection for it while evidence still grows — every observable surface says it is working.
+  Adding a provider route therefore means three things, not one: a `LLMVETO_UPSTREAMS` entry, an
+  injection-domain entry (`LLMVETO_CANARY_ROUTES`), and — only if you want this tool to write your
+  config for you — an `LLMVETO_DSH_MANAGED_PROVIDERS` entry.
 - **Where the canary lands (and why it shows up at the end of a session)**: injection runs on
   **every** managed-route request, not once per session, and it always targets the **last** user
   message (§4.4 branch 1/2, chosen because the model's attention sits closer to the end). So a client
@@ -243,18 +248,18 @@
 - **What is recorded**: since 0.5.0 a cross-session canary hit carries `origin`, the key of the
   session whose canary appeared in another session's response. That answers *who leaked into
   whom*.
-- **What is not**: for dsh, every OpenAI-compatible provider shares one route key
-  (`dsh/cliproxy`), so the evidence can say a leak came from dsh but not which upstream provider
-  served it. The same route key is also what makes canary injection apply there at all —
-  splitting routes per provider would require adding each split to
-  `MANUAL_CANARY_MANAGED_ROUTES`, and a provider pointed at its own path is currently **not**
-  injected.
-- **Why it is registered rather than changed**: splitting is an operational choice (each split
-  needs a `LLMVETO_UPSTREAMS` entry and a managed-route entry), not a defect. Session-level
-  attribution already closes the harder question for the threat this project models.
-- **Workaround**: point a provider at its own path (`/dsh/<provider>`) *and* add that route to
-  `MANUAL_CANARY_MANAGED_ROUTES` to get per-provider evidence; without the second half the route
-  is scanned but never injected.
+- **What is not**: for dsh, evidence can say a leak came from dsh but not which upstream provider
+  served it *through the shared route*. The dsh adapter now writes one route per provider
+  (`/dsh/<provider>`), so a provider on its own declared route **is** attributable — a request to
+  `/dsh/<provider>` is recorded with that same `provider_id`. The shared `dsh/cliproxy` route remains un-attributable
+  because several providers still point at it.
+- **Why it is registered rather than changed further**: splitting is an operational choice (each
+  split needs both a `LLMVETO_UPSTREAMS` entry and a `MANUAL_CANARY_MANAGED_ROUTES` entry), not a
+  defect. Session-level attribution already closes the harder question for the threat this project
+  models.
+- **Workaround**: point a provider at `/dsh/<provider>` *and* declare that route key in
+  `LLMVETO_CANARY_ROUTES`. Both halves are required — a route that is only in `LLMVETO_UPSTREAMS`
+  is scanned but never injected, and a declared route with no upstream entry has nowhere to forward.
 
 ### T2a: Tool-Call Structure Judgment
 

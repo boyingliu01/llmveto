@@ -107,6 +107,19 @@ export interface GatewayConfig {
   readonly checkerBudgetMs?: ReadonlyMap<string, number>;
   /** canary registry 路径（D-02 单写者：常驻网关唯一实例）；缺省 = canary 关闭（判定域外：不注入不匹配、rotate 503、计数全零）。 */
   readonly canaryRegistryPath?: string;
+  /**
+   * 用户额外声明的 canary 路由键（`"client/provider"` 形式），并入注入判定域。
+   *
+   * 为什么需要这个旋钮（2026-12-10）：注入判定域 `CANARY_MANAGED_ROUTES` 是**随软件分发**
+   * 的编译期常量，而"哪个 provider 走独立路由"是**部署相关**的——把某个用户的 provider 名
+   * 写进常量，对其他用户就是"看着他自己的 provider 静默不注入"。所以由用户在这里声明，
+   * 例如 DSH 的 profile 给每个 provider 各写一条 `<gw>/dsh/<id>` 时，
+   * `LLMVETO_CANARY_ROUTES=dsh/myrelay` 即可让该路由获得注入。
+   *
+   * 来源是环境变量 `LLMVETO_CANARY_ROUTES`（逗号分隔），由 CLI 启动时解析后传入——
+   * core 不发环境变量，配置经参数进入，测试可显式构造。
+   */
+  readonly canaryRoutes?: readonly string[];
 }
 
 /** SL-01/D-07：归并重投影单元的 meta 标记（advance:false 时由 core 统一打标，单一真相源）。 */
@@ -117,6 +130,12 @@ export const REPROJECTION_META_KEY = "llmveto_reprojected" as const;
  * dsh 的全部 OpenAI 兼容 provider 共用 `<gw>/dsh/cliproxy/v1` 路由（LLMVETO_UPSTREAMS 的
  * `dsh/cliproxy` 条目），故注入/串流检出按该单一路由键生效。集成测试断言
  * CANARY_MANAGED_ROUTES = adapter 推导集合 ∪ 本集合，adapter 侧漂移仍会被抓到。
+ *
+ * **不要把具体用户的 provider 名写进这里。** 本集合随软件分发给所有用户，而 provider 名
+ * 是部署相关的（用户 A 的 provider 名对用户 B 毫无意义）。要让某个 provider 走独立路由
+ * 并获得注入，正确做法是它出现在 `LLMVETO_CANARY_ROUTES` 里（见 core.ts 的
+ * `canaryRoutesFrom`），由用户自己声明——2026-12-10 一度在此写死过一个 provider 名，
+ * 结果对其他用户等于"静默不注入"。
  */
 export const MANUAL_CANARY_MANAGED_ROUTES: ReadonlySet<string> = Object.freeze(
   // v2b-A（REQ-V2bA-13）：两条新路由**在注入判定域内**，但对应的线格式不支持注入——
@@ -196,6 +215,18 @@ export class GatewayCore {
    */
   acceptedRules(): readonly string[] {
     return this.cfg.acceptedRules ?? [];
+  }
+
+  /**
+   * 注入判定域：编译期常量 ∪ 用户在 `LLMVETO_CANARY_ROUTES` 里声明的路由键。
+   *
+   * 每次都从配置读（而不是在构造时并成一个字段），是为了让"判定域"只有一个定义点：
+   * 若在这里缓存，测试和生产会在不同时机拿到不同的集合，而判定域恰恰是最不能有两个版本的东西。
+   */
+  canaryRoutes(): ReadonlySet<string> {
+    const extra = this.cfg.canaryRoutes ?? [];
+    if (extra.length === 0) return CANARY_MANAGED_ROUTES;
+    return new Set([...CANARY_MANAGED_ROUTES, ...extra]);
   }
 
   /** 分派序列：REGISTRY + 配置注入的额外 checker（按 side 过滤）。 */
@@ -449,7 +480,7 @@ function orchestrateCanary(
   req: { body: string; headers: Record<string, string>; client: string; providerId: string; wireFormat?: WireFormat },
 ): CanaryStep {
   const store = core.canary;
-  if (store === null || !CANARY_MANAGED_ROUTES.has(`${req.client}/${req.providerId}`)) {
+  if (store === null || !core.canaryRoutes().has(`${req.client}/${req.providerId}`)) {
     return { forwardedBody: req.body, meta: null }; // 判定域外：未配置或非受管路径（≠ inject_skipped，零计数零字段）
   }
   // SL-12（REQ-V2bA-13 / D4）：注入只对 chat 线格式生效。

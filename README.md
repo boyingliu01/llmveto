@@ -258,6 +258,9 @@ llmveto stop
 | `LLMVETO_GATEWAY_URL` | Base URL for `doctor` liveness/drift checks, default `http://127.0.0.1:8787` |
 | `LLMVETO_OPENCODE_CONFIG` / `LLMVETO_DELPHI_CONFIG` | Override the managed config file locations (default: each client's real path) |
 | `LLMVETO_CONFIRM_MANAGED_WRITE` | Set to `1` to let `doctor --write-managed-config` actually overwrite client configs. **Unset by default: the gateway never re-points your endpoints unless you say so twice** |
+| `LLMVETO_DSH_DIRECT_PROVIDERS` | Providers you deliberately keep pointing straight at the upstream, comma-separated. `doctor` stops reporting them as drift. A declaration changes only whether it counts as a fault — not where the traffic goes |
+| `LLMVETO_DSH_MANAGED_PROVIDERS` | Which DSH profile providers `--write-managed-config` may rewrite, comma-separated. **Unset = rewrite none** (this tool ships no provider names). Providers not listed are left byte-for-byte untouched, so a deliberately direct provider is never pulled back through the gateway |
+| `LLMVETO_CANARY_ROUTES` | Extra route keys (`client/provider`, comma-separated) that get canary injection. Needed when a provider has its own route instead of a shared one (e.g. DSH per-provider `/dsh/<id>`). Unset = only the built-in routes |
 
 ## Development environment
 

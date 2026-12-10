@@ -133,7 +133,7 @@ function metaProbe(): { spec: CheckerSpec; seen: { injectedKey: boolean; injecte
   return { spec, seen };
 }
 
-async function boot(opts: { extra?: readonly CheckerSpec[] } = {}): Promise<{ g: NonNullable<typeof gw>; evidencePath: string; registryPath: string }> {
+async function boot(opts: { extra?: readonly CheckerSpec[]; canaryRoutes?: readonly string[] } = {}): Promise<{ g: NonNullable<typeof gw>; evidencePath: string; registryPath: string }> {
   const registryPath = join(dir, "registry-" + Math.random().toString(36).slice(2) + ".json");
   const evidencePath = join(dir, "ev-" + Math.random().toString(36).slice(2) + ".jsonl");
   gw = await startGateway({
@@ -142,6 +142,7 @@ async function boot(opts: { extra?: readonly CheckerSpec[] } = {}): Promise<{ g:
       evidenceWriter: new EvidenceWriter(evidencePath),
       canaryRegistryPath: registryPath,
       ...(opts.extra !== undefined && opts.extra.length > 0 ? { extraCheckers: opts.extra } : {}),
+      ...(opts.canaryRoutes === undefined ? {} : { canaryRoutes: opts.canaryRoutes }),
     },
   });
   return { g: gw, evidencePath, registryPath };
@@ -205,6 +206,54 @@ describe("SL-07 integration ①: 判定域与 AC-V2a-07 经网关（D-04 sha 语
     expect(mock.requests[0]!.body).toBe(JSON.stringify({ model: "m", messages: [{ role: "user", content: "hello dsh" + canary }] }));
     expect(probe.seen[0]!.injected).toBe(true);
     expect(probe.seen[0]!.candidates).toEqual([]); // 快照排除请求方自身
+  });
+
+  // 2026-12-10：dsh adapter 给每个 provider 各写一条 `<gw>/dsh/<providerId>`，所以一个 provider
+  // 走的是独立路由键，不是共用的 cliproxy。哪个路由要注入**由用户声明**（canaryRoutes）——
+  // 实现里不能内置任何 provider 名，否则对其他部署就是"静默不注入"。
+  it("用户声明的 dsh 路由获得注入（名字由调用方给，不是内置）", async () => {
+    mock = await startMockUpstream({ transport: "non-stream", body: okResponse() });
+    const probe = metaProbe();
+    const { g, registryPath } = await boot({ extra: [probe.spec], canaryRoutes: ["dsh/some-relay"] });
+    const r = await postJson(g, "/dsh/some-relay/v1/chat/completions", chatBody("hello relay"), {
+      [SESSION_HEADER]: "dsh-relay-1",
+    });
+    expect(r.status).toBe(200);
+    const canary = registryRead(registryPath).entries["dsh-relay-1"]!.canary;
+    expect(canary).toHaveLength(27);
+    expect(mock.requests[0]!.body).toBe(
+      JSON.stringify({ model: "m", messages: [{ role: "user", content: "hello relay" + canary }] }),
+    );
+    expect(probe.seen[0]!.injected).toBe(true);
+  });
+
+  it("**未声明的同一路由就不注入**——证明名字确实来自用户输入而非内置", async () => {
+    // 与上一条只差 canaryRoutes：若实现里写死了某个名字，这两条会同时绿或同时红。
+    mock = await startMockUpstream({ transport: "non-stream", body: okResponse() });
+    const probe = metaProbe();
+    const { g } = await boot({ extra: [probe.spec] });
+    const original = chatBody("hello relay");
+    const r = await postJson(g, "/dsh/some-relay/v1/chat/completions", original, { [SESSION_HEADER]: "dsh-relay-2" });
+    expect(r.status).toBe(200);
+    expect(mock.requests[0]!.body).toBe(original);
+    expect(probe.seen[0]!.injectedKey).toBe(false);
+  });
+
+  // 反向对照：判定域是封闭枚举，不能因为支持了用户声明就把"任意 dsh 子路径"都拉进来。
+  // 一个不认识的 provider 路由必须保持"域外"——不注入、不产生 canary 元数据。
+  it("未登记的可疑路由仍在域外：不注入，且与 inject_skipped 区分（零计数）", async () => {
+    mock = await startMockUpstream({ transport: "non-stream", body: okResponse() });
+    const probe = metaProbe();
+    const { g, registryPath } = await boot({ extra: [probe.spec] });
+    const original = chatBody("hello stranger");
+    const r = await postJson(g, "/dsh/unlisted/v1/chat/completions", original, { [SESSION_HEADER]: "dsh-other-1" });
+    expect(r.status).toBe(200);
+    expect(mock.requests[0]!.body).toBe(original); // 逐字节未改
+    expect(probe.seen[0]!.injectedKey).toBe(false); // 域外 = 连 canary 字段都不带
+    // 域外不分配 canary → registry 文件根本不会被创建（不是"创建了但为空"）。
+    // 断言后者会掩盖"分配了却查不到"这种真实缺陷，所以这里断的是文件不存在。
+    expect(existsSync(registryPath)).toBe(false);
+    expect(await metricsOf(g)).toMatchObject({ canary_injected: 0, inject_skipped: 0 });
   });
 
   it("AC-V2a-07 经网关（分支 1）：注入后体上链且上游实收；sha/bytes=注入后体；B'=B[0..k]+canary+B[k..]", async () => {

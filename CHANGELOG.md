@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
-## [0.17.4] - 2026-12-10
+## [0.17.5] - 2026-12-10
 
 ### Fixed
 

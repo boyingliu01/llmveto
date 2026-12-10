@@ -83,7 +83,7 @@ Windows 侧 `evidence.jsonl` 已有 **1676 条**记录。直接让 WSL 新建 st
 
 ## 5. 遗留问题（需要后续决策）
 
-### 5.1 `doctor.config-drift` 报 6 项 —— **属设计性漂移，非故障**
+### 5.1 ~~`doctor.config-drift` 报 6 项~~ —— 2026-12-10 已解决（见下方决策记录）
 
 `MANAGED_CONFIG_IDS` 是**封闭枚举**，固定检查 `openai` / `anthropic` / `mock` 三个 provider。
 
@@ -91,6 +91,23 @@ Windows 侧 `evidence.jsonl` 已有 **1676 条**记录。直接让 WSL 新建 st
 - 因此 doctor 对这 3 个不存在的 provider 报 drift，对 `OPENCODE_MODELS_URL` 和 delphi endpoint 也报 drift（delphi 配置文件不存在）。
 
 `--write-managed-config` 会把枚举内 provider 写向网关并通过 drift 检查，**但不会改动 `whalecloud`**。
+
+> **2026-12-10 已决策并落地 —— 本条不再遗留。**
+>
+> 决策：**枚举决定我们写什么，配置决定我们报什么。**
+> 枚举仍固定为 openai / anthropic / mock（那是 `--write-managed-config` 会写的集合，
+> 不能凭配置文件膨胀，否则会把用户的任意 provider 拉过闸）；但漂移检测只对
+> **真的出现在配置里**的受管项负责。不存在的 provider 没有 baseURL 可言，
+> 报它"漂移"是错的。
+>
+> `OPENCODE_MODELS_URL` 是例外，它当时**真的没配**，属于真实缺口而非假阳性：
+> 网关的 `GET /opencode/models` 因未设 `LLMVETO_MODELS_SNAPSHOT` 而返回 404，
+> 即使设了 URL 也指向一个 404。修法是补全两端，不是放宽检查：
+>   1. `~/.config/llmveto/env` 增加 `LLMVETO_MODELS_SNAPSHOT=~/.llmveto/models-snapshot.json`；
+>   2. `~/.config/opencode/opencode.json` 的 `env.OPENCODE_MODELS_URL` 设为 `<gw>/opencode/models`。
+>
+> 结果：`doctor` 全 PASS，`drift entries: none`。此前那种"6 项永久红"的状态，
+> 恰恰是本项目反复要避免的形态——一个永远红的检查等于没有检查。
 
 ### 5.2 ~~实际在用的 provider 未过闸~~ → **2026-11-23 已修复**
 

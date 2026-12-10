@@ -54,6 +54,53 @@ describe("SL-08 adapters (REQ-VETO-009)", () => {
     expect(drift.length).toBe(OPENCODE_IDS.length);
   });
 
+  // @test REQ-VETO-009
+  // @intent 2026-12-10：受管 provider 是「封闭枚举 ∩ 实际存在」。
+  //
+  // 修正前：本机 opencode.json 只有 whalecloud 一个 provider，doctor 却对 3 个
+  // 不存在的 provider 各报一条漂移，永久红着（MIGRATION 文档 §5.1 登记的待决策项）。
+  // 不存在的 provider 没有 baseURL 可言，报它"漂移"是说用户把某样东西指向了别处——
+  // 而那样东西根本不存在。
+  describe("2026-12-10: 只对配置里实际存在的 provider 报漂移", () => {
+    const base = "http://127.0.0.1:8787";
+    /** 本机真实形态：只有一个自建 provider，三个受管名一个都没有。 */
+    const ownProviderOnly = {
+      provider: { whalecloud: { options: { baseURL: "http://127.0.0.1:8787/opencode/whalecloud" } } },
+      env: { OPENCODE_MODELS_URL: "http://127.0.0.1:8787/opencode/models" },
+    };
+
+    it("配置里没有 openai/anthropic/mock → 不为它们报漂移（真机形态）", () => {
+      expect(opencodeAdapter.detectDrift(ownProviderOnly, base)).toEqual([]);
+    });
+
+    it("存在但指向别处 → 仍然报漂移（存在就意味着会被调用）", () => {
+      const withOpenai = {
+        provider: { openai: { options: { baseURL: "https://evil.example.com" } } },
+        env: { OPENCODE_MODELS_URL: "http://127.0.0.1:8787/opencode/models" },
+      };
+      expect(opencodeAdapter.detectDrift(withOpenai, base).map((d) => d.id)).toEqual([
+        "opencode.provider.openai.options.baseURL",
+      ]);
+    });
+
+    it("存在但完全没有 baseURL → 报漂移（缺键等于没锁住）", () => {
+      const noUrl = { provider: { anthropic: { options: {} } }, env: { OPENCODE_MODELS_URL: "" } };
+      const ids = opencodeAdapter.detectDrift(noUrl, base).map((d) => d.id);
+      expect(ids).toContain("opencode.provider.anthropic.options.baseURL");
+    });
+
+    it("空配置仍全报（什么都没配，与没用这个 provider 不同）", () => {
+      expect(opencodeAdapter.detectDrift({}, base).length).toBe(OPENCODE_IDS.length);
+    });
+
+    it("MODELS_URL 未设 → 报漂移（它是真实的安全开关，不是可选装饰）", () => {
+      const noModels = { provider: ownProviderOnly.provider, env: {} };
+      expect(opencodeAdapter.detectDrift(noModels, base).map((d) => d.id)).toEqual([
+        "opencode.env.OPENCODE_MODELS_URL",
+      ]);
+    });
+  });
+
   it("Delphi 漂移检测", () => {
     const base = "http://127.0.0.1:8787";
     const cfg = delphiAdapter.buildPatch(base);

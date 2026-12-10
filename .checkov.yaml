@@ -23,5 +23,27 @@
 # 注意：`--config-file` 不是 Gate 7 的调用参数；checkov 默认读取工作目录下的
 # `.checkov.yaml`，因此本文件对门禁生效。已验证：加此文件后该文件的 FAILED 数 1 → 0。
 
+
+# ── 第二组豁免（2026-12-10）──────────────────────────────────────────────
+#
+# 被豁免的规则：CKV_SECRET_2（AWS Access Key）
+# 命中位置：tests/fixtures/threats/T1b/secrets.yaml:19-20
+#
+# 为什么接受：
+#   该文件是 **T1b（凭据窃取）的检测夹具**。它必须含有"看起来像 AWS key"的样本，
+#   否则 `egress-secret-scan` 的 `aws-akia` 规则就没有可断言的正例。
+#   文件里的值是 `AKIA` 前缀后跟 20 个连续 X 的占位符，
+#   不是任何真实账号的密钥（AWS key 的字符集不允许这种取值被签发）。
+#
+# 为什么用 skip-check 而不是排除整个目录：
+#   排除目录会让将来放进 fixtures 的**真实**凭据漏检。只豁免这一条规则，
+#   其它 IaC 检查对这些夹具仍然生效。
+#
+# 若将来该夹具改用了真实密钥（哪怕已作废），必须删除本条豁免——
+# 那种情况下 checkov 报的是真事。
+#
+# 注意：这与仓库自身的 `.secrets.baseline`（detect-secrets）是两套独立机制，
+# 后者已登记过同一批文档示例值，两者不互相替代。
 skip-check:
   - CKV_GHA_7
+  - CKV_SECRET_2

@@ -1,6 +1,6 @@
 {
   "name": "llmveto",
-  "version": "0.17.3",
+  "version": "0.17.4",
   "description": "Local security gateway that vetoes malicious LLM relay traffic — deterministic verification, fail-closed blocking, tamper-evident audit trail.",
   "type": "module",
   "license": "MIT",
@@ -35,7 +35,7 @@
   ],
   "scripts": {
     "llmveto": "bun run src/cli/index.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/fix-bin-permissions.mjs",
     "start": "bun run src/cli/index.ts start",
     "stop": "bun run src/cli/index.ts stop",
     "status": "bun run src/cli/index.ts status",

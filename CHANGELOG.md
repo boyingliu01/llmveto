@@ -4,6 +4,54 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.4] - 2026-12-10
+
+### Fixed
+
+**`doctor` reported drift for providers that do not exist.** The OpenCode adapter's managed
+enum lists `openai` / `anthropic` / `mock`, and drift detection compared all three against the
+configured `baseURL`. On a machine whose `opencode.json` has only its own provider, that meant
+three permanent failures for things the user had never configured — plus one for a models URL
+that genuinely was unset, so the real signal was buried in noise.
+
+The distinction that was missing: **the enum decides what this tool writes; the configuration
+decides what it reports.** `--write-managed-config` must keep writing the fixed three (letting
+the enum grow with the user's file would pull arbitrary providers through the gateway), but a
+provider that is absent has no `baseURL` to be wrong. Drift is now reported only for managed
+providers that actually appear in the config; an empty config still reports everything, because
+"nothing configured" is a different statement from "this provider is not in use".
+
+`OPENCODE_MODELS_URL` was not a false positive and was fixed on both ends instead of by relaxing
+the check: the gateway's `GET /opencode/models` returned 404 because `LLMVETO_MODELS_SNAPSHOT`
+was unset, so setting the URL alone would have pointed OpenCode at a 404. The snapshot is now
+configured and the endpoint serves the model catalog locally — the P1 mitigation the setting
+exists for.
+
+`doctor` is now all PASS with `drift entries: none`. A check that is permanently red is a check
+nobody reads; this repository has already paid for that lesson twice (the G3 bench that measured
+nothing, Gate 8 reporting "0 clones" over zero files).
+
+## [0.17.4] - 2026-12-10
+
+### Fixed
+
+**The published CLI was not executable.** `tsc` writes `dist/cli/index.js` with mode 0644 — it does
+not read the source file's permission bits. `package.json` points `bin` at that file, and after a
+global install `~/.npm-global/bin/llmveto` is a **symlink to it**, not an npm-generated shim, so
+running it depends on the target's own executable bit. Every `npm i -g llmveto` produced a CLI that
+answers `Permission denied`.
+
+Discovered while switching the gateway from the development checkout to an installed copy. The
+symptom is worth recording because of what it hides: the daemon keeps working — systemd launches it
+as `node <path>`, never through the shell — so the gateway is healthy while the command used to
+confirm the deployment is the broken thing. "Is it deployed?" could not be answered.
+
+Fixed at the build end (`build` now runs `scripts/fix-bin-permissions.mjs`) rather than by
+`chmod` on each machine, because the cause recurs on every build. The script is a no-op on Windows,
+where there are no POSIX permission bits and npm writes a `.cmd` shim instead.
+
+The tarball now carries `-rwxr-xr-x`; verified with `npm pack` + `tar -tzvf`.
+
 ## [0.17.3] - 2026-12-10
 
 ### Removed

@@ -4,6 +4,38 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.8] - 2026-12-11
+
+### Fixed
+
+**A streamed canary could be split so that detection never saw it.** `canary-return-scan` judged
+`(previous_tail + chunk).slice(-4096)`. The frame boundary is chosen by the upstream, so an attacker
+who cannot alter the canary's bytes can still choose which frames they fall into. Put the canary's
+first half at the end of one frame, its second half at the start of the next, and append a long
+filler after it — the first half gets pushed out of the window and the halves never meet.
+**Measured on the old code: clean.** A real bypass.
+
+The window never matched its purpose. Matching needs to cover exactly one boundary; the canary is
+27 characters, so a 26-character overlap suffices for *any* split, no matter how much filler
+surrounds it. A 4096-unit window is both too small (filler above 4096 defeats it) and far larger
+than needed.
+
+Now the stream keeps a fixed 26-character overlap and judges `overlap + whole chunk`. Window state
+is a constant 43 bytes rather than up to 4096 units; per-frame cost measured at 0.005 ms (512 B and
+4 KB frames) and 0.046 ms (64 KB frames).
+
+**A canary with filler between its halves is still not reported**, and correctly so — those bytes
+are no longer the canary. Reporting that would create false positives and buy an attacker nothing.
+
+**The issue's own reproduction was wrong, and that is worth saying.** It proposed
+`["llmveto-canary", filler + "-abc123def456"]`, which breaks the canary in the middle — that case
+*must not* fire. The failure needed the continuation at the **start** of the next frame with the
+filler after it. The conclusion was right, the example was not. The regression test pins the real
+shape, and a separate case keeps the broken shape clean.
+
+`dangerous-command-scan` keeps its 4096-unit tail. It matches regexes over prose, where a bounded
+window is the intended cost bound and there is no fixed-length needle to push out.
+
 ## [0.17.7] - 2026-12-11
 
 ### Added

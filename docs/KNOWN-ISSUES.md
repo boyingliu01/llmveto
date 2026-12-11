@@ -812,6 +812,38 @@ gateway afterwards to begin a fresh chain. `doctor` shows a WARN (never FAIL) on
 - **Compressed archives are not read by `verify` directly.** Gunzip first. Supporting `.gz` in
   `verify` is a separate change; it was not bundled here.
 
+### T1a stream scanning: the tail window could be pushed out (fixed 2026-12-11)
+
+`canary-return-scan`'s streaming path judged `(previous_tail + chunk).slice(-4096)`. The frame
+boundary is chosen by the upstream, so an attacker who cannot change the canary's bytes can still
+choose which frames they land in. If a canary starts at the end of one frame and continues at the
+start of the next, a long filler at the *end of the second frame* pushes the first half out of the
+4096-unit window and the two halves never meet. **Measured on the old implementation: clean. This
+is a real bypass, not a theoretical bound.**
+
+The window size never matched its purpose. Matching needs to cover exactly one boundary, and the
+canary is 27 characters, so keeping 26 is sufficient for **any** split regardless of how much filler
+surrounds it — a bounded window of 4096 is simultaneously too small (filler > 4096 defeats it) and
+unnecessarily large.
+
+The streaming path now keeps a fixed 26-character overlap and judges `overlap + full chunk`. Window
+state is constant at 43 bytes instead of up to 4096 units. Measured per-frame cost: 0.005 ms at
+512 B and 4 KB frames, 0.046 ms at 64 KB.
+
+**What is deliberately not detected**: a canary with filler inserted *between* its halves. That is
+not a miss — the bytes are no longer the canary. Treating it as a hit would manufacture false
+positives, and interrupting a canary gains an attacker nothing (they can simply not send it).
+
+**A correction worth recording**: the original issue reproduced the bypass as
+`["llmveto-canary", filler + "-abc123def456"]`, which breaks the canary in the middle and therefore
+*should not* fire. The actual failure needs the continuation at the start of the next frame with the
+filler after it. The report's conclusion was right and its example was wrong; the regression test
+pins the real shape, and a separate case asserts the broken-canary shape stays clean.
+
+`dangerous-command-scan` still uses a 4096-unit tail window. That checker matches regexes over
+prose, where a bounded window is the intended cost bound and there is no fixed-length needle whose
+split could be pushed out — the reasoning above does not transfer to it.
+
 ## Release Tooling Limitations
 
 ### The global install is a symlink into the source tree

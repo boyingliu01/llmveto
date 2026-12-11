@@ -62,8 +62,7 @@ export const BLOCKING_RULE_IDS: ReadonlySet<string> = Object.freeze(new Set([CRO
 /** 归并重投影标记（与 gateway 侧 REPROJECTION_META_KEY 同字面量；checker 不得 import gateway，见架构边界）。 */
 const REPROJECTION_META_KEY = "llmveto_reprojected";
 
-/** 流式累积尾部（UTF-16 码元）：canary 27 字符，尾部远大于它；与响应总长无关。 */
-export const STREAM_TAIL_CHARS = 4096;
+// 跨帧重叠长度的定义见下方（依赖 canary 格式常量）。
 
 function readStringArray(meta: Readonly<Record<string, unknown>>, key: string): readonly string[] {
   const v = meta[key];
@@ -128,6 +127,19 @@ function hitFinding(origin: string | undefined): Finding {
 export const SELF_CANARY_PREFIX = "llmveto-canary-";
 /** 熵长度（AC-V2a-07：15 字符前缀 + 12 hex = 27）。 */
 export const SELF_CANARY_ENTROPY_LENGTH = 12;
+
+/**
+ * 跨帧重叠长度（UTF-16 码元）= canary 长度 − 1。
+ *
+ * 旧实现保留 4096 码元的"有界尾部"。那个数字与它要达成的目标不匹配：帧边界由上游
+ * 控制，攻击者无法改变 canary 的内容，但**能决定它被切在哪些帧里**。把 canary 切成
+ * 两半、中间插入超过 4096 字符的填充，两半就不在同一个窗口相遇——检测静默漏检
+ * （2026-12-11，issue #4）。
+ *
+ * 匹配只需要覆盖**一个待匹配边界**：canary 定长 27，保留 26 个字符的重叠就足以接上
+ * 任意切分，无论中间隔了多长的填充。重叠比窗口小得多，且成本与内容长度无关。
+ */
+export const STREAM_OVERLAP_CHARS = SELF_CANARY_PREFIX.length + SELF_CANARY_ENTROPY_LENGTH - 1;
 
 /**
  * canary 格式的**单一真相源**：前缀与熵长。
@@ -228,15 +240,20 @@ export const checkCanaryReturnScanStream: StreamChecker = (
   // 归并文本正是工具参数的重投影，跳过它等于让攻击者把 canary 塞进工具参数。
   const reprojected = chunk.meta[REPROJECTION_META_KEY] === true;
   const prev = typeof window.extra?.[ACC_KEY] === "string" ? (window.extra[ACC_KEY] as string) : "";
-  // 判定用的尾部：重投影**同样**接在前文之后。若只用 chunk.text，跨"普通帧 → 重投影帧"
-  // 边界的串会漏检（2026-12-02 Delphi 第二/三席指出，已实测复现）。
-  const acc = (prev + chunk.text).slice(-STREAM_TAIL_CHARS);
+  // 判定文本 = 上一帧末尾的重叠 + 本帧全文。**不是**有界尾部：取本帧全文才能让
+  // canary 完整落在帧内时被看到，同时 26 字符的重叠让"被切开的 canary"接上——
+  // 两者合起来做到"任意切分都命中"，且与填充长度无关。
+  //
+  // 重投影**同样**接在前文之后：只取 chunk.text 会让跨"普通帧 → 重投影帧"的串漏检
+  // （2026-12-02 Delphi 第二/三席指出，已实测复现）。
+  const acc = prev + chunk.text;
   const next: ScanWindow = reprojected
     ? window // 重投影窗口零推进：它不产生新的消费，只做判定
     : {
       pendingBytes: window.pendingBytes, // 由网关侧维护；checker 透传
       cursor: window.cursor + chunk.text.length,
-      extra: { ...window.extra, [ACC_KEY]: acc },
+      // 存留的只是重叠部分：窗口大小恒定 26，与帧内容长度无关。
+      extra: { ...window.extra, [ACC_KEY]: acc.slice(-STREAM_OVERLAP_CHARS) },
     };
   const candidates = readStringArray(chunk.meta, "canary_candidates");
   const selfEntropy = selfEntropyOf(chunk.meta);

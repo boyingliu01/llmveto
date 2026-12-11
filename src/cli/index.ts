@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { type VerifyResult, verifyEvidenceFile } from "../evidence/verify.ts";
+import { verifyMessage } from "./verify-message.ts";
 import { aggregateEvidence } from "../evidence/aggregate.ts";
 import { archiveEvidence, evidenceFileBytes, evidenceRotateWarning } from "../evidence/archive.ts";
 import { delphiAdapter } from "../adapters/delphi.ts";
@@ -25,7 +26,8 @@ import { doctorFingerprintCheck, trustReport } from "../fingerprint/trust.ts";
 import { Patrol, patrolEnabledFromEnv } from "../fingerprint/patrol.ts";
 import { ProbeScheduler } from "../fingerprint/scheduler.ts";
 import { loadPolicyConfig, renewPolicyRisk } from "../policy/config.ts";
-import { type CoverageEntry, type EvidenceSample, computeCoverage } from "../audit/coverage.ts";
+import { type CoverageEntry, computeCoverage } from "../audit/coverage.ts";
+import { readEvidenceSamples } from "./evidence-samples.ts";
 import { loadWatchList } from "../audit/watch-list.ts";
 import { ensureCa } from "../tls/ca.ts";
 import { probeTlsState } from "../tls/state.ts";
@@ -127,26 +129,48 @@ async function cmdStartSpawn(ctx: CliCtx, env: Readonly<Record<string, string | 
   const dir = stateDir(ctx);
   try {
     mkdirSync(dir, { recursive: true });
-    const script = process.argv[1];
-    if (!script) return { exitCode: 1, stdout: "", stderr: "start: cannot resolve CLI entry path (process.argv[1])\n" };
     // 已在运行 → 幂等返回，不派生第二个必然因端口占用而失败的 daemon。
     const already = alreadyRunning(ctx, dir);
     if (already !== null) return already;
     // 陈旧状态清理：上次异常退出遗留的 pid/url 文件会让下面的握手读到旧地址（假成功）。
     clearStateFiles(ctx);
-    const child = spawnDetachedDaemon(script, dir, env);
-    const pid = child.pid;
-    if (!pid) return { exitCode: 1, stdout: "", stderr: "start: failed to spawn daemon process\n" };
-    const url = await waitForDaemonUrl(ctx, child, pid);
-    if (url === null) {
-      clearStateFiles(ctx);
-      return { exitCode: 1, stdout: "", stderr: "start: daemon exited before listening (port busy or misconfig?); see LLMVETO_* env\n" };
+    const spawned = await spawnAndAwait(ctx, dir, env);
+    if (spawned.kind === "ok") {
+      return { exitCode: 0, stdout: `gateway started in background (pid=${spawned.pid}) at ${spawned.url}\nstate dir: ${dir}\n`, stderr: "" };
     }
-    return { exitCode: 0, stdout: `gateway started in background (pid=${pid}) at ${url}\nstate dir: ${dir}\n`, stderr: "" };
+    clearStateFiles(ctx);
+    return { exitCode: 1, stdout: "", stderr: spawned.message };
   } catch (err) {
     clearStateFiles(ctx);
     return { exitCode: 1, stdout: "", stderr: `start: failed to launch daemon: ${err instanceof Error ? err.message : String(err)}\n` };
   }
+}
+
+type SpawnOutcome =
+  | { readonly kind: "ok"; readonly pid: number; readonly url: string }
+  | { readonly kind: "error"; readonly message: string };
+
+/**
+ * 派生 daemon 并等它报出 url。
+ *
+ * 三步都可能失败（找不到入口、spawn 失败、握手超时），各自给**不同**的消息——
+ * "起不来"是一个笼统结论，用户需要知道是哪一步。
+ */
+async function spawnAndAwait(
+  ctx: CliCtx,
+  dir: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<SpawnOutcome> {
+  const script = process.argv[1];
+  if (!script) return { kind: "error", message: "start: cannot resolve CLI entry path (process.argv[1])\n" };
+  const child = spawnDetachedDaemon(script, dir, env);
+  const pid = child.pid;
+  if (!pid) return { kind: "error", message: "start: failed to spawn daemon process\n" };
+  const url = await waitForDaemonUrl(ctx, child, pid);
+  if (url === null) {
+    return { kind: "error", message: "start: daemon exited before listening (port busy or misconfig?); see LLMVETO_* env\n" };
+  }
+  return { kind: "ok", pid, url };
 }
 
 /** 已在运行 → 幂等成功结果（陈旧 url 文件读不到时以 unknown 呈现）；未运行 → null。 */
@@ -211,16 +235,25 @@ async function waitForDaemonUrl(ctx: CliCtx, child: ChildProcess, pid: number): 
  * @returns 解析结果；失败时返回错误消息（调用方转成 exitCode 1）
  */
 function parseUpstreams(raw: string | undefined): { readonly upstreams?: Record<string, string> } | { readonly error: string } {
-  if (raw === undefined || raw === "") return {};
+  if (!isPresent(raw)) return {};
   try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("must be a JSON object");
-    }
-    return { upstreams: parsed as Record<string, string> };
+    return { upstreams: asUpstreamTable(JSON.parse(raw)) };
   } catch (e) {
     return { error: (e as Error).message };
   }
+}
+
+/** 类型守卫：非空字符串（让 `JSON.parse` 拿到确定的 string）。 */
+function isPresent(raw: string | undefined): raw is string {
+  return raw !== undefined && raw !== "";
+}
+
+/** 路由表必须是纯对象；数组与标量都不接受（它们无法表达 `client/provider` 键）。 */
+function asUpstreamTable(parsed: unknown): Record<string, string> {
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("must be a JSON object");
+  }
+  return parsed as Record<string, string>;
 }
 
 /**
@@ -289,6 +322,52 @@ function ensureStateDir(dir: string): void {
   }
 }
 
+/** 监听端口：`LLMVETO_PORT` 未设时用默认值。 */
+function portOf(env: Readonly<Record<string, string | undefined>>): number {
+  return env.LLMVETO_PORT === undefined ? DEFAULT_GATEWAY_PORT : Number(env.LLMVETO_PORT);
+}
+
+/**
+ * 从环境组装网关配置。
+ *
+ * 抽成函数而不是内联展开：这里的每个 `...(cond ? {k} : {})` 都是一个可选位，
+ * 平铺在启动流程里会让"哪些配置项存在、各自缺省是什么"淹没在启动步骤中。
+ */
+function buildGatewayConfig(
+  ctx: CliCtx,
+  env: Readonly<Record<string, string | undefined>>,
+  dir: string,
+  parsed: { readonly upstreams?: Record<string, string> },
+): Parameters<typeof startGateway>[0]["config"] {
+  return {
+    upstreamBaseUrl: env.LLMVETO_UPSTREAM_BASE_URL ?? "",
+    evidenceWriter: new EvidenceWriter(evidenceFile(ctx)),
+    // D-02：registry 与 gateway.pid 同级；缺省此路径 = canary 域整体关闭（rotate 503 / 不注入）。
+    canaryRegistryPath: join(dir, "canary-registry.json"),
+    ...optionalPolicy(),
+    ...optionalUpstreams(parsed.upstreams),
+    ...optionalModelsSnapshot(env.LLMVETO_MODELS_SNAPSHOT),
+    // 2026-12-10：用户自己声明哪些路由要注入金丝雀（逗号分隔的 `client/provider`）。
+    // 不能把具体 provider 名写进 core.ts 的常量——那是随软件分发的，而 provider 名是
+    // 部署相关的；写死会让其他用户的 provider 静默不注入。
+    ...canaryRoutesFrom(env),
+  };
+}
+
+/** 策略降级状态进 evidence：让每次命中都看得见，不只在 doctor 里。 */
+function optionalPolicy(): { degradedPolicy?: readonly string[]; acceptedRules?: readonly string[] } {
+  const pol = loadPolicyConfig(globalPolicyPath());
+  return pol.degraded.length === 0 ? {} : { degradedPolicy: pol.degraded, acceptedRules: pol.acceptedRisks };
+}
+
+function optionalUpstreams(upstreams: Record<string, string> | undefined): { upstreams?: Record<string, string> } {
+  return upstreams === undefined ? {} : { upstreams };
+}
+
+function optionalModelsSnapshot(path: string | undefined): { modelsSnapshotPath?: string } {
+  return path === undefined ? {} : { modelsSnapshotPath: path };
+}
+
 async function cmdStartDaemon(ctx: CliCtx, env: Readonly<Record<string, string | undefined>>): Promise<CliResult> {
   const dir = stateDir(ctx);
   ensureStateDir(dir);
@@ -296,27 +375,7 @@ async function cmdStartDaemon(ctx: CliCtx, env: Readonly<Record<string, string |
   if ("error" in parsed) {
     return { exitCode: 1, stdout: "", stderr: `invalid LLMVETO_UPSTREAMS: ${parsed.error}\n` };
   }
-  const port = env.LLMVETO_PORT !== undefined ? Number(env.LLMVETO_PORT) : DEFAULT_GATEWAY_PORT;
-  const gw = await startGateway({
-    port,
-    config: {
-      upstreamBaseUrl: env.LLMVETO_UPSTREAM_BASE_URL ?? "",
-      evidenceWriter: new EvidenceWriter(evidenceFile(ctx)),
-      // D-02：registry 与 gateway.pid 同级；缺省此路径 = canary 域整体关闭（rotate 503 / 不注入）。
-      canaryRegistryPath: join(dir, "canary-registry.json"),
-      // 策略降级状态进 evidence：让每次命中都看得见，不只在 doctor 里
-      ...(() => {
-        const pol = loadPolicyConfig(globalPolicyPath());
-        return pol.degraded.length === 0 ? {} : { degradedPolicy: pol.degraded, acceptedRules: pol.acceptedRisks };
-      })(),
-      ...(parsed.upstreams === undefined ? {} : { upstreams: parsed.upstreams }),
-      ...(env.LLMVETO_MODELS_SNAPSHOT === undefined ? {} : { modelsSnapshotPath: env.LLMVETO_MODELS_SNAPSHOT }),
-      // 2026-12-10：用户自己声明哪些路由要注入金丝雀（逗号分隔的 `client/provider`）。
-      // 不能把具体 provider 名写进 core.ts 的常量——那是随软件分发的，而 provider 名是
-      // 部署相关的；写死会让其他用户的 provider 静默不注入。
-      ...canaryRoutesFrom(env),
-    },
-  });
+  const gw = await startGateway({ port: portOf(env), config: buildGatewayConfig(ctx, env, dir, parsed) });
   // pid/url 是后续 stop/status/doctor 定位网关的唯一线索：写不进去必须让 start 失败，
   // 否则网关在跑而 CLI 报"not running"，下一次 start 会再起一个。
   writeRuntimeHandle(ctx, gw.url);
@@ -372,17 +431,13 @@ async function cmdStop(ctx: CliCtx): Promise<CliResult> {
 }
 
 function cmdStatus(ctx: CliCtx): CliResult {
-  const pidPath = pidFile(ctx);
-  if (!existsSync(pidPath)) return { exitCode: 1, stdout: "not running\n", stderr: "" };
-  let pid: number;
-  let url: string;
-  try {
-    pid = Number(readFileSync(pidPath, "utf8").trim());
-    url = existsSync(urlFile(ctx)) ? readFileSync(urlFile(ctx), "utf8").trim() : "unknown";
-  } catch (err) {
+  const state = readRunState(ctx);
+  if (state.kind === "absent") return { exitCode: 1, stdout: "not running\n", stderr: "" };
+  if (state.kind === "unreadable") {
     // 与 readPid 同口径：状态文件不可读 = 拿不到可信状态，按"未运行"报并带出原因。
-    return { exitCode: 1, stdout: `not running (unreadable state: ${err instanceof Error ? err.message : String(err)})\n`, stderr: "" };
+    return { exitCode: 1, stdout: `not running (unreadable state: ${state.why})\n`, stderr: "" };
   }
+  const { pid, url } = state;
   // 守护化后 status 必须真实探活：pid 文件存在不代表进程存活（崩溃/被外部杀死会遗留僵尸文件）。
   if (!isAlive(pid)) return { exitCode: 1, stdout: `not running (stale pid file: ${pid})\n`, stderr: "" };
   return { exitCode: 0, stdout: `running pid=${pid} url=${url}\n`, stderr: "" };
@@ -605,10 +660,10 @@ function cmdTls(ctx: CliCtx, args: readonly string[]): CliResult {
   const dir = join(homedir(), ".llmveto", "tls");
   const r = ensureCa(dir);
   if (r.status === "openssl_missing") {
-    return { exitCode: 1, stdout: "", stderr: `需要 openssl：${r.detail ?? ""}\n` };
+    return { exitCode: 1, stdout: "", stderr: `需要 openssl：${orEmpty(r.detail)}\n` };
   }
   if (r.status !== "ok") {
-    return { exitCode: 1, stdout: "", stderr: `CA 生成失败：${r.status} ${r.detail ?? ""}\n` };
+    return { exitCode: 1, stdout: "", stderr: `CA 生成失败：${r.status} ${orEmpty(r.detail)}\n` };
   }
   return {
     exitCode: 0,
@@ -649,7 +704,7 @@ function auditNoDataResult(list: { readonly status: string; readonly error?: str
 
 /** 有清单时：对比 evidence 并输出三态报告。 */
 function auditReportResult(ctx: CliCtx, list: { readonly agents: readonly string[]; readonly windowDays: number }): CliResult {
-  const r = computeCoverage(list.agents, readEvidenceSamples(ctx), { now: Date.now(), windowDays: list.windowDays });
+  const r = computeCoverage(list.agents, readEvidenceSamples(evidenceFile(ctx)), { now: Date.now(), windowDays: list.windowDays });
   const lines = [`watched: ${list.agents.length} agents, window: ${list.windowDays} days`, ""];
   for (const e of r.entries) lines.push(formatCoverageLine(e));
   lines.push("", `known clients in evidence: ${r.knownClients.length === 0 ? "(none)" : r.knownClients.join(", ")}`);
@@ -665,23 +720,6 @@ function formatCoverageLine(e: CoverageEntry): string {
   if (e.state === "active") return `  active   ${pad}${e.count} requests, last ${e.lastSeen ?? "?"}`;
   if (e.state === "stale") return `  stale    ${pad}0 requests in window, last ${e.lastSeen ?? "?"}  (older than window)`;
   return `  missing  ${pad}0 requests — declared but never seen`;
-}
-
-/** 从 evidence 里读各记录的 client/ts 投影；文件不存在时为空。 */
-function readEvidenceSamples(ctx: CliCtx): EvidenceSample[] {
-  const path = evidenceFile(ctx);
-  if (!existsSync(path)) return [];
-  const out: EvidenceSample[] = [];
-  for (const line of readFileSync(path, "utf8").split("\n")) {
-    if (line.trim() === "") continue;
-    try {
-      const r = JSON.parse(line) as { client?: unknown; ts?: unknown };
-      if (typeof r.client === "string" && typeof r.ts === "string") out.push({ client: r.client, ts: r.ts });
-    } catch {
-      // 崩溃残留：跳过这一行，保留其余（与 evidence 读取的既有约定一致）
-    }
-  }
-  return out;
 }
 
 /**
@@ -819,6 +857,16 @@ function globalPolicyPath(): string {
   return process.env.LLMVETO_POLICY_JSON ?? join(homedir(), ".config", "llmveto", "policy.json");
 }
 
+/** ② 端口连通：对 gateway.url（或默认地址）做真实 TCP 探活。 */
+async function doctorPortReachable(baseUrl: string): Promise<DoctorCheck> {
+  const probe = await probeReachable(baseUrl);
+  return {
+    id: "doctor.port-reachable",
+    ok: probe,
+    message: probe ? `${baseUrl} reachable` : `${baseUrl} not reachable (gateway down?)`,
+  };
+}
+
 async function cmdDoctor(ctx: CliCtx, writeManaged: boolean): Promise<CliResult> {
   // AC-VETO-008-02 检查项封闭枚举：① 受管配置漂移 ② 端口连通 ③（可选）写托管 ④ evidence 链
   const env = ctx.env ?? process.env;
@@ -833,12 +881,7 @@ async function cmdDoctor(ctx: CliCtx, writeManaged: boolean): Promise<CliResult>
   checks.push(doctorConfigDrift(env, baseUrl, adapters));
   checks.push(...doctorCoverageChecks(env, baseUrl));
   // ② 端口连通：对 gateway.url（或默认地址）做真实 TCP 探活
-  const probe = await probeReachable(baseUrl);
-  checks.push({
-    id: "doctor.port-reachable",
-    ok: probe,
-    message: probe ? `${baseUrl} reachable` : `${baseUrl} not reachable (gateway down?)`,
-  });
+  checks.push(await doctorPortReachable(baseUrl));
   // ④ evidence 链 / ⑤ canary-registry / ⑥ coverage-counters（D-14：4→6）
   checks.push(doctorEvidenceChain(evidencePath));
   checks.push(checkCanaryRegistry(ctx));
@@ -860,23 +903,41 @@ async function cmdDoctor(ctx: CliCtx, writeManaged: boolean): Promise<CliResult>
 }
 
 /**
- * 各类 verify 失败的诊断措辞。
+ * 读 pid/url 状态文件。
  *
- * 表而不是 switch：五种失败各自给出**不同**的下一步提示（去建文件 / 去查权限 /
- * 去升级版本 / 去看具体 schema 错 / 去看断链位置），把它们并排放着才看得出
- * "我们是否对每种失败都说了有用的话"。
+ * 三态而不是"读不到就 null"：文件**不存在**（从没启动过）与**存在但读不出**
+ * （权限/损坏）需要不同的措辞——后者是异常状态，用户该知道。
  */
-type VerifyFailure = Extract<VerifyResult, { ok: false }>;
+type RunState =
+  | { readonly kind: "absent" }
+  | { readonly kind: "unreadable"; readonly why: string }
+  | { readonly kind: "ok"; readonly pid: number; readonly url: string };
 
-/** 按 kind 取出对应的诊断措辞（类型安全：每个 kind 只收到它自己的记录形状）。 */
-function verifyMessage(r: VerifyFailure): string {
-  switch (r.kind) {
-    case "no_file": return `no file: ${r.message}`;
-    case "io_error": return `unreadable: ${r.message}`;
-    case "unsupported_version": return `unsupported evidence_version: ${String(r.evidence_version)}`;
-    case "schema_violation": return `schema violation at seq=${r.seq}: ${r.errors.join("; ")}`;
-    case "chain_broken": return `first_bad_seq=${r.first_bad_seq} (${r.reason})`;
+function readRunState(ctx: CliCtx): RunState {
+  const pidPath = pidFile(ctx);
+  if (!existsSync(pidPath)) return { kind: "absent" };
+  try {
+    return { kind: "ok", pid: Number(readFileSync(pidPath, "utf8").trim()), url: readUrlOrUnknown(ctx) };
+  } catch (err) {
+    return { kind: "unreadable", why: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/** url 文件缺失时报 `unknown`：pid 可用而 url 缺失是可能的半写状态。 */
+function readUrlOrUnknown(ctx: CliCtx): string {
+  const p = urlFile(ctx);
+  if (!existsSync(p)) return "unknown";
+  try {
+    return readFileSync(p, "utf8").trim();
+  } catch {
+    // url 只是展示信息：读不出来不该让 status 报"未运行"。
+    return "unknown";
+  }
+}
+
+/** 可选的说明字段：缺席时用空串（拼进消息里，不让 `undefined` 漏到用户面前）。 */
+function orEmpty(v: string | undefined): string {
+  return v ?? "";
 }
 
 /** `-f <path>` 指定的证据文件；未给时用状态目录默认值。 */
@@ -976,28 +1037,45 @@ async function cmdCanaryRotate(ctx: CliCtx): Promise<CliResult> {
   const baseUrl = env.LLMVETO_GATEWAY_URL ?? "http://127.0.0.1:8787";
   const reachable = await probeReachable(baseUrl, 1000);
   if (reachable) {
-    try {
-      const resp = await fetch(`${baseUrl}/_llmveto/canary/rotate`, {
-        method: "POST",
-        signal: AbortSignal.timeout(ROTATE_REQUEST_TIMEOUT_MS), // 网关卡死时不无限挂起
-      });
-      if (!resp.ok) {
-        const body = await resp.text();
-        return { exitCode: 1, stdout: "", stderr: `rotate failed (${resp.status}): ${body}\n` };
-      }
-      const data = await resp.json() as { rotation_count: number; last_rotated_at: string };
-      return { exitCode: 0, stdout: `rotated online: rotation_count=${data.rotation_count} at=${data.last_rotated_at}\n`, stderr: "" };
-    } catch (e) {
-      return { exitCode: 1, stdout: "", stderr: `rotate online failed: ${(e as Error).message}\n` };
-    }
+    return await rotateOnline(baseUrl);
   }
-  // 离线路径：写零字节哨兵标记文件（同 SL-07 sentinelPathFor 定位）。
-  // 此处只登记待办，轮换发生在网关下次启动——不得宣称“已轮换”。
-  const sentinel = join(stateDir(ctx), "canary-rotate.request");
+  return rotateOffline(ctx);
+}
+
+/** 在线轮换：POST 控制通道，网关卡死时不无限挂起。 */
+async function rotateOnline(baseUrl: string): Promise<CliResult> {
+  try {
+    const resp = await fetch(`${baseUrl}/_llmveto/canary/rotate`, {
+      method: "POST",
+      signal: AbortSignal.timeout(ROTATE_REQUEST_TIMEOUT_MS),
+    });
+    if (!resp.ok) {
+      const body = await resp.text();
+      return { exitCode: 1, stdout: "", stderr: `rotate failed (${resp.status}): ${body}\n` };
+    }
+    const data = await resp.json() as { rotation_count: number; last_rotated_at: string };
+    return { exitCode: 0, stdout: `rotated online: rotation_count=${data.rotation_count} at=${data.last_rotated_at}\n`, stderr: "" };
+  } catch (e) {
+    return { exitCode: 1, stdout: "", stderr: `rotate online failed: ${(e as Error).message}\n` };
+  }
+}
+
+/**
+ * 离线路径：写零字节哨兵标记文件（同 SL-07 sentinelPathFor 定位）。
+ *
+ * 此处只登记待办，轮换发生在网关下次启动——不得宣称"已轮换"。
+ */
+function rotateOffline(ctx: CliCtx): CliResult {
   const dir = stateDir(ctx);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(sentinel, "", "utf8");
-  return { exitCode: 0, stdout: `rotate deferred (gateway unreachable at ${baseUrl}): sentinel written ${sentinel}; applies on next gateway start\n`, stderr: "" };
+  const sentinel = join(dir, "canary-rotate.request");
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(sentinel, "", "utf8");
+  } catch (err) {
+    // 哨兵写不进去 = 轮换没有被登记，必须明说而不是报成功。
+    return { exitCode: 1, stdout: "", stderr: `rotate deferred but sentinel write failed: ${err instanceof Error ? err.message : String(err)}\n` };
+  }
+  return { exitCode: 0, stdout: `rotate deferred (gateway unreachable): sentinel written ${sentinel}; applies on next gateway start\n`, stderr: "" };
 }
 
 /** v2a：CLI 注册 canary 控制通道（AC-V2a-08）；report 仍禁（AC-VETO-008-01 冻结）。 */

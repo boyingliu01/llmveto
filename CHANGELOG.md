@@ -4,6 +4,32 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.11] - 2026-12-11
+
+### Changed
+
+**`cli/index.ts` split, and 21 more functions under CCN 5** (106 → 85 remaining, measured by the
+brace-verified counter).
+
+The CLI file crossed the 1150-line limit while these helpers were being extracted, so two cohesive
+pieces moved out: `cli/evidence-samples.ts` (read disk → parse → project `client`/`ts`) and
+`cli/verify-message.ts` (the failure-wording table). Both were already self-contained; they were
+only in `index.ts` because that is where they were first written.
+
+**A behaviour detail worth naming**: `status` used to collapse two different situations into
+`not running` — the pid file being *absent* (never started) and being *unreadable or stale*. The
+refactor made the distinction explicit in `readRunState`, and the messages now differ: an absent file
+says `not running`, a stale one says `stale pid file: <pid>`, an unreadable one says
+`unreadable state: <reason>`. That is what "I started it and it says not running" needs in order to
+be self-diagnosable. Pinned by a new black-box test through the CLI.
+
+The refactors are extractions, not rewrites: `verifyMessage` became a typed lookup table (a missing
+`case` now fails to compile instead of returning `undefined`), `parseUpstreams` gained a type guard
+so `JSON.parse` receives a definite string, and the start-up path separates "which step failed"
+(entry path / spawn / handshake) into distinct messages.
+
+1367 tests pass.
+
 ## [0.17.10] - 2026-12-11
 
 ### Fixed

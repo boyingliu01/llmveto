@@ -844,6 +844,35 @@ pins the real shape, and a separate case asserts the broken-canary shape stays c
 prose, where a bounded window is the intended cost bound and there is no fixed-length needle whose
 split could be pushed out — the reasoning above does not transfer to it.
 
+### Gate 3 graded the wrong number, and the fix is a local patch (2026-12-11)
+
+`xp-gate check --all` reported **292** functions above CCN 5 with a maximum of 48. The repository's
+own brace-verified counter reported **106** with a maximum of 10. The gate was grading raw lizard
+CSV, whose TypeScript parser bills neighbouring functions' branches to the wrong function (#544) —
+the exact defect `scripts/ccn-report.cjs` exists to correct, and which produced the baseline.
+
+The decisive measurement: `findLastRecord` was refactored from CCN 10 down to 5 by extracting three
+single-purpose helpers. Raw lizard moved from **10 to 12**. Improving the code made the gate's
+number worse, so that number cannot be a refactoring target.
+
+| Function | raw lizard | brace-verified |
+|---|---|---|
+| `scanProviders` | 25 | ≤5 |
+| `resumeFromTail` | 10 | 2 |
+| `findLastRecord` (after refactor) | 12 | 5 |
+
+**What is done instead**: `scripts/patch-gate3-verifier.mjs` patches the installed
+`gates/gate-3.ts` so it asks `scripts/ccn-report.cjs` for per-function CCN and only falls back to
+raw lizard when that verifier is absent or fails. After the patch, `check --all` reports the real 94
+and the number moves in the right direction when code improves.
+
+**Operational note**: the patch lives in the global npm package and is **erased by
+`npm i -g @boyingliu01/xp-gate`**. Re-run the script after any upgrade — same handling as
+`patch-archlint-musl.mjs`. The script is idempotent and refuses to patch if the upstream structure
+has changed, so a silent mis-patch is not a failure mode.
+
+Upstream issue #936 tracks the real fix (wiring the verifier into the TS gate).
+
 ## Release Tooling Limitations
 
 ### The global install is a symlink into the source tree

@@ -4,6 +4,33 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.10] - 2026-12-11
+
+### Fixed
+
+**Gate 3 was grading a number that moves the wrong way.** `xp-gate check --all` reported 292
+functions above CCN 5 (max 48); the repository's brace-verified counter reported 106 (max 10). The
+gate had switched to raw lizard CSV in upstream's TypeScript rewrite (#936), and lizard's TS parser
+bills neighbouring functions' branches to the wrong function (#544) — the defect
+`scripts/ccn-report.cjs` was written to correct, and which produced the baseline.
+
+The measurement that settles it: `findLastRecord` was refactored from CCN 10 to 5 by extracting three
+focused helpers, and raw lizard went from **10 to 12**. Improving the code made the gate's number
+worse, so it cannot serve as a refactoring target.
+
+`scripts/patch-gate3-verifier.mjs` patches the installed gate to ask `scripts/ccn-report.cjs` for
+per-function CCN, falling back to raw lizard only when that verifier is missing or fails. After the
+patch `check --all` reports the real 94, and the count now decreases when complexity actually does.
+Verified both paths: this repository reports the verified number; a scratch repo without a verifier
+still gets the previous raw-lizard behaviour.
+
+The patch lives in the global package and is erased by an upgrade — re-run the script afterwards,
+same as `patch-archlint-musl.mjs`. It is idempotent and refuses to apply against a changed upstream
+structure rather than patching blindly.
+
+With the gate measuring correctly, "zero warnings" becomes achievable; the remaining 94 are real and
+are being worked through.
+
 ## [0.17.9] - 2026-12-11
 
 ### Changed

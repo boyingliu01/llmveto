@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.9] - 2026-12-11
+
+### Changed
+
+**Complexity: 12 functions brought under the limit, and a measurement problem found while doing it.**
+
+`evidence/writer.ts` and `gateway/scan-unit.ts` are now free of functions above CCN 5. The refactors
+are behaviour-preserving extractions — `findLastRecord`'s crash-tail detection, `markFlatResultSpans`'
+two index loops, `buildResponseScanUnit`'s meta assembly, and the tool-box accessors each became a
+named helper. 1364 tests pass.
+
+**The bigger finding: the two counters disagree, and one of them is wrong.**
+
+`xp-gate check --all` (raw lizard, after upstream's TypeScript rewrite #936) reports **292**
+functions above CCN 5, with a maximum of 48. The repository's own `scripts/ccn-report.cjs` — which
+re-derives each function's span from brace-balanced source precisely because the lizard TS parser
+mis-bills neighbouring functions (#544) — reports **106**, with a maximum of 10.
+
+Evidence that the raw numbers are inflated rather than the baseline being stale: of the 229
+functions with a baseline entry, **228** measure *higher* now than when recorded, by up to +27. A
+systematic one-directional drift of that size is a parser artefact, not 228 independent
+regressions. Concretely, `scanProviders` spans 30 lines with `nloc=6` and raw CCN 25; hand-counted
+branches are about 7.
+
+**Consequence, stated plainly**: fixing every function whose *real* CCN exceeds 5 will not make
+`check --all` report zero, because it grades functions that are already fine. The gate needs the
+verifier wired back in — that is upstream #936, not a code change here. Continuing to refactor
+against the inflated numbers would mean splitting correct code to satisfy a parser defect.
+
+Work on the real 106 continues; this release lands the first 12.
+
 ## [0.17.8] - 2026-12-11
 
 ### Fixed

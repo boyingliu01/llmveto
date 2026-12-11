@@ -123,9 +123,13 @@ function pushContentParts(content: unknown, out: string[]): void {
 
 /** 请求侧单条 message 投影：content + 工具调用载荷（助手历史里的 arguments 同为 T2a 载体）。 */
 function collectMessageParts(m: unknown, out: string[]): void {
-  if (!m || typeof m !== "object") return;
-  const mm = m as Record<string, unknown>;
-  if ("content" in mm) pushContentParts(mm.content, out);
+  if (!isRecord(m)) return;
+  if ("content" in m) pushContentParts(m.content, out);
+  collectMessageToolCalls(m, out);
+}
+
+/** message 盒子的两类工具载荷：现代 `tool_calls` 与 legacy `function_call`。 */
+function collectMessageToolCalls(mm: Record<string, unknown>, out: string[]): void {
   if (Array.isArray(mm.tool_calls)) for (const tc of mm.tool_calls) collectToolCallParts(tc, out);
   if (mm.function_call) collectToolCallParts(mm.function_call, out);
 }
@@ -144,8 +148,7 @@ function collectToolPayloads(b: Record<string, unknown>, out: string[], meta: Re
   const calls = Array.isArray(b.tool_calls) ? b.tool_calls : [];
   if (calls.length === 0 && legacy === undefined) return;
   meta.has_tool_call_payload = true;
-  for (const tc of calls) collectToolCallParts(tc, out);
-  if (legacy !== undefined) collectToolCallParts(legacy, out);
+  collectMessageToolCalls({ tool_calls: calls, function_call: legacy }, out);
 }
 
 function collectChoiceBox(box: unknown, out: string[], meta: Record<string, unknown>): void {
@@ -253,9 +256,10 @@ function toolCallObjectsOf(m: Record<string, unknown>): readonly unknown[] {
 /** 工具调用的 arguments 文本（协议规定为字符串；对象形态按 JSON.stringify 入投影）；无则 undefined。 */
 function argumentsTextOf(tc: unknown): string | undefined {
   if (!isRecord(tc)) return undefined;
-  const args = (isRecord(tc.function) ? tc.function : tc).arguments;
+  // 扁平形态把 arguments 放在工具自身
+  const args = functionBoxOf(tc)?.arguments ?? tc.arguments;
   if (typeof args === "string") return args;
-  return args && typeof args === "object" ? JSON.stringify(args) : undefined;
+  return isRecord(args) ? JSON.stringify(args) : undefined;
 }
 
 /**
@@ -339,26 +343,41 @@ function markProtocolMeta(meta: Record<string, unknown>, p: ProtocolProjection):
 /** 展平结果的片段下标 → 投影文本里的字符区间（与 join("\n") 同口径）。 */
 function markFlatResultSpans(flat: FlatParts, meta: Record<string, unknown>): void {
   // 不因"没有载荷"提前返回：空数组是有效声明（见 markRequestStructureDeclared）。
-  const starts: number[] = [];
-  let cursor = 0;
-  for (const part of flat.parts) {
-    starts.push(cursor);
-    cursor += part.length + 1;
-  }
-  const spans: { start: number; end: number; kind: "tool_arguments" | "tool_result" }[] = [];
-  for (const i of flat.resultIndices) {
-    const s = starts[i];
-    const p = flat.parts[i];
-    if (s !== undefined && p !== undefined) spans.push({ start: s, end: s + p.length, kind: "tool_result" });
-  }
-  for (const i of flat.argIndices) {
-    const s = starts[i];
-    const p = flat.parts[i];
-    if (s !== undefined && p !== undefined) spans.push({ start: s, end: s + p.length, kind: "tool_arguments" });
-  }
+  const starts = startOffsets(flat.parts);
+  const spans = [
+    ...spansFor(flat.resultIndices, starts, flat.parts, "tool_result"),
+    ...spansFor(flat.argIndices, starts, flat.parts, "tool_arguments"),
+  ];
   // 声明了结构信息就写出该键（含空数组）：「没有工具载荷」是确定性结论，
   // 与「调用方不知道」必须可区分（见 markRequestStructureDeclared）。
   if (meta.structured_declared === true || spans.length > 0) meta.structured_spans = spans;
+}
+
+/** 每个分段在扁平文本里的起始偏移（分段以 `\n` 连接，故步长 = 长度 + 1）。 */
+function startOffsets(parts: readonly string[]): number[] {
+  const starts: number[] = [];
+  let cursor = 0;
+  for (const part of parts) {
+    starts.push(cursor);
+    cursor += part.length + 1;
+  }
+  return starts;
+}
+
+/** 把一组分段下标转成结构化区间；越界下标跳过（调用方给的下标可能与分段不同步）。 */
+function spansFor(
+  indices: readonly number[],
+  starts: readonly number[],
+  parts: readonly string[],
+  kind: "tool_arguments" | "tool_result",
+): { start: number; end: number; kind: "tool_arguments" | "tool_result" }[] {
+  const out: { start: number; end: number; kind: "tool_arguments" | "tool_result" }[] = [];
+  for (const i of indices) {
+    const s = starts[i];
+    const p = parts[i];
+    if (s !== undefined && p !== undefined) out.push({ start: s, end: s + p.length, kind });
+  }
+  return out;
 }
 
 /**
@@ -422,19 +441,33 @@ interface DeclaredTool {
 
 /** tools[*] 的 name + function 包裹（扁平形态无 function）；无名字则该条不可判定。 */
 function declaredToolOf(t: Record<string, unknown>): DeclaredTool | null {
-  const fn = t.function && typeof t.function === "object" ? (t.function as Record<string, unknown>) : null;
-  const name = fn && typeof fn.name === "string" ? fn.name : typeof t.name === "string" ? t.name : null;
+  const fn = functionBoxOf(t);
+  const name = toolNameOf(t, fn);
   return name === null ? null : { name, fn };
+}
+
+/** `tool.function` 盒子；非对象时缺席（扁平形态把字段放在工具自身）。 */
+function functionBoxOf(t: Record<string, unknown>): Record<string, unknown> | null {
+  return isRecord(t.function) ? t.function : null;
+}
+
+/** 工具名：优先 `function.name`，扁平形态退化为工具自身的 `name`。 */
+function toolNameOf(t: Record<string, unknown>, fn: Record<string, unknown> | null): string | null {
+  if (fn !== null && typeof fn.name === "string") return fn.name;
+  return typeof t.name === "string" ? t.name : null;
 }
 
 /** parameters.required 里的字符串项（未声明 required 的工具返回 null）；扁平形态取工具自身的 parameters。 */
 function requiredFieldsOf(t: Record<string, unknown>, fn: Record<string, unknown> | null): string[] | null {
   const params = fn ? fn.parameters : t.parameters;
-  if (!params || typeof params !== "object") return null;
-  const reqRaw = (params as Record<string, unknown>).required;
-  if (!Array.isArray(reqRaw)) return null;
-  const req = reqRaw.filter((x): x is string => typeof x === "string");
-  return req.length > 0 ? req : null;
+  if (!isRecord(params)) return null;
+  const req = stringItems(params.required);
+  return req.length === 0 ? null : req;
+}
+
+/** 取出数组里的字符串项；不是数组时返回空（调用方据此判"未声明"）。 */
+function stringItems(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
 }
 
 /**
@@ -450,12 +483,11 @@ function extractDeclaredTools(tools: readonly unknown[]): {
   const names: string[] = [];
   const required: Record<string, string[]> = {};
   for (const t of tools) {
-    if (!t || typeof t !== "object") continue;
-    const to = t as Record<string, unknown>;
-    const tool = declaredToolOf(to);
+    if (!isRecord(t)) continue;
+    const tool = declaredToolOf(t);
     if (tool === null) continue;
     names.push(tool.name);
-    const req = requiredFieldsOf(to, tool.fn);
+    const req = requiredFieldsOf(t, tool.fn);
     if (req !== null) required[tool.name] = req;
   }
   return { declared_tools: names, declared_required: required };
@@ -481,6 +513,25 @@ function wireFormatOfMeta(meta: Readonly<Record<string, unknown>> | undefined): 
 }
 
 /** 响应侧：SSE data 或 body 文本 → 扫描单元；已解析 JSON 时提取 model / usage / finish_reason。 */
+/** 响应单元的 meta：声明面 + 请求模型 + 已解析出的结构字段。 */
+function responseMetaOf(
+  parsed: Record<string, unknown> | null,
+  requestedModel: string | null,
+  declaredMeta?: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const meta: Record<string, unknown> = { ...declaredMeta };
+  if (requestedModel) meta.model_requested = requestedModel;
+  applyResponseFields(parsed, meta);
+  return meta;
+}
+
+/** 把响应里可解析出的结构字段并入 meta；`parsed` 缺席即无可并入。 */
+function applyResponseFields(parsed: Record<string, unknown> | null, meta: Record<string, unknown>): void {
+  if (!parsed) return;
+  if (typeof parsed.model === "string") meta.model_responded = parsed.model;
+  if (isRecord(parsed.usage)) meta.usage = parsed.usage;
+}
+
 export function buildResponseScanUnit(
   text: string,
   parsed: Record<string, unknown> | null,
@@ -494,13 +545,10 @@ export function buildResponseScanUnit(
   const effectiveProto = proto ?? wireFormatOfMeta(declaredMeta);
   // SL-01/D-12：声明面（declared_tools/declared_required）随单元下传；先展开，
   // 让下方解析出的结构性字段（model/usage/finish_reason）保持优先。
-  const meta: Record<string, unknown> = { ...declaredMeta };
-  if (requestedModel) meta.model_requested = requestedModel;
+  const meta = responseMetaOf(parsed, requestedModel, declaredMeta);
   if (!parsed) {
     return withDecoded({ direction: "response", transport, text, meta, malformed: true });
   }
-  if (typeof parsed.model === "string") meta.model_responded = parsed.model;
-  if (parsed.usage && typeof parsed.usage === "object") meta.usage = parsed.usage;
   return withDecoded({ direction: "response", transport, text: responseTextFor(parsed, meta, effectiveProto, transport, requestedModel), meta });
 }
 
@@ -593,12 +641,15 @@ function toolCallBucketKey(ci: number, ti: number, t: Record<string, unknown>): 
 
 /** 单条 tool_call 的 arguments 片段入桶（function 包裹 / 扁平两种形态）。 */
 function feedToolCall(state: MergerState, ci: number, ti: number, t: unknown): void {
-  if (!t || typeof t !== "object") return;
-  const to = t as Record<string, unknown>;
-  const key = toolCallBucketKey(ci, ti, to);
-  const fn = to.function;
-  if (fn && typeof fn === "object") appendFragment(state, key, (fn as Record<string, unknown>).arguments);
-  else if (!fn) appendFragment(state, key, to.arguments); // 扁平形态（无 function 包裹）
+  if (!isRecord(t)) return;
+  const key = toolCallBucketKey(ci, ti, t);
+  appendFragment(state, key, argumentsOfCall(t));
+}
+
+/** 工具调用的 arguments 载荷：有 `function` 盒子取盒子里，否则取扁平形态的字段。 */
+function argumentsOfCall(t: Record<string, unknown>): unknown {
+  const fn = t.function;
+  return fn === undefined ? t.arguments : functionBoxOf(t)?.arguments;
 }
 
 /** 吸收单条 choice 的 delta：tool_calls 数组按 index 分桶，旧式 function_call 单独一桶。 */

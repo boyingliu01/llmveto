@@ -59,26 +59,38 @@ export class EvidenceWriter {
     if (size === 0) return;
     const fd = openSync(this.path, "r");
     try {
-      let chunk = TAIL_CHUNK_BYTES;
-      while (true) {
-        const readSize = Math.min(chunk, size);
-        const start = size - readSize;
-        const { buf, got } = readChunk(fd, start, readSize);
-        this.lastInitBytesRead += got;
-        const text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
-        const found = findLastRecord(text, start > 0);
-        if (found.kind === "corrupt") throw found.error;
-        if (found.kind === "ok") {
-          this.seq = found.record.seq + 1;
-          this.lastHash = found.record.record_hash;
-          return;
-        }
-        if (readSize >= size) return; // 读到文件头仍无可解析记录 → 空文件，从创世开始
-        chunk *= 2;
-      }
+      this.scanBackwards(fd, size);
     } finally {
       closeSync(fd);
     }
+  }
+
+  /** 从尾向前按块扩大，直到找到一条记录或走完整个文件。 */
+  private scanBackwards(fd: number, size: number): void {
+    let chunk = TAIL_CHUNK_BYTES;
+    // 必须至少读一次：小文件的 size 可能小于初始块大小。
+    // 一旦这次读取已覆盖整个文件且仍未取到记录，就没有更早的内容可找了。
+    while (true) {
+      const coversWholeFile = chunk >= size;
+      if (this.tryChunk(fd, size, chunk)) return;
+      if (coversWholeFile) return;
+      chunk *= 2;
+    }
+  }
+
+  /** 读一块并尝试取记录；成功恢复状态并返回 true，否则返回 false（调用方扩大块）。 */
+  private tryChunk(fd: number, size: number, chunk: number): boolean {
+    const readSize = Math.min(chunk, size);
+    const start = size - readSize;
+    const { buf, got } = readChunk(fd, start, readSize);
+    this.lastInitBytesRead += got;
+    const text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+    const found = findLastRecord(text, start > 0);
+    if (found.kind === "corrupt") throw found.error;
+    if (found.kind === "none") return false;
+    this.seq = found.record.seq + 1;
+    this.lastHash = found.record.record_hash;
+    return true;
   }
 
   append(input: AppendInput): EvidenceRecord {
@@ -89,7 +101,7 @@ export class EvidenceWriter {
         evidence_version: EVIDENCE_VERSION,
         event_id: randomUUID(),
         seq: this.seq,
-        ts: input.ts ?? new Date().toISOString(),
+        ts: timestampOf(input),
         session_id: input.session_id,
         turn_id: input.turn_id,
         request_id: input.request_id,
@@ -106,7 +118,7 @@ export class EvidenceWriter {
         findings: input.findings,
         action_taken: input.action_taken,
         // D-10：reason 可选位 —— 未传时键整体缺席（§14.4-4），v1 记录形状零扰动。
-        ...(input.reason !== undefined ? { reason: input.reason } : {}),
+        ...optionalReason(input.reason),
         response_delivered: input.response_delivered,
         request_body_sha256: input.request_body_sha256,
         response_body_sha256: input.response_body_sha256,
@@ -165,29 +177,54 @@ type TailScan =
  * 立即以 corrupt 结束——这与修复前全量重放的行为相同，只是不再需要读完整个历史。
  */
 function findLastRecord(text: string, partialStart: boolean): TailScan {
-  const endsWithNewline = text.endsWith("\n");
-  const rawLines = text.split("\n");
-  const lines = endsWithNewline ? rawLines.slice(0, -1) : rawLines;
-  const usable = partialStart ? lines.slice(1) : lines;
-  for (let i = usable.length - 1; i >= 0; i--) {
-    const line = usable[i]!;
+  const { lines, endsWithNewline } = tailLines(text, partialStart);
+  // 只有"整个文件的最后一行且无换行"才可能是崩溃残行
+  const crashTailIndex = crashTailIndexFor(lines.length, endsWithNewline);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
     if (line.length === 0) continue;
-    // 只有"整个文件的最后一行且无换行"才可能是崩溃残行。
-    // usable 去掉首行后，末行仍是原 lines 的末行——用 lines 的下标判，不能用 usable 的。
-    const isCrashTail = !endsWithNewline && (partialStart ? i === usable.length - 1 : i === lines.length - 1);
-    try {
-      const parsed = JSON.parse(line) as EvidenceRecord;
-      if (!validateEvidence(parsed).ok) throw new Error("schema invalid");
-      return { kind: "ok", record: parsed };
-    } catch (e) {
-      // 崩溃残留：丢弃这一行，继续往前找
-      if (isCrashTail) continue;
-      // 其余不合法行 = 真损坏。partialStart 时首行本来就被截断，但那行已在 usable 之外。
-      return {
-        kind: "corrupt",
-        error: new Error(`evidence file corrupt at line ${i + 1}: ${line.slice(0, 80)}`, { cause: e }),
-      };
-    }
+    const parsed = parseTailLine(line);
+    if (parsed.ok) return { kind: "ok", record: parsed.record };
+    // 崩溃残留：丢弃这一行，继续往前找；其余不合法行 = 真损坏
+    if (i !== crashTailIndex) return { kind: "corrupt", error: corruptAt(line, i, parsed.error) };
   }
   return { kind: "none" };
+}
+
+/** 崩溃残行在 `lines` 里的下标；`-1` 表示没有（文件以换行结尾）。 */
+function crashTailIndexFor(lineCount: number, endsWithNewline: boolean): number {
+  return endsWithNewline ? -1 : lineCount - 1;
+}
+
+/** 把尾部文本切成可用于扫描的行；`partialStart` 时首行被块边界截断，丢弃。 */
+function tailLines(text: string, partialStart: boolean): { lines: string[]; endsWithNewline: boolean } {
+  const endsWithNewline = text.endsWith("\n");
+  const raw = text.split("\n");
+  const lines = endsWithNewline ? raw.slice(0, -1) : raw;
+  return { lines: partialStart ? lines.slice(1) : lines, endsWithNewline };
+}
+
+/** 解析并校验单行；不合法时返回原因而不是抛出（调用方决定是丢弃还是报损坏）。 */
+function parseTailLine(line: string): { ok: true; record: EvidenceRecord } | { ok: false; error: Error } {
+  try {
+    const parsed = JSON.parse(line) as EvidenceRecord;
+    if (!validateEvidence(parsed).ok) return { ok: false, error: new Error("schema invalid") };
+    return { ok: true, record: parsed };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e : new Error(String(e)) };
+  }
+}
+
+function corruptAt(line: string, i: number, cause: Error): Error {
+  return new Error(`evidence file corrupt at line ${i + 1}: ${line.slice(0, 80)}`, { cause });
+}
+
+/** 记录时间戳：调用方给了就用，否则取当前时刻。 */
+function timestampOf(input: AppendInput): string {
+  return input.ts ?? new Date().toISOString();
+}
+
+/** D-10 可选位：未传时键整体缺席（§14.4-4），v1 记录形状零扰动。 */
+function optionalReason(reason: string | undefined): { reason?: string } {
+  return reason === undefined ? {} : { reason };
 }

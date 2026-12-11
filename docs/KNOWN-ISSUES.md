@@ -786,6 +786,32 @@ not tested in CI. Use the npm distribution for production.
   negative control (a case that must still fail). This is the same discipline as the probe-validity
   rule in AGENTS.md, applied to configuration rather than to tools.
 
+### Evidence grows without bound; rotation is manual by design (2026-12-11)
+
+`evidence.jsonl` is a single append-only file. At ~31 KB per record it reached 305 MB in three
+months on this machine. Nothing rotates it, and `verify` / `doctor` / `audit` all read that one path.
+
+**Why it cannot simply be truncated or trimmed**: `verify` requires `seq === line number (0-based)`
+and an unbroken chain from 0. Truncating resets `seq` and breaks the chain, so `verify` reports
+`chain_broken` and `doctor`'s `evidence-chain` and `coverage-counters` both go DEGRADED — a state
+that health checks keep reading without anyone noticing.
+
+**What to do**: `llmveto evidence archive` verifies the current chain, writes it to
+`evidence-archive-<timestamp>_<records>.jsonl.gz`, and leaves the original untouched. Restart the
+gateway afterwards to begin a fresh chain. `doctor` shows a WARN (never FAIL) once the file passes
+256 MB — a large file means history accumulated, not that anything is wrong.
+
+**Deliberate choices worth knowing**:
+
+- **Archives are never deleted automatically.** They are evidence; retention is the operator's call.
+- **The original is not removed by the command.** Archiving succeeds, then rebuilding fails (disk
+  full, permissions) would otherwise lose data silently. The order is archive → verify → restart.
+- **`audit`'s window only sees the current chain.** After rotation, traffic from archived segments is
+  outside `audit`'s view. That is a narrowing of behaviour, stated here rather than discovered later;
+  `llmveto verify` on an archive (after gunzip) still checks that segment's integrity.
+- **Compressed archives are not read by `verify` directly.** Gunzip first. Supporting `.gz` in
+  `verify` is a separate change; it was not bundled here.
+
 ## Release Tooling Limitations
 
 ### The global install is a symlink into the source tree

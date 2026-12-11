@@ -29,8 +29,10 @@ describe("SL-11 CLI (REQ-VETO-008)", () => {
   beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "llmveto-cli-")); });
   afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
 
-  it("AC-01 命令集合封闭枚举：+ audit + tls（v3 扩展 9→10）", () => {
-    expect([...COMMANDS].sort()).toEqual(["audit", "canary", "doctor", "fingerprint", "policy", "start", "status", "stop", "tls", "verify"]);
+  it("AC-01 命令集合封闭枚举：+ audit + tls（v3 扩展 9→10）+ evidence（10→11）", () => {
+    // `evidence archive`（2026-12-11, issue #6）是轮转证据链的唯一安全入口：
+    // 直接截断会让 seq 归零、链断裂，verify 判 chain_broken 且 doctor 持续 DEGRADED。
+    expect([...COMMANDS].sort()).toEqual(["audit", "canary", "doctor", "evidence", "fingerprint", "policy", "start", "status", "stop", "tls", "verify"]);
     expect(() => assertNoV2Stubs()).not.toThrow();
   });
 

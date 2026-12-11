@@ -4,6 +4,38 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.7] - 2026-12-11
+
+### Added
+
+**`llmveto evidence archive` — rotate the evidence chain without breaking it.**
+
+`evidence.jsonl` is one append-only file and nothing rotated it: at ~31 KB per record it reached
+305 MB in three months on this machine, and `verify` / `doctor` / `audit` all read that single path.
+
+It cannot be truncated. `verify` requires `seq === line number (0-based)` and an unbroken chain from
+0, so trimming resets `seq`, breaks the chain, and leaves `doctor` reporting DEGRADED for
+`evidence-chain` **and** `coverage-counters` — a state health checks keep reading without anyone
+noticing. That failure mode was measured before choosing the design.
+
+The command verifies the chain, then writes `evidence-archive-<timestamp>_<records>.jsonl.gz`, and
+leaves the original untouched. Restart afterwards to begin a fresh chain. Measured on the current
+file: 202 records / 259 KB → 35 KB archived (~7× from gzip).
+
+Four decisions worth stating:
+
+- **Archiving is refused for an unverifiable chain.** Storing one would record "this was intact" as
+  a fact when it is not.
+- **The original is never deleted by the command.** Archive-then-rebuild in that order; the reverse
+  loses data silently if the rebuild fails.
+- **`doctor` warns at 256 MB, it does not fail.** A large file means history accumulated, not that
+  something is wrong. The message names the command to run.
+- **`audit`'s window narrows to the current chain after rotation.** Documented in KNOWN-ISSUES
+  rather than left to be discovered; `verify` on a gunzipped archive still checks that segment.
+
+Compressed archives are not read by `verify` directly — gunzip first. That gap is registered, not
+hidden.
+
 ## [0.17.6] - 2026-12-11
 
 ### Fixed

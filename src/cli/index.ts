@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { type VerifyResult, verifyEvidenceFile } from "../evidence/verify.ts";
 import { aggregateEvidence } from "../evidence/aggregate.ts";
+import { archiveEvidence, evidenceFileBytes, evidenceRotateWarning } from "../evidence/archive.ts";
 import { delphiAdapter } from "../adapters/delphi.ts";
 import { opencodeAdapter } from "../adapters/opencode.ts";
 import { claudeCodeAdapter } from "../adapters/claude-code.ts";
@@ -35,7 +36,7 @@ import { probeTlsState } from "../tls/state.ts";
  *         AC-VETO-008-01 严禁注册 report / canary 等 stub。
  */
 
-export type CliCommand = "start" | "stop" | "status" | "doctor" | "verify" | "canary" | "fingerprint" | "policy" | "audit" | "tls";
+export type CliCommand = "start" | "stop" | "status" | "doctor" | "verify" | "canary" | "fingerprint" | "policy" | "audit" | "tls" | "evidence";
 
 export interface CliResult {
   readonly exitCode: number;
@@ -95,6 +96,7 @@ const HANDLERS: Readonly<Record<CliCommand, (ctx: CliCtx, args: readonly string[
   policy: (ctx, args) => cmdPolicy(ctx, args),
   audit: (ctx) => cmdAudit(ctx),
   tls: (ctx, args) => cmdTls(ctx, args),
+  evidence: (ctx, args) => cmdEvidence(ctx, args),
 };
 
 /** 命令名从 HANDLERS 的键派生——两处各写一遍时它们必然漂移（见 HANDLERS 注释）。 */
@@ -518,12 +520,25 @@ function doctorCoverageChecks(env: Env, baseUrl: string): DoctorCheck[] {
 }
 
 /** evidence 链（AC-VETO-008-02 ④）：无文件视为空链 OK，损坏则失败。 */
+/**
+ * evidence-chain 的消息：链状态 + （可选）轮转提示。
+ *
+ * 轮转提示是 WARN 级附加信息，不改变 PASS/FAIL：文件大不代表证据有问题，
+ * 用户也没做错什么，只是该归档了（issue #6）。单独成函数，让主检查只剩判定。
+ */
+function evidenceChainMessage(r: VerifyResult, file: string): string {
+  if (!r.ok) return `chain: ${r.kind}`;
+  const base = `chain ok (${r.records} records)`;
+  const rotate = evidenceRotateWarning(evidenceFileBytes(file));
+  return rotate === undefined ? base : `${base} [WARN: ${rotate}]`;
+}
+
 function doctorEvidenceChain(file: string): DoctorCheck {
   const r = verifyEvidenceFile(file);
   return {
     id: "doctor.evidence-chain",
     ok: r.ok || r.kind === "no_file",
-    message: r.ok ? `chain ok (${r.records} records)` : `chain: ${r.kind}`,
+    message: evidenceChainMessage(r, file),
   };
 }
 
@@ -910,6 +925,36 @@ function cmdFingerprint(ctx: CliCtx, args: readonly string[]): CliResult {
       `${r.provider_id}: trust=${r.score}${r.provisional ? " (provisional)" : ""} samples=${r.samples} findings=${r.findings} failures=${r.failures}`,
   );
   return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
+}
+
+/**
+ * `llmveto evidence archive`：把当前证据链压缩归档（issue #6）。
+ *
+ * 只归档、不重建：原文件保持原样，用户自行重启网关以开新链。
+ * 这样"归档成功但重建失败"不会丢数据——反过来则会。
+ */
+async function cmdEvidence(ctx: CliCtx, args: readonly string[]): Promise<CliResult> {
+  const sub = args[0];
+  if (sub !== "archive") {
+    return { exitCode: 2, stdout: "", stderr: `unknown evidence verb: ${sub ?? "(none)"}\nvalid: archive\n` };
+  }
+  const path = evidenceFile(ctx);
+  if (!existsSync(path)) {
+    return { exitCode: 1, stdout: "", stderr: `evidence file not found: ${path}\n` };
+  }
+  const r = archiveEvidence(path);
+  if (!r.ok) {
+    return { exitCode: 1, stdout: "", stderr: `archive refused: ${r.reason}\n` };
+  }
+  const mb = (r.bytes / (1024 * 1024)).toFixed(1);
+  return {
+    exitCode: 0,
+    stdout:
+      `archived ${r.records} records (${mb}MB) -> ${r.archivePath}\n` +
+      `the original file is unchanged; restart the gateway to begin a new chain:\n` +
+      `  systemctl --user restart llmveto   (or: llmveto stop && llmveto start)\n`,
+    stderr: "",
+  };
 }
 
 async function cmdCanary(ctx: CliCtx, args: readonly string[]): Promise<CliResult> {

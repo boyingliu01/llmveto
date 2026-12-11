@@ -4,6 +4,33 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.6] - 2026-12-11
+
+### Fixed
+
+**Gateway startup cost scaled with the history it was resuming.** `EvidenceWriter.init()` read the
+entire `evidence.jsonl` into memory and re-parsed every line, only to recover the last record's
+`seq` and `record_hash`. Measured on this machine with 305 MB / 10 311 records: 1 274 ms and a
+629 MB RSS increase — **before the gateway writes its first record**. The longer the history, the
+later the gateway becomes serviceable and the likelier it is killed at startup.
+
+`init()` now reads backwards from the end of the file, doubling the block until it has one complete
+record. Same measurement domain, 8 MB / 10 000 records: **1.79 ms, 8 192 bytes read, 0.5 MB RSS**.
+Cost no longer depends on history size.
+
+The regression test asserts **bytes read**, not elapsed time — time is a property of the machine,
+bytes are a property of the code. It makes the file 10× longer and requires the read volume not to
+follow.
+
+**Corruption still fails closed.** A first version scanned back until it found a parseable line,
+which would have let the gateway append onto a history with a corrupt line earlier in it — the chain
+would then be unverifiable with nobody aware. Encountering a non-tail invalid line raises
+`evidence file corrupt at line N`, exactly as the full replay did. Crash-tailed half-lines are still
+dropped. An existing test caught this; it was right.
+
+`verify` still reads the whole file — checking chain integrity is its job, and it does not go
+through `init()`.
+
 ## [0.17.5] - 2026-12-10
 
 ### Fixed

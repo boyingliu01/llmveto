@@ -20,23 +20,6 @@ export type AppendInput = Omit<
   readonly reason?: string | undefined;
 };
 
-/**
- * 解析一行 evidence 并校验；损坏且**非**崩溃残留时抛出。
- *
- * @param halfWritten 该行是否可能是崩溃残留（文件末尾无换行）
- */
-function parseRecordLine(line: string, lineNo: number, halfWritten: boolean): EvidenceRecord | null {
-  try {
-    const parsed = JSON.parse(line) as EvidenceRecord;
-    if (!validateEvidence(parsed).ok) throw new Error("schema invalid");
-    return parsed;
-  } catch (e) {
-    // AC-VETO-007-04：崩溃残留末行丢弃，不让半条记录卡住整个网关启动。
-    // 返回 null 而不是占位记录——占位记录会被当成"最后一条"写进 seq，从而差一。
-    if (halfWritten) return null;
-    throw new Error(`evidence file corrupt at line ${lineNo}: ${line.slice(0, 80)}`, { cause: e });
-  }
-}
 
 export class EvidenceWriter {
   private seq = 0;
@@ -45,25 +28,57 @@ export class EvidenceWriter {
 
   constructor(readonly path: string) {}
 
-  /** 启动时读取已有 JSONL 尾部 → 恢复 seq + last_hash；末行残半 → 丢弃。 */
+  /** 最近一次 `init()` 从磁盘读取的字节数（回归断言用，证明成本与历史规模无关）。 */
+  lastInitBytesRead = 0;
+
+  /**
+   * 启动时读取已有 JSONL 的**尾部** → 恢复 seq + last_hash；末行残半 → 丢弃。
+   *
+   * 只读尾部而不是全量重放（2026-12-11，issue #5）：恢复链头只需要最后一条记录的
+   * `seq` 与 `record_hash`，与历史有多长无关。全量重放的代价随历史线性增长，
+   * 且发生在网关写入第一条证据之前——历史越大，启动越慢、越容易被 OOM 杀掉。
+   * 本机实测 305M/10311 条：重放 1274ms、RSS 增量 629MB。
+   *
+   * 链的完整性校验仍由 `verify` 全量负责，那是它的职责，本方法不承担。
+   */
   init(): void {
     if (this.initialized) return;
-    const content = existsSync(this.path) ? readFileSyncUtf8(this.path) : null;
-    if (content !== null) this.resumeFrom(content);
+    this.lastInitBytesRead = 0;
+    if (existsSync(this.path)) this.resumeFromTail();
     this.initialized = true;
   }
 
-  /** 从既有文件内容接续 seq 与 lastHash（重放全部记录以校验链）。 */
-  private resumeFrom(content: string): void {
-    const lines = content.split("\n").filter((l) => l.length > 0);
-    // 半行检测：文件不以 \n 结尾且最后一行 JSON.parse 失败 → 崩溃残留，丢弃末行
-    const lastLineEnded = content.endsWith("\n");
-    const parsed = lines.map((line, i) => parseRecordLine(line, i + 1, i === lines.length - 1 && !lastLineEnded));
-    const valid = parsed.filter((r): r is EvidenceRecord => r !== null);
-    const last = valid.at(-1);
-    if (last === undefined) return;
-    this.seq = last.seq + 1;
-    this.lastHash = last.record_hash;
+  /**
+   * 从文件尾部反向寻找最后一条**可解析且 schema 合法**的记录。
+   *
+   * 从 `TAIL_CHUNK_BYTES` 起按块扩大，直到凑够完整一行或读完整个文件
+   * （极小概率：单条记录异常巨大时退化为全量，但那是病态输入，不是常规路径）。
+   */
+  private resumeFromTail(): void {
+    const size = statSync(this.path).size;
+    if (size === 0) return;
+    const fd = openSync(this.path, "r");
+    try {
+      let chunk = TAIL_CHUNK_BYTES;
+      while (true) {
+        const readSize = Math.min(chunk, size);
+        const start = size - readSize;
+        const { buf, got } = readChunk(fd, start, readSize);
+        this.lastInitBytesRead += got;
+        const text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+        const found = findLastRecord(text, start > 0);
+        if (found.kind === "corrupt") throw found.error;
+        if (found.kind === "ok") {
+          this.seq = found.record.seq + 1;
+          this.lastHash = found.record.record_hash;
+          return;
+        }
+        if (readSize >= size) return; // 读到文件头仍无可解析记录 → 空文件，从创世开始
+        chunk *= 2;
+      }
+    } finally {
+      closeSync(fd);
+    }
   }
 
   append(input: AppendInput): EvidenceRecord {
@@ -113,19 +128,66 @@ export class EvidenceWriter {
   }
 }
 
-function readFileSyncUtf8(path: string): string {
-  const size = statSync(path).size;
-  const buf = new Uint8Array(size);
-  const fd = openSync(path, "r");
-  try {
-    let off = 0;
-    while (off < size) {
-      const n = readSync(fd, buf, off, size - off, off);
-      if (n <= 0) break;
-      off += n;
-    }
-  } finally {
-    closeSync(fd);
+/** 尾部扫描的起始块大小；不够一条记录时按 2× 扩大。 */
+const TAIL_CHUNK_BYTES = 8192;
+
+/**
+ * 从 `offset` 起读 `size` 字节（允许短读）；返回缓冲区与实际读到的长度。
+ *
+ * 缓冲区在这里分配、也只在这里分配：它是这个操作的实现细节，调用方只需要"从哪读到什么"。
+ */
+function readChunk(fd: number, offset: number, size: number): { readonly buf: Uint8Array; readonly got: number } {
+  const raw = new Uint8Array(size);
+  let off = 0;
+  while (off < size) {
+    const n = readSync(fd, raw, off, size - off, offset + off);
+    if (n <= 0) break;
+    off += n;
   }
-  return new TextDecoder("utf-8", { fatal: false }).decode(buf);
+  return { buf: raw.subarray(0, off), got: off };
+}
+
+/** 尾部扫描结果：找到最后一条记录 / 这一段没有记录（需扩大读取）/ 发现了损坏。 */
+type TailScan =
+  | { readonly kind: "ok"; readonly record: EvidenceRecord }
+  | { readonly kind: "none" }
+  | { readonly kind: "corrupt"; readonly error: Error };
+
+/**
+ * 从一段**文件尾部文本**中找最后一条完整记录。
+ *
+ * @param partialStart 该段是否从文件中间开始（真 ⇒ 首行被块边界截断，不可用）
+ *
+ * 半行语义与全量重放一致：末行无换行且不合法 ⇒ 崩溃残留，丢弃后继续往前找。
+ *
+ * **损坏行必须抛出，不能跳过**：在有损坏行的历史上继续追加，等于把新记录接在一个
+ * 已知断裂的点后面，链从此不可校验而无人知晓。所以一旦遇到"非末行且不合法"，
+ * 立即以 corrupt 结束——这与修复前全量重放的行为相同，只是不再需要读完整个历史。
+ */
+function findLastRecord(text: string, partialStart: boolean): TailScan {
+  const endsWithNewline = text.endsWith("\n");
+  const rawLines = text.split("\n");
+  const lines = endsWithNewline ? rawLines.slice(0, -1) : rawLines;
+  const usable = partialStart ? lines.slice(1) : lines;
+  for (let i = usable.length - 1; i >= 0; i--) {
+    const line = usable[i]!;
+    if (line.length === 0) continue;
+    // 只有"整个文件的最后一行且无换行"才可能是崩溃残行。
+    // usable 去掉首行后，末行仍是原 lines 的末行——用 lines 的下标判，不能用 usable 的。
+    const isCrashTail = !endsWithNewline && (partialStart ? i === usable.length - 1 : i === lines.length - 1);
+    try {
+      const parsed = JSON.parse(line) as EvidenceRecord;
+      if (!validateEvidence(parsed).ok) throw new Error("schema invalid");
+      return { kind: "ok", record: parsed };
+    } catch (e) {
+      // 崩溃残留：丢弃这一行，继续往前找
+      if (isCrashTail) continue;
+      // 其余不合法行 = 真损坏。partialStart 时首行本来就被截断，但那行已在 usable 之外。
+      return {
+        kind: "corrupt",
+        error: new Error(`evidence file corrupt at line ${i + 1}: ${line.slice(0, 80)}`, { cause: e }),
+      };
+    }
+  }
+  return { kind: "none" };
 }

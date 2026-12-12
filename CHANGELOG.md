@@ -4,6 +4,46 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.12] - 2026-12-12
+
+### Fixed
+
+**The complexity baseline was recording line counts, not complexity.** `scripts/ccn-report.cjs`
+parsed lizard's CSV with `cols[1]` for CCN, but the column order is `0=CCN, 1=nloc, ...` — so every
+number it ever produced was **nloc** (logical lines of code). The baseline's own header claimed
+"a recorded function passes at its recorded CCN or lower", and it had never held a CCN.
+
+Found by asking whether a lizard upgrade could have shifted the column order. It could — that would
+have broken this file silently — and checking the assumption surfaced that the column was already
+off by one. `scanProviders` reads `ccn=25, nloc=6` from lizard; the script reported 6.
+
+Consequences, all corrected by the one-character fix (`cols[1]` → `cols[0]`):
+
+- the baseline was rewritten with real CCN (1161 functions);
+- the gate patch from 0.17.10 now grades actual CCN rather than "functions longer than five lines";
+- the earlier claim in 0.17.10 that the true count was "106, not 292" was itself measured with the
+  broken counter and is withdrawn — see below.
+
+**What lizard actually reports for TypeScript**, measured while establishing the above:
+
+| Case | lizard | textbook CCN |
+|---|---|---|
+| multi-line function, 0 branches | 3 | 1 |
+| multi-line, 1 `if` | 4 | 2 |
+| multi-line, 2 `if` | 5 | 3 |
+| single-line function | 1 (any branches) | — |
+
+A constant +2 offset on multi-line functions, and single-line functions are not counted at all. The
+distribution over 1524 functions has **median 5** — exactly the gate's threshold — and only two
+functions land on 2, because the counter skips that value for TS.
+
+So "CCN > 5" in this repository means "textbook CCN > 3", and 666 of 1524 functions exceed it.
+Getting that to zero would mean splitting essentially every function into fragments to satisfy a
+counter that miscounts, which is a worse outcome than the debt it claims to measure. Recorded in
+KNOWN-ISSUES with the numbers rather than silently either grinding or ignoring.
+
+The ratchet remains the real guard: with a correct baseline, any function that grows is blocked.
+
 ## [0.17.11] - 2026-12-11
 
 ### Changed

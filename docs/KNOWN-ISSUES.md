@@ -873,6 +873,39 @@ has changed, so a silent mis-patch is not a failure mode.
 
 Upstream issue #936 tracks the real fix (wiring the verifier into the TS gate).
 
+### Gate 3's threshold of 5 is not a usable bar for this TypeScript codebase (2026-12-12)
+
+`scripts/ccn-report.cjs` read `cols[1]` from lizard's CSV as CCN. The column order is
+`0=CCN, 1=nloc, ...`, so the baseline had always recorded **line counts**, not complexity. Fixed
+(`cols[0]`), and the baseline regenerated with real values (1161 functions).
+
+With the counter corrected, the measurement is: **666 of 1524 functions exceed CCN 5**.
+
+That number has to be read against how lizard counts TypeScript, which was measured directly:
+
+| Case | lizard | textbook CCN |
+|---|---|---|
+| multi-line function, no branches | 3 | 1 |
+| multi-line, one `if` | 4 | 2 |
+| multi-line, two `if` | 5 | 3 |
+| single-line function, any branches | 1 | — |
+
+A constant **+2 offset** on multi-line functions; single-line functions are not counted. Across the
+corpus the median is 5 (the threshold itself) and only two functions land on 2 — the counter skips
+that value for TS.
+
+So "CCN > 5" here means "textbook CCN > 3". Clearing it would require splitting nearly every
+function to satisfy a counter that miscounts them, which would make the code worse than the debt it
+is supposed to represent.
+
+**What the gate is good for now**: the ratchet. With a correct baseline, a function that grows is
+blocked, which is the regression guard the mechanism was built for. The flat threshold is not a
+quality bar for this language and is not treated as one.
+
+If a real complexity metric is wanted for TS, it needs a counter that does not have the +2 offset
+and does not ignore single-line functions. That is a separate piece of work, and lizard cannot be
+configured around it.
+
 ## Release Tooling Limitations
 
 ### The global install is a symlink into the source tree

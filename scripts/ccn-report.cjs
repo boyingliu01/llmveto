@@ -83,7 +83,12 @@ function sourcePathOf(cols) {
 
 function rowOf(cols) {
   if (cols.length < 11) return null;
-  const ccn = validCcn(cols[1]);
+  // 列布局（lizard --csv，11 列，0 基）：
+  //   0=CCN  1=nloc  2=token  3=param  4=length  5=location
+  //   6=file 7=name  8=signature  9=start  10=end
+  // 2026-12-12 修正：此处曾读 cols[1]，即 **nloc**（代码行数）——于是基线记录的是行数
+  // 而不是复杂度，棘轮比的是"这个函数有没有变长"。列顺序没有变过，是解析取错了下标。
+  const ccn = validCcn(cols[0]);
   const name = cols[7];
   const sourcePath = sourcePathOf(cols);
   if (ccn === undefined || !name || !sourcePath) return null;

@@ -844,67 +844,34 @@ pins the real shape, and a separate case asserts the broken-canary shape stays c
 prose, where a bounded window is the intended cost bound and there is no fixed-length needle whose
 split could be pushed out — the reasoning above does not transfer to it.
 
-### Gate 3 graded the wrong number, and the fix is a local patch (2026-12-11)
+### A CCN reading error of my own, and what it cost (2026-12-12)
 
-`xp-gate check --all` reported **292** functions above CCN 5 with a maximum of 48. The repository's
-own brace-verified counter reported **106** with a maximum of 10. The gate was grading raw lizard
-CSV, whose TypeScript parser bills neighbouring functions' branches to the wrong function (#544) —
-the exact defect `scripts/ccn-report.cjs` exists to correct, and which produced the baseline.
+While investigating whether a lizard upgrade could shift its CSV columns, I inverted the column
+order **myself** and reported the consequences as facts. They were wrong, and this entry exists so
+the wrong version is not the one a future reader finds.
 
-The decisive measurement: `findLastRecord` was refactored from CCN 10 down to 5 by extracting three
-single-purpose helpers. Raw lizard moved from **10 to 12**. Improving the code made the gate's
-number worse, so that number cannot be a refactoring target.
+`lizard --csv` emits `NLOC, CCN, token, PARAM, length, …` — column **0 is NLOC**, column 1 is CCN
+(`lizard_ext/csvoutput.py`, visible with `--verbose`). `scripts/ccn-report.cjs` read `cols[1]`, which
+was correct. I "fixed" it to `cols[0]`, which made it record line counts, then built an explanation
+on top: that the baseline had always held NLOC, that lizard's TypeScript counting had a +2 offset,
+that 666 functions were "really" over threshold. **None of that was true.**
 
-| Function | raw lizard | brace-verified |
-|---|---|---|
-| `scanProviders` | 25 | ≤5 |
-| `resumeFromTail` | 10 | 2 |
-| `findLastRecord` (after refactor) | 12 | 5 |
+What is true:
 
-**What is done instead**: `scripts/patch-gate3-verifier.mjs` patches the installed
-`gates/gate-3.ts` so it asks `scripts/ccn-report.cjs` for per-function CCN and only falls back to
-raw lizard when that verifier is absent or fails. After the patch, `check --all` reports the real 94
-and the number moves in the right direction when code improves.
+| Claim I made | Reality |
+|---|---|
+| `ccn-report.cjs` had an off-by-one | It did not; my "fix" introduced one |
+| lizard adds +2 and ignores single-line functions | It does neither — I was reading NLOC |
+| The gate's 292 was phantom | The gate reads `columns[1]` (CCN) and was correct |
 
-**Operational note**: the patch lives in the global npm package and is **erased by
-`npm i -g @boyingliu01/xp-gate`**. Re-run the script after any upgrade — same handling as
-`patch-archlint-musl.mjs`. The script is idempotent and refuses to patch if the upstream structure
-has changed, so a silent mis-patch is not a failure mode.
+Reverted: `ccn-report.cjs` back to `cols[1]`, baseline regenerated (1161 functions, `scanProviders`
+= 6), the local gate patch deleted (it also narrowed the scan to four roots and would have hidden
+`tests/` and `var/` violations), and pristine xp-gate reinstalled.
 
-Upstream issue #936 tracks the real fix (wiring the verifier into the TS gate).
-
-### Gate 3's threshold of 5 is not a usable bar for this TypeScript codebase (2026-12-12)
-
-`scripts/ccn-report.cjs` read `cols[1]` from lizard's CSV as CCN. The column order is
-`0=CCN, 1=nloc, ...`, so the baseline had always recorded **line counts**, not complexity. Fixed
-(`cols[0]`), and the baseline regenerated with real values (1161 functions).
-
-With the counter corrected, the measurement is: **666 of 1524 functions exceed CCN 5**.
-
-That number has to be read against how lizard counts TypeScript, which was measured directly:
-
-| Case | lizard | textbook CCN |
-|---|---|---|
-| multi-line function, no branches | 3 | 1 |
-| multi-line, one `if` | 4 | 2 |
-| multi-line, two `if` | 5 | 3 |
-| single-line function, any branches | 1 | — |
-
-A constant **+2 offset** on multi-line functions; single-line functions are not counted. Across the
-corpus the median is 5 (the threshold itself) and only two functions land on 2 — the counter skips
-that value for TS.
-
-So "CCN > 5" here means "textbook CCN > 3". Clearing it would require splitting nearly every
-function to satisfy a counter that miscounts them, which would make the code worse than the debt it
-is supposed to represent.
-
-**What the gate is good for now**: the ratchet. With a correct baseline, a function that grows is
-blocked, which is the regression guard the mechanism was built for. The flat threshold is not a
-quality bar for this language and is not treated as one.
-
-If a real complexity metric is wanted for TS, it needs a counter that does not have the +2 offset
-and does not ignore single-line functions. That is a separate piece of work, and lizard cannot be
-configured around it.
+**Lesson worth keeping**: the two engines disagreed, and I resolved the disagreement by deciding
+which one I believed instead of re-reading the format definition. A one-line look at the CSV header
+would have settled it before anything was changed. When two measurements disagree, the next step is
+to read the specification, not to pick the more convenient number.
 
 ## Release Tooling Limitations
 

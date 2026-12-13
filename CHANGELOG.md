@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.13] - 2026-12-14
+
+### Changed
+
+**Six more functions under CCN 5** (85 → 79 in the baseline population), all behaviour-preserving
+extractions with the existing tests as the check.
+
+`adapters/dsh-io.ts` is now clear of over-threshold functions: the providers-block lookup split into
+"find the key line / assert exactly one / find the block end", and the provider lookup into "item
+indent / find item start / find item end". `checkers/dangerous-command-scan.ts` likewise:
+`structuredSpansOf` became a map-and-filter over a span validator, and the two prose/compose
+predicates each split into "is this shape" and "does the surrounding context say prose".
+
+One detail worth recording, because the refactor nearly introduced it: `scanDownloadThenExecute`
+originally read the download target from regex capture group `m[1]`. My first extraction passed the
+matched text instead and re-parsed the target back out of it with another regex — which happened to
+keep the tests green while changing what "the target" means. It now takes the `RegExpMatchArray`
+itself. **A refactor that turns a capture group into a string re-parse is not behaviour-preserving
+even when the suite agrees.**
+
 ## [0.17.12] - 2026-12-12
 
 ### Corrected

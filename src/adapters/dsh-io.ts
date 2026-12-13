@@ -53,52 +53,91 @@ function indentOf(line: string): number {
  * 因为"改哪一个"无法从文本判定。
  */
 export function providersBlockRange(lines: readonly string[], providersKey: string): ProviderRange {
-  const hits: number[] = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    if (new RegExp(`^( *)(?:${escapeRe(providersKey)}|[\\"']${escapeRe(providersKey)}[\\"']):\\s*(?:#.*)?$`).test(lines[i]!)) {
-      hits.push(i);
-    }
-  }
+  const hits = keyLineIndices(lines, providersKey);
+  assertExactlyOneBlock(hits, providersKey);
+  const start = hits[0]!;
+  return { from: start, to: blockEnd(lines, start) };
+}
+
+/** `providersKey:`（可带引号，可带尾注释）出现的所有行号。 */
+function keyLineIndices(lines: readonly string[], providersKey: string): number[] {
+  const re = providersKeyRe(providersKey);
+  const out: number[] = [];
+  for (let i = 0; i < lines.length; i += 1) if (re.test(lines[i]!)) out.push(i);
+  return out;
+}
+
+function providersKeyRe(providersKey: string): RegExp {
+  const k = escapeRe(providersKey);
+  return new RegExp(`^( *)(?:${k}|["']${k}["']):\\s*(?:#.*)?$`);
+}
+
+/** 0 处或多处都拒绝写入：前者会凭空造结构，后者无法确定改哪一块。 */
+function assertExactlyOneBlock(hits: readonly number[], providersKey: string): void {
   if (hits.length === 0) throw new Error(`找不到 ${providersKey}: 块，拒绝写入（本适配器不创建 profile 结构）`);
   if (hits.length > 1) throw new Error(`${providersKey}: 出现 ${hits.length} 次，无法确定改哪一块，拒绝写入`);
-  const start = hits[0]!;
+}
+
+/** 块结束行：下一个缩进不深于块头的有效行；没有则到文件末尾。 */
+function blockEnd(lines: readonly string[], start: number): number {
   const base = indentOf(lines[start]!);
-  let to = lines.length;
   for (let i = start + 1; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
-    if (indentOf(line) <= base) {
-      to = i;
-      break;
-    }
+    if (isSkippable(lines[i]!)) continue;
+    if (indentOf(lines[i]!) <= base) return i;
   }
-  return { from: start, to };
+  return lines.length;
+}
+
+/** 空行与注释行不参与缩进比较（否则块内空行会被当成块结束）。 */
+function isSkippable(line: string): boolean {
+  return line.trim() === "" || line.trimStart().startsWith("#");
 }
 
 /** `<providersKey>:` 块内某个 provider 的行区间（到下一个同级 provider 或块结束）。 */
 export function providerRange(lines: readonly string[], providersKey: string, providerId: string): ProviderRange | null {
   const block = providersBlockRange(lines, providersKey);
+  const itemIndent = itemIndentOf(lines, block, providersKey);
+  const from = findItemStart(lines, firstContentLine(lines, block), block.to, itemIndent, providerId);
+  if (from === null) return null;
+  return { from, to: itemEnd(lines, from, block.to, itemIndent) };
+}
+
+/** 块内子项的缩进：取第一条有效子项；块为空时按"块头 +2"推断，但要求比块头深。 */
+function itemIndentOf(lines: readonly string[], block: ProviderRange, providersKey: string): number {
   const blockIndent = indentOf(lines[block.from]!);
   const firstIdx = firstContentLine(lines, block);
   const itemIndent = firstIdx < block.to ? indentOf(lines[firstIdx]!) : blockIndent + 2;
   if (itemIndent <= blockIndent) throw new Error(`${providersKey}: 块没有子项，拒绝写入`);
+  return itemIndent;
+}
 
-  const start = firstContentLine(lines, block);
-  for (let i = start; i < block.to; i += 1) {
-    const line = lines[i]!;
-    if (indentOf(line) !== itemIndent) continue;
-    if (new RegExp(`^\\s*(?:${escapeRe(providerId)}|[\\"']${escapeRe(providerId)}[\\"']):\\s*$`).test(line)) {
-      let to = block.to;
-      for (let j = i + 1; j < block.to; j += 1) {
-        if (indentOf(lines[j]!) === itemIndent && !lines[j]!.trimStart().startsWith("#")) {
-          to = j;
-          break;
-        }
-      }
-      return { from: i, to };
-    }
+/** 找到指定 provider 的起始行；没有返回 null。 */
+function findItemStart(
+  lines: readonly string[],
+  start: number,
+  end: number,
+  itemIndent: number,
+  providerId: string,
+): number | null {
+  const re = providerIdRe(providerId);
+  for (let i = start; i < end; i += 1) {
+    if (indentOf(lines[i]!) !== itemIndent) continue;
+    if (re.test(lines[i]!)) return i;
   }
   return null;
+}
+
+function providerIdRe(providerId: string): RegExp {
+  const k = escapeRe(providerId);
+  return new RegExp(`^\\s*(?:${k}|["']${k}["']):\\s*$`);
+}
+
+/** provider 区间的结束行：下一个同级键（非注释）或块结束。 */
+function itemEnd(lines: readonly string[], from: number, blockTo: number, itemIndent: number): number {
+  for (let j = from + 1; j < blockTo; j += 1) {
+    if (indentOf(lines[j]!) === itemIndent && !lines[j]!.trimStart().startsWith("#")) return j;
+  }
+  return blockTo;
 }
 
 /** 区间内第一个非空、非注释行。 */
@@ -144,16 +183,41 @@ export function readBaseUrl(raw: string, providersKey: string, providerId: strin
 export function writeBaseUrl(path: string, providersKey: string, providerId: string, value: string): boolean {
   if (!existsSync(path)) throw new Error(`DSH profile 不存在：${path}（本适配器不创建 profile）`);
   const raw = readWithContext(path, "dsh profile");
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const lines = raw.split(/\r?\n/);
+  const at = requireBaseUrlLine(lines, providersKey, providerId);
+  const text = replaceLine(lines, at, value, raw);
+  if (text === raw) return false;
+  persistWithBackup(path, text, "dsh profile write");
+  return true;
+}
+
+/** 定位要改的行；provider 或 baseURL 缺失都拒绝——它们的语义不同，不能当"空位"补。 */
+function requireBaseUrlLine(lines: readonly string[], providersKey: string, providerId: string): number {
   const r = providerRange(lines, providersKey, providerId);
   if (r === null) throw new Error(`找不到 provider：${providerId}（拒绝新建：凭空创建会造成"已接入"的错觉）`);
   const at = baseUrlLine(lines, r);
   if (at === null) throw new Error(`provider ${providerId} 没有 baseURL 键（拒绝插入：无 baseURL 的 provider 语义不同）`);
-  const indent = /^\s*/.exec(lines[at]!)?.[0] ?? "";
-  const next = lines.map((l, i) => (i === at ? `${indent}baseURL: ${value}` : l));
-  const text = raw.endsWith("\n") ? next.join(eol) : next.join(eol).replace(new RegExp(`${eol}$`), "");
-  if (text === raw) return false;
-  persistWithBackup(path, text, "dsh profile write");
-  return true;
+  return at;
+}
+
+/** 把第 `at` 行换成新的 baseURL 行，保留原缩进与文件末尾换行形态。 */
+function replaceLine(lines: readonly string[], at: number, value: string, raw: string): string {
+  const next = lines.map((l, i) => (i === at ? baseUrlLineOf(l, value) : l));
+  return joinPreservingTrailingEol(next, raw);
+}
+
+function baseUrlLineOf(line: string, value: string): string {
+  const indent = /^\s*/.exec(line)?.[0] ?? "";
+  return `${indent}baseURL: ${value}`;
+}
+
+/** 按原文件的 EOL 拼接，并保持"末尾是否有换行"不变（否则整个文件都进 diff）。 */
+function joinPreservingTrailingEol(next: readonly string[], raw: string): string {
+  const eol = eolOf(raw);
+  const joined = next.join(eol);
+  return raw.endsWith("\n") ? joined : joined.replace(new RegExp(`${eol}$`), "");
+}
+
+function eolOf(raw: string): string {
+  return raw.includes("\r\n") ? "\r\n" : "\n";
 }

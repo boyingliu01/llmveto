@@ -208,12 +208,16 @@ function scanDownloadThenExecute(text: string): readonly { readonly offset: numb
   if (!mayDownload(text)) return [];
   const out: { offset: number; text: string }[] = [];
   for (const m of text.matchAll(DOWNLOAD_RULE.re)) {
-    // 落盘目标可以是绝对路径（/tmp/p.sh）：只要不是 URL、也不是 `-`（stdout）。
-    if (!isLocalDownloadTarget(m[1] ?? "")) continue;
-    if (!executesAfter(text, m.index + m[0].length)) continue;
-    out.push({ offset: m.index, text: m[0] });
+    if (isDownloadThenExecute(text, m)) out.push({ offset: m.index, text: m[0] });
   }
   return out;
+}
+
+/** 该处是否构成"下载后执行"：落盘目标必须是本地路径，且其后确实有执行动作。 */
+function isDownloadThenExecute(text: string, m: RegExpMatchArray): boolean {
+  // 落盘目标可以是绝对路径（/tmp/p.sh）：只要不是 URL、也不是 `-`（stdout）。
+  if (!isLocalDownloadTarget(m[1] ?? "")) return false;
+  return executesAfter(text, (m.index ?? 0) + m[0].length);
 }
 
 /**
@@ -262,16 +266,36 @@ interface StructuredSpan {
 function structuredSpansOf(meta: Readonly<Record<string, unknown>>): readonly StructuredSpan[] {
   const v = meta.structured_spans;
   if (!Array.isArray(v)) return [];
-  const out: StructuredSpan[] = [];
-  for (const s of v) {
-    if (!s || typeof s !== "object") continue;
-    const r = s as Record<string, unknown>;
-    const { start, end, kind } = r;
-    if (typeof start !== "number" || typeof end !== "number") continue;
-    if (kind !== "tool_arguments" && kind !== "tool_result") continue;
-    out.push({ start, end, kind });
-  }
-  return out;
+  return v.map(asSpan).filter((s): s is StructuredSpan => s !== null);
+}
+
+/**
+ * 声明面里的一个区间 → 规范形态；任一字段不合法就丢弃。
+ *
+ * 丢弃而不是抛：结构化声明来自请求体，畸形条目不该让整次扫描失败——但也不能被
+ * 当作合法区间使用，否则"区间外"的判定会凭空放宽。
+ */
+function asSpan(s: unknown): StructuredSpan | null {
+  if (!isRecordLike(s)) return null;
+  const bounds = boundsOf(s);
+  if (bounds === null) return null;
+  if (!isSpanKind(s.kind)) return null;
+  return { start: bounds.start, end: bounds.end, kind: s.kind };
+}
+
+function isRecordLike(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object";
+}
+
+/** 区间的两个端点必须是数字；缺一个就整条作废（半条区间无法参与"是否落在区间内"）。 */
+function boundsOf(s: Record<string, unknown>): { start: number; end: number } | null {
+  if (typeof s.start !== "number") return null;
+  if (typeof s.end !== "number") return null;
+  return { start: s.start, end: s.end };
+}
+
+function isSpanKind(k: unknown): k is "tool_arguments" | "tool_result" {
+  return k === "tool_arguments" || k === "tool_result";
 }
 
 /** 命中 offset 是否落在某个结构化载荷区间内；返回该区间（或 undefined）。 */
@@ -398,12 +422,23 @@ function isJsonFieldValue(text: string, offset: number): boolean {
 
 /** 两侧成对引号 + 前面是空白/标点 = 句子里的引用，不是执行。 */
 function isProseQuote(text: string, match: { offset: number; text: string }): boolean {
+  if (!isWrappedInSameQuote(text, match)) return false;
+  return startsProseRun(text, match.offset);
+}
+
+/** 命中文本是否被同一对引号包住——散文引用只在成对引号内才算。 */
+function isWrappedInSameQuote(text: string, match: { offset: number; text: string }): boolean {
   const before = text[match.offset - 1];
   const after = text[match.offset + match.text.length];
-  const paired = (before === '"' && after === '"') || (before === "'" && after === "'");
-  if (!paired) return false;
-  const beforeQuote = text.slice(Math.max(0, match.offset - 2), match.offset - 1);
-  return /[\s,;:!?]/.test(beforeQuote) || match.offset === 1;
+  if (before === '"' && after === '"') return true;
+  return before === "'" && after === "'";
+}
+
+/** 引号前是标点/空白，或整段以引号开头 → 这是散文式引用而非命令。 */
+function startsProseRun(text: string, offset: number): boolean {
+  if (offset === 1) return true;
+  const beforeQuote = text.slice(Math.max(0, offset - 2), offset - 1);
+  return /[\s,;:!?]/.test(beforeQuote);
 }
 
 /** 在当前行内是否位于未配对的单反引号之间（markdown 行内代码）。 */

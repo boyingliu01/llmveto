@@ -119,19 +119,32 @@ function indentWidth(line: string): number {
 }
 
 function findBlock(lines: readonly string[]): { from: number; to: number; itemIndent: number } | null {
-  const idx = lines.findIndex((l) => new RegExp(`^( *)${PROVIDERS_KEY}:\\s*(?:#.*)?$`).test(l));
-  if (idx === -1) return null;
-  const base = indentWidth(lines[idx]!);
-  let to = lines.length;
-  for (let i = idx + 1; i < lines.length; i += 1) {
-    const t = lines[i]!.trim();
-    if (t !== "" && !t.startsWith("#") && indentWidth(lines[i]!) <= base) {
-      to = i;
-      break;
-    }
+  const from = lines.findIndex((l) => new RegExp(`^( *)${PROVIDERS_KEY}:\\s*(?:#.*)?$`).test(l));
+  if (from === -1) return null;
+  const base = indentWidth(lines[from]!);
+  const to = blockEndAfter(lines, from, base);
+  return { from, to, itemIndent: itemIndentAt(lines, from, to, base) };
+}
+
+/** 块结束行：下一条缩进不深于块头的非空非注释行；没有则文件末尾。 */
+function blockEndAfter(lines: readonly string[], from: number, base: number): number {
+  for (let i = from + 1; i < lines.length; i += 1) {
+    if (isIgnorable(lines[i]!)) continue;
+    if (indentWidth(lines[i]!) <= base) return i;
   }
-  const first = lines.slice(idx + 1, to).find((l) => l.trim() !== "" && !l.trim().startsWith("#"));
-  return { from: idx, to, itemIndent: first === undefined ? base + 2 : indentWidth(first) };
+  return lines.length;
+}
+
+/** 空行与注释不参与缩进比较。 */
+function isIgnorable(line: string): boolean {
+  const t = line.trim();
+  return t === "" || t.startsWith("#");
+}
+
+/** 子项缩进取第一条有效子项；块为空时按"块头 +2"推断。 */
+function itemIndentAt(lines: readonly string[], from: number, to: number, base: number): number {
+  const first = lines.slice(from + 1, to).find((l) => !isIgnorable(l));
+  return first === undefined ? base + 2 : indentWidth(first);
 }
 
 /**
@@ -186,17 +199,13 @@ export const dshAdapter: Adapter = {
    */
   detectDrift(current: Record<string, unknown>, gatewayBaseUrl: string): readonly ConfigId[] {
     const providers = (current.providers ?? {}) as Record<string, { baseURL?: string } | undefined>;
-    const direct = new Set((current[DIRECT_PROVIDERS_KEY] ?? []) as readonly string[]);
-    const drift: ConfigId[] = [];
-    for (const id of Object.keys(providers)) {
-      const url = providers[id]?.baseURL;
-      if (url === undefined) continue;
-      if (url === routeFor(gatewayBaseUrl, id)) continue;
-      if (isLoopbackUpstream(url)) continue;
-      if (direct.has(id)) continue; // 用户声明过"这条直连是故意的"
-      drift.push({ id: `dsh.provider.${id}.baseURL`, description: `${id} provider 直连外部上游` });
-    }
-    return drift;
+    const ctx: DriftContext = {
+      gatewayBaseUrl,
+      direct: new Set((current[DIRECT_PROVIDERS_KEY] ?? []) as readonly string[]),
+    };
+    return Object.entries(providers)
+      .map(([id, p]) => driftOf(id, p?.baseURL, ctx))
+      .filter((d): d is ConfigId => d !== null);
   },
 
   defaultConfigPath(env: Env): string {
@@ -250,3 +259,26 @@ export const dshAdapter: Adapter = {
     return path;
   },
 };
+
+/** 判定漂移所需的上下文：网关地址与用户声明的直连名单。 */
+interface DriftContext {
+  readonly gatewayBaseUrl: string;
+  readonly direct: ReadonlySet<string>;
+}
+
+/**
+ * 单个 provider 的漂移判定；不漂移返回 null。
+ *
+ * 四种"不算漂移"各有理由，且顺序有意义：
+ *   - 没有 baseURL：这条 provider 不走 HTTP，与网关无关
+ *   - 已指向网关：本来就是我们要的状态
+ *   - 指向本机任何回环：用户有本地代理，不是绕过网关去外部
+ *   - 用户在直连名单里声明过：**这是他的选择**，报告它等于反复劝他改回去
+ */
+function driftOf(id: string, url: string | undefined, ctx: DriftContext): ConfigId | null {
+  if (url === undefined) return null;
+  if (url === routeFor(ctx.gatewayBaseUrl, id)) return null;
+  if (isLoopbackUpstream(url)) return null;
+  if (ctx.direct.has(id)) return null;
+  return { id: `dsh.provider.${id}.baseURL`, description: `${id} provider 直连外部上游` };
+}

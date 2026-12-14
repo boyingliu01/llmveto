@@ -475,44 +475,98 @@ function ruleHitFindingReason(findings: readonly EvidenceFinding[]): string | un
 interface CanaryStep { readonly forwardedBody: string; readonly meta: CanaryRequestMeta | null; readonly gatewayReason?: "registry_unavailable" | "inject_skipped"; }
 
 /** canary 注入编排（D-04，§4.4 时序 deriveSessionKey → assign → snapshot → inject）：前置 = 受管路径且未 block（调用点保证）。registry 不可用 → 不注入不匹配 + reason + 计数（fail-open 可观测，§4.3 不得静默）。 */
-function orchestrateCanary(
-  core: GatewayCore,
-  req: { body: string; headers: Record<string, string>; client: string; providerId: string; wireFormat?: WireFormat },
-): CanaryStep {
+function orchestrateCanary(core: GatewayCore, req: CanaryRequest): CanaryStep {
+  const skip = canarySkipReason(core, req);
+  return skip === null ? injectCanary(core, req) : skip;
+}
+
+/**
+ * 决定"是否进入注入流程"；返回要原样转发的跳过结果，或 null 表示应当注入。
+ *
+ * 三处跳过各自记账，因为它们的含义不同：
+ *   - 判定域外：正常（未配置 canary 或这条路由本就不管），零计数零字段
+ *   - 协议不支持：**显式不注入并记账**——"没注入"必须是可观测事实，不能是沉默的缺口
+ *   - registry 不可用：能注入但拿不到 canary，属覆盖降级
+ */
+function canarySkipReason(core: GatewayCore, req: CanaryRequest): CanaryStep | null {
   const store = core.canary;
-  if (store === null || !core.canaryRoutes().has(`${req.client}/${req.providerId}`)) {
-    return { forwardedBody: req.body, meta: null }; // 判定域外：未配置或非受管路径（≠ inject_skipped，零计数零字段）
-  }
-  // SL-12（REQ-V2bA-13 / D4）：注入只对 chat 线格式生效。
-  // 两种新协议上**显式不注入并记账**——"没注入"必须是可观测事实，不能是沉默的缺口。
+  // isOutOfScope 已排除 null，但类型收窄不跨函数——这里显式断言，而不是在上面重复判空。
+  if (isOutOfScope(core, req)) return { forwardedBody: req.body, meta: null };
+  // SL-12（REQ-V2bA-13 / D4）：注入只对 chat 线格式生效
   if (req.wireFormat !== undefined && !supportsCanaryInjection(req.wireFormat)) {
     core.canaryMetrics.inject_skipped += 1;
     return { forwardedBody: req.body, meta: { canary_injected: false }, gatewayReason: "inject_skipped" };
   }
-  if (store.loadStatus.status !== "ok") {
+  if (store!.loadStatus.status !== "ok") {
     core.canaryMetrics.registry_unavailable += 1;
     return { forwardedBody: req.body, meta: { canary_injected: false }, gatewayReason: "registry_unavailable" };
   }
+  return null;
+}
+
+/**
+ * 判定域外：没配置 canary，或这条路由根本不在受管集合里。
+ *
+ * 与"跳过注入"是两件事：域外什么都不该记（零计数零字段），
+ * 而域内的跳过必须产生可观测的计数与 reason。
+ */
+function isOutOfScope(core: GatewayCore, req: CanaryRequest): boolean {
+  if (core.canary === null) return true;
+  return !core.canaryRoutes().has(`${req.client}/${req.providerId}`);
+}
+
+/** 执行注入：分配 canary、冻结候选快照、改写请求体。 */
+function injectCanary(core: GatewayCore, req: CanaryRequest): CanaryStep {
+  const store = core.canary!;
   const sessionKey = deriveSessionKey(req.headers, req.body);
   const { canary } = store.assign(sessionKey); // 分配点 = 过闸时
-  const candidates = store.snapshot(sessionKey); // 冻结只读快照（跨客户端共享；在途请求不受后续轮换影响）
-  // P1-2 归因面：同一集合、同一排除语义，额外保留来源会话键（命中时可报「谁串进了谁」）。
-  const candidatesWithOrigin = store.snapshotWithOrigin(sessionKey);
   const result = inject(req.body, canary);
-  const meta = (injected: boolean): CanaryRequestMeta => ({
-    canary_injected: injected,
-    // 2026-12-02：自身 canary 以哈希哨兵下传。它留存在客户端上下文里，上游"没删干净"时会在
-    // **后续轮次**回显；只给候选集（跨会话快照）的话这条路径永远看不见（实测：单会话时为空）。
-    canary_self_entropy: canaryEntropyOf(canary),
-    canary_candidates: candidates,
-    canary_candidates_with_origin: candidatesWithOrigin,
-  });
+  return injectionStep(core, store, sessionKey, canary, result);
+}
+
+/** 注入结果 → CanaryStep。成功与失败都要带同一份 meta（候选集与自身熵）。 */
+function injectionStep(
+  core: GatewayCore,
+  store: NonNullable<GatewayCore["canary"]>,
+  sessionKey: string,
+  canary: string,
+  result: ReturnType<typeof inject>,
+): CanaryStep {
   if (!result.injected) {
     core.canaryMetrics.inject_skipped += 1;
-    return { forwardedBody: result.body, meta: meta(false), gatewayReason: "inject_skipped" };
+    return { forwardedBody: result.body, meta: canaryMeta(store, sessionKey, canary, false), gatewayReason: "inject_skipped" };
   }
   core.canaryMetrics.canary_injected += 1;
-  return { forwardedBody: result.body, meta: meta(true) };
+  return { forwardedBody: result.body, meta: canaryMeta(store, sessionKey, canary, true) };
+}
+
+/**
+ * 下传给 checker 的 canary 元信息。
+ *
+ * 2026-12-02：自身 canary 以哈希哨兵下传。它留存在客户端上下文里，上游"没删干净"时会在
+ * **后续轮次**回显；只给候选集（跨会话快照）的话这条路径永远看不见（实测：单会话时为空）。
+ */
+function canaryMeta(
+  store: NonNullable<GatewayCore["canary"]>,
+  sessionKey: string,
+  canary: string,
+  injected: boolean,
+): CanaryRequestMeta {
+  return {
+    canary_injected: injected,
+    canary_self_entropy: canaryEntropyOf(canary),
+    canary_candidates: store.snapshot(sessionKey), // 冻结只读快照（跨客户端共享；在途请求不受后续轮换影响）
+    canary_candidates_with_origin: store.snapshotWithOrigin(sessionKey),
+  };
+}
+
+/** 注入请求的入参（字段与 orchestrateCanary 的入参一致）。 */
+interface CanaryRequest {
+  readonly body: string;
+  readonly headers: Record<string, string>;
+  readonly client: string;
+  readonly providerId: string;
+  readonly wireFormat?: WireFormat;
 }
 
 /** handler 的统一返回形状：流式路径用 getter，交付完成时才读终止真值。 */

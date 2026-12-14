@@ -58,16 +58,33 @@ function parseRecord(line: string): EvidenceRecord | null {
 }
 
 export function aggregateEvidence(path: string): AggregateResult {
-  if (!existsSync(path)) return { status: "degraded", reason: "no_file" };
-  let raw: string;
-  try { raw = readFileSync(path, "utf8"); } catch { return { status: "degraded", reason: "parse_error" }; }
+  if (!existsSync(path)) return DEGRADED_NO_FILE;
+  const raw = readOrNull(path);
+  if (raw === null) return DEGRADED_PARSE;
   const lines = raw.split("\n").filter((l) => l.length > 0);
   if (lines.length === 0) return { status: "ok", counts: ZERO };
+  return countAll(lines);
+}
+
+/** 读文件；读不出来（权限/损坏）当作解析失败——聚合结果此时不可信。 */
+function readOrNull(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** 逐行计数；任何一行解析不了就整体降级（部分计数会被误读成"这段时间就这么点流量"）。 */
+function countAll(lines: readonly string[]): AggregateResult {
   const counts: MutableCounts = { allowed: 0, blocked: 0, warned: 0, terminated: 0, degraded: 0 };
   for (const line of lines) {
     const rec = parseRecord(line);
-    if (rec === null) return { status: "degraded", reason: "parse_error" };
+    if (rec === null) return DEGRADED_PARSE;
     countAction(rec.action_taken, counts);
   }
   return { status: "ok", counts: { total: lines.length, ...counts } };
 }
+
+const DEGRADED_NO_FILE: AggregateResult = { status: "degraded", reason: "no_file" };
+const DEGRADED_PARSE: AggregateResult = { status: "degraded", reason: "parse_error" };

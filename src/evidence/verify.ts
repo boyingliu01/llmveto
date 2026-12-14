@@ -111,17 +111,24 @@ function readEvidenceText(path: string): { readonly raw: string } | { readonly f
 }
 
 export function verifyEvidenceFile(path: string): VerifyResult {
-  if (!existsSync(path)) {
-    return { ok: false, kind: "no_file", message: `evidence file not found: ${path}` };
-  }
+  if (!existsSync(path)) return noFile(path);
   const read = readEvidenceText(path);
   if ("failure" in read) return read.failure;
   const lines = read.raw.split("\n").filter((l) => l.length > 0);
   // 空文件/仅空白 = 链被整体清空。这不是"0 条记录的合法链"：writer 从不产出空文件，
   // 故它与尾部截断同族（AC-VETO-010-05）。
-  if (lines.length === 0) {
-    return { ok: false, kind: "chain_broken", first_bad_seq: 0, reason: "empty_chain" };
-  }
+  if (lines.length === 0) return EMPTY_CHAIN;
+  return verifyLines(lines);
+}
+
+function noFile(path: string): VerifyResult {
+  return { ok: false, kind: "no_file", message: `evidence file not found: ${path}` };
+}
+
+const EMPTY_CHAIN: VerifyResult = { ok: false, kind: "chain_broken", first_bad_seq: 0, reason: "empty_chain" };
+
+/** 逐行校验并从 0 开始接链。 */
+function verifyLines(lines: readonly string[]): VerifyResult {
   let prev: EvidenceRecord | null = null;
   for (let i = 0; i < lines.length; i++) {
     const verdict = verifyLineAt(lines[i]!, i, prev);

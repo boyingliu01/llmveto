@@ -79,10 +79,19 @@ function checkMissingRequired(
 ): Finding | null {
   const fields = reqMap[call.name];
   if (!fields?.length) return null;
-  let args: Record<string, unknown>;
-  try { args = JSON.parse(call.arguments); } catch { return null; }
-  if (typeof args !== "object" || !args) return null;
+  const args = parseArgs(call.arguments);
+  if (args === null) return null;
   return fields.some((f) => !(f in args)) ? makeFinding("missing-required-args") : null;
+}
+
+/** 解析 arguments；非对象或不可解析都返回 null（那两种情形由别的子规则负责）。 */
+function parseArgs(raw: string): Record<string, unknown> | null {
+  try {
+    const v: unknown = JSON.parse(raw);
+    return v !== null && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }
 
 function checkInvalidJson(call: ToolCallShape): Finding | null {

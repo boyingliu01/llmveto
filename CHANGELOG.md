@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.19] - 2026-12-14
+
+### Changed
+
+**Fourteen more functions under CCN 5** (41 → 35 in the baseline population; the remaining `src/`
+count is 15).
+
+`dsh.ts`'s `detectDrift` now states its four "not drift" reasons in one predicate per reason, ordered,
+with the reasoning attached — no `baseURL`, already pointing at the gateway, pointing at any loopback
+proxy, or explicitly declared direct by the user. That last one deserves the comment it has: reporting
+a provider the user declared direct is how this project previously nagged someone into re-editing a
+config 42 times in one day.
+
+`core.ts`'s `orchestrateCanary` split into "should this be skipped" and "inject it". Writing that split
+nearly cost the injection body itself — the first attempt deleted the actual assign/snapshot/rewrite
+steps and left only the surrounding scaffolding. `tsc` caught it immediately (`Cannot find name
+'injectCanary'`), which is the argument for doing this with the type checker running rather than with
+edit-and-eyeball.
+
+`evidence/verify.ts`, `evidence/aggregate.ts` and `tool-call-shape.ts` followed the same pattern:
+named result constants (`EMPTY_CHAIN`, `DEGRADED_PARSE`) so each return path says which verdict it
+produces instead of constructing one inline.
+
+1445 tests pass.
+
 ## [0.17.18] - 2026-12-14
 
 ### Fixed

@@ -42,18 +42,25 @@ const ORPHAN_ALLOW = new Map([
 ]);
 
 function walk(dir, out = []) {
-  let entries;
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return out;
-  }
-  for (const name of entries) {
+  for (const name of readdirOrEmpty(dir)) {
     const full = join(dir, name);
     if (statSync(full).isDirectory()) walk(full, out);
-    else if (full.endsWith(".ts")) out.push(full);
+    else if (isTs(full)) out.push(full);
   }
   return out;
+}
+
+/** 读目录；读不到（权限/不存在）当作空目录——遍历不该因此中断。 */
+function readdirOrEmpty(dir) {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+function isTs(file) {
+  return file.endsWith(".ts");
 }
 
 /** 收集一个目录下所有源码内容，拼成一段用于计数的文本。 */
@@ -84,13 +91,15 @@ function exportedNames(text) {
 
 /** 扫描一个符号的分类结果。 */
 function classify(srcText, testText, otherText, name) {
-  // 定义处本身算 1 次
-  if (countRefs(srcText, name) - 1 > 0) return "wired";
-  const inTests = countRefs(testText, name);
-  const inOthers = countRefs(otherText, name);
+  // 定义处本身算 1 次：扣掉之后还有引用才算接上
+  if (countRefs(srcText, name) > 1) return "wired";
+  return byTestRefs(countRefs(testText, name), countRefs(otherText, name));
+}
+
+/** 按"被测试 / 被其它"的引用数分类。两者都只字未提才是真正的孤儿。 */
+function byTestRefs(inTests, inOthers) {
   if (inTests === 0 && inOthers === 0) return "orphan";
-  if (inTests > 0 && inOthers === 0) return "tests-only";
-  return "wired";
+  return inTests > 0 && inOthers === 0 ? "tests-only" : "wired";
 }
 
 /** 逐个源文件收集导出及其分类。 */
@@ -111,24 +120,21 @@ function collect(srcFiles, texts) {
 
 /** 组装人类可读的问题清单；无问题返回空数组。 */
 function buildReport({ orphans, testsOnly }) {
-  const report = [];
   const unwaived = testsOnly.filter((o) => !ORPHAN_ALLOW.has(o.name));
   const known = new Set([...orphans, ...testsOnly].map((o) => o.name));
   const stale = [...ORPHAN_ALLOW.keys()].filter((n) => !known.has(n));
 
-  if (orphans.length > 0) {
-    report.push("零引用导出（src/tests/scripts 全无引用；注释声称'供测试使用'也不豁免）：");
-    for (const o of orphans) report.push(`  ${o.rel}::${o.name}`);
-  }
-  if (unwaived.length > 0) {
-    report.push("只被测试引用的导出（疑似漏接线，且未登记豁免）：");
-    for (const o of unwaived) report.push(`  ${o.rel}::${o.name}`);
-  }
-  if (stale.length > 0) {
-    report.push("豁免表里的符号已不存在（应删除该豁免）：");
-    for (const n of stale) report.push(`  ${n}`);
-  }
+  const report = [
+    ...section("零引用导出（src/tests/scripts 全无引用；注释声称'供测试使用'也不豁免）：", orphans),
+    ...section("只被测试引用的导出（疑似漏接线，且未登记豁免）：", unwaived),
+    ...section("已登记的豁免项已不存在（清单需要清理）：", stale.map((n) => ({ rel: "(waiver)", name: n }))),
+  ];
   return report;
+}
+
+/** 一节报告：有内容才加标题与条目，否则整节省略（不输出空标题）。 */
+function section(title, items) {
+  return items.length === 0 ? [] : [title, ...items.map((o) => `  ${o.rel}::${o.name}`)];
 }
 
 function main() {

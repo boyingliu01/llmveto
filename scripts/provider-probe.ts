@@ -96,8 +96,8 @@ function envKey(name: string): string {
 function jsonAtPath(raw: string, path: string): string {
   let cur: unknown = JSON.parse(raw);
   for (const seg of path.split(".")) {
-    if (cur === null || typeof cur !== "object") throw new Error(`apiKeyJsonPath ${path} not found`);
-    cur = (cur as Record<string, unknown>)[seg];
+    if (!isRecord(cur)) throw new Error(`apiKeyJsonPath ${path} not found`);
+    cur = cur[seg];
   }
   if (typeof cur !== "string" || cur.length === 0) throw new Error(`apiKeyJsonPath ${path} not a string`);
   return cur;
@@ -446,29 +446,48 @@ function isModelOption(o: unknown): boolean {
 }
 
 function sessionInfo(session: unknown): { sessionId?: string; configId?: string; hasConfig: boolean } {
-  if (session === null || typeof session !== "object") return { hasConfig: false };
-  const s = session as Record<string, unknown>;
-  const id = typeof s["sessionId"] === "string" ? s["sessionId"] : undefined;
-  const opts = Array.isArray(s["configOptions"]) ? s["configOptions"] : [];
-  const modelOpt = opts.find(isModelOption);
-  const configId = modelOpt === undefined ? undefined : (modelOpt as Record<string, unknown>)["id"];
+  if (!isRecord(session)) return { hasConfig: false };
+  const modelOpt = modelOptionOf(session);
   return {
-    ...optional("sessionId", id),
+    ...optional("sessionId", typeof session["sessionId"] === "string" ? session["sessionId"] : undefined),
     hasConfig: modelOpt !== undefined,
-    ...optional("configId", typeof configId === "string" ? configId : undefined),
+    ...optional("configId", configIdOf(modelOpt)),
   };
 }
 
+/** 会话声明的模型选项（configOptions 里 isModelOption 命中的那条）。 */
+function modelOptionOf(session: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (!Array.isArray(session["configOptions"])) return undefined;
+  const found = session["configOptions"].find(isModelOption);
+  return isRecord(found) ? found : undefined;
+}
+
+function configIdOf(modelOpt: Record<string, unknown> | undefined): string | undefined {
+  if (modelOpt === undefined) return undefined;
+  const id = modelOpt["id"];
+  return typeof id === "string" ? id : undefined;
+}
+
 function textOf(updates: readonly Record<string, unknown>[]): string {
-  const out: string[] = [];
+  const parts: string[] = [];
   for (const u of updates) {
-    const body = u["update"] !== null && typeof u["update"] === "object" ? (u["update"] as Record<string, unknown>) : u;
-    const content = body["content"];
-    if (content !== null && typeof content === "object" && typeof (content as Record<string, unknown>)["text"] === "string") {
-      out.push(String((content as Record<string, unknown>)["text"]));
-    }
+    const t = textIn(u);
+    if (t !== null) parts.push(t);
   }
-  return out.join("").replace(/\s+/g, " ").trim();
+  return parts.join("").replace(/\s+/g, " ").trim();
+}
+
+/** 从一条 update 里取 content.text；外层可能包了一层 `update` 信封。 */
+function textIn(u: Record<string, unknown>): string | null {
+  const body = isRecord(u["update"]) ? u["update"] : u;
+  const content = body["content"];
+  if (!isRecord(content)) return null;
+  const text = content["text"];
+  return typeof text === "string" ? text : null;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object";
 }
 
 function argOf(name: string, fallback?: string): string | undefined {

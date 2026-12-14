@@ -4,6 +4,7 @@ import type {
   Finding,
   NonStreamChecker,
   ScanUnit,
+  ScanWindow,
   StreamChecker,
 } from "../shared/types.ts";
 import { scanTexts, STREAM_WINDOW_OVERFLOW_LIMIT } from "../shared/types.ts";
@@ -139,39 +140,75 @@ function checkUnit(unit: ScanUnit): CheckerResult {
 export const checkToolCallShapeNonStream: NonStreamChecker = (unit) => checkUnit(unit);
 
 export const checkToolCallShapeStream: StreamChecker = (window, chunk) => {
-  const advanced = {
+  // 256KiB 硬顶的计量对象是**未闭合的 arguments 片段**（§4.2），不是普通正文。
+  // content/reasoning 片不累积、不参与越顶判定：各片独立判定，正文长度不受此顶约束。
+  if (chunk.meta.has_tool_call_payload !== true) return [checkUnit(chunk), advance(window, chunk)] as const;
+  return judgeAccumulated(window, chunk);
+};
+
+/** 窗口推进：cursor 前移，extra 原样透传（由调用方决定是否改写 extra）。 */
+function advance(window: ScanWindow, chunk: ScanUnit): ScanWindow {
+  return {
     pendingBytes: window.pendingBytes,
     cursor: window.cursor + chunk.text.length,
     ...(window.extra !== undefined ? { extra: window.extra } : {}),
   };
-  // 256KiB 硬顶的计量对象是**未闭合的 arguments 片段**（§4.2），不是普通正文。
-  // content/reasoning 片不累积、不参与越顶判定：各片独立判定，正文长度不受此顶约束。
-  if (chunk.meta.has_tool_call_payload !== true) {
-    return [checkUnit(chunk), advanced] as const;
-  }
-  const prevBytes = typeof window.extra?.[ACCUMULATED_BYTES_KEY] === "number"
-    ? (window.extra[ACCUMULATED_BYTES_KEY] as number) : 0;
-  // 口径 = UTF-8 字节（与 gateway 窗口账本 consumedBytes 一致）；UTF-16 长度会在
-  // CJK 文本上低估实际留存最高 3 倍。
-  const curBytes = prevBytes + Buffer.byteLength(chunk.text, "utf8");
-  if (curBytes > WINDOW_LIMIT) {
-    return [{ verdict: "error", evidence: [], reason: "window_overflow" }, {
-      pendingBytes: window.pendingBytes, cursor: window.cursor + chunk.text.length,
-      extra: { ...window.extra, [ACCUMULATED_BYTES_KEY]: curBytes },
-    }] as const;
-  }
-  const prev = typeof window.extra?.accumulatedText === "string" ? window.extra.accumulatedText : "";
-  const acc = prev + chunk.text;
-  // 只有可能闭合一个结构时才重扫累积文本：未闭合片段逐帧全文 JSON.parse 是
-  // O(n²)，在 G1 12ms/片预算下长 arguments 流会自超时（checker_timeout 误阻断）。
-  const next = {
-    pendingBytes: window.pendingBytes, cursor: window.cursor + chunk.text.length,
-    extra: { ...window.extra, accumulatedText: acc, [ACCUMULATED_BYTES_KEY]: curBytes },
-  } as const;
+}
+
+/**
+ * 工具载荷帧：先算累积字节，越顶即报 window_overflow，否则判形状。
+ *
+ * 口径 = UTF-8 字节（与 gateway 窗口账本 consumedBytes 一致）；UTF-16 长度会在
+ * CJK 文本上低估实际留存最高 3 倍。
+ */
+function judgeAccumulated(window: ScanWindow, chunk: ScanUnit): readonly [CheckerResult, ScanWindow] {
+  const curBytes = accumulatedBytes(window) + Buffer.byteLength(chunk.text, "utf8");
+  if (curBytes > WINDOW_LIMIT) return overflowOutcome(window, chunk, curBytes);
+  return accumulatedVerdict(window, chunk, curBytes);
+}
+
+function accumulatedBytes(window: ScanWindow): number {
+  const v = window.extra?.[ACCUMULATED_BYTES_KEY];
+  return typeof v === "number" ? v : 0;
+}
+
+function overflowOutcome(window: ScanWindow, chunk: ScanUnit, curBytes: number): readonly [CheckerResult, ScanWindow] {
+  return [
+    { verdict: "error", evidence: [], reason: "window_overflow" },
+    accumulate(window, chunk, curBytes),
+  ];
+}
+
+/**
+ * 未越顶时的判定。
+ *
+ * 只有可能闭合一个结构时才重扫累积文本：未闭合片段逐帧全文 JSON.parse 是 O(n²)，
+ * 在 G1 12ms/片预算下长 arguments 流会自超时（checker_timeout 误阻断）。
+ */
+function accumulatedVerdict(window: ScanWindow, chunk: ScanUnit, curBytes: number): readonly [CheckerResult, ScanWindow] {
+  const acc = accumulatedText(window) + chunk.text;
+  const next = accumulate(window, chunk, curBytes, acc);
   if (!chunk.text.includes("}")) return [{ verdict: "clean", evidence: [] }, next] as const;
-  const result = checkUnit({ ...chunk, text: acc });
-  return [result, next] as const;
-};
+  return [checkUnit({ ...chunk, text: acc }), next] as const;
+}
+
+function accumulatedText(window: ScanWindow): string {
+  const v = window.extra?.accumulatedText;
+  return typeof v === "string" ? v : "";
+}
+
+/** 推进窗口并记录累积文本与字节数；`acc` 省略时不改写 accumulatedText。 */
+function accumulate(window: ScanWindow, chunk: ScanUnit, curBytes: number, acc?: string): ScanWindow {
+  return {
+    pendingBytes: window.pendingBytes,
+    cursor: window.cursor + chunk.text.length,
+    extra: {
+      ...window.extra,
+      ...(acc === undefined ? {} : { accumulatedText: acc }),
+      [ACCUMULATED_BYTES_KEY]: curBytes,
+    },
+  };
+}
 
 export const TOOL_CALL_SHAPE_SPEC = {
   id: CHECKER_ID, side: "response", synchronous: true, safetyClass: true, threat: "T2a",

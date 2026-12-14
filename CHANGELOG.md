@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.20] - 2026-12-14
+
+### Changed
+
+**Eight more functions under CCN 5** (35 → 27). `src/` is down to 15; the rest are in `scripts/` and
+`bench/`.
+
+`tool-call-shape.ts`'s stream checker was the delicate one. Its two concerns — "should the window
+advance" and "is the accumulated arguments blob over the 256 KiB cap, or now parseable" — were fused
+with a `nested ?: ` and an inline object literal built twice. Splitting them required preserving an
+ordering that is load-bearing: the accumulation must be written into `extra` exactly once per frame,
+and the `}` check must happen *before* the JSON.parse, because parsing an unclosed blob every frame
+is O(n²) and self-times-out under the G1 12 ms/frame budget. My first version called `accumulate`
+twice and a test caught it immediately.
+
+The orphan-export checker got the same treatment (`section` / `byTestRefs` / `readdirOrEmpty`), which
+is worth noting only because that script is what caught the dropped branch two releases ago — keeping
+it readable matters more than its size suggests.
+
+1453 tests pass.
+
 ## [0.17.19] - 2026-12-14
 
 ### Changed

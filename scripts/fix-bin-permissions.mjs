@@ -21,8 +21,8 @@ const CLI = join(ROOT, "dist", "cli", "index.js");
 
 /** `bin` 指向的入口需要 0755；Windows 无此概念，直接跳过。 */
 export function fixBinPermissions(path = CLI, platform = process.platform) {
-  if (platform === "win32") return "skipped (win32 has no POSIX permission bits)";
-  if (!existsSync(path)) return `missing: ${path} (build first)`;
+  const skip = skipReason(path, platform);
+  if (skip !== null) return skip;
   try {
     chmodSync(path, 0o755);
   } catch (err) {
@@ -30,6 +30,12 @@ export function fixBinPermissions(path = CLI, platform = process.platform) {
     throw new Error(`fix-bin-permissions: cannot chmod ${path}`, { cause: err });
   }
   return `chmod 755 ${path}`;
+}
+
+/** 无需或无法补权限时给出说明；可执行则返回 null。 */
+function skipReason(path, platform) {
+  if (platform === "win32") return "skipped (win32 has no POSIX permission bits)";
+  return existsSync(path) ? null : `missing: ${path} (build first)`;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

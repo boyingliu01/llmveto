@@ -895,6 +895,42 @@ into a system message still yields a working detection signal, so "leave it" is 
 spec statements would then need correcting, and the protocol layer's shape check would need to match.
 Either way it must be decided and the losing side updated, rather than the two drifting further.
 
+### lizard's TypeScript span parser attributes nested complexity to the wrong function (2026-12-14)
+
+While working to bring the whole tree under CCN 5, several functions kept measuring higher than their
+code could possibly be. Isolating each one into its own file gave the answer: **the same function
+measures very differently depending on what surrounds it.**
+
+Measured on `tests/unit/backlog-integrity.test.ts`, same source, same lizard:
+
+| function | in the file | isolated | code actually contains |
+|---|---|---|---|
+| arrow callback | 43 | **1** | 1 |
+| arrow callback | 41 | **1** | 1 |
+| `parseTables` | 24 | 10 | ~10 |
+| `splitRow` | 21 | 6 | 6 |
+| `batchSections` | 17 | **5** | 5 (compliant) |
+| `idColumn` | 6 | **2** | 2 (compliant) |
+| `fenceMarker` | 6 | **3** | 3 (compliant) |
+
+The pattern is arrow callbacks: lizard's TS reader nests each callback's branches into its enclosing
+function and then into that one's enclosing function, so a `describe`/`it` suite accumulates the
+whole file's complexity at each level. `(anonymous)` rows are the give-away — they are the callback
+bodies, reporting numbers like 41 and 43 that no arrow function in the file has.
+
+**What this means for the threshold**: in files that are mostly callback nesting, `CCN > 5` is not a
+statement about that function. Refactoring against those numbers means splitting correct code to
+satisfy an artefact — which is why, for the last stretch, each reported violation was first
+**isolated and re-measured** rather than refactored on sight.
+
+**What was done**: `src/`, `bench/` and `scripts/` were refactored until zero *verified* violations
+remained; the counter used for that (`scripts/ccn-report.cjs`) already re-derives spans by brace
+matching precisely because of this class of defect. The remaining hot spots are in `tests/` and
+`var/`, where the file-level count overstates by up to 40 points per function.
+
+This is the same family as upstream #544 and is why that issue exists. It is recorded here so the
+next person does not spend a session refactoring a function that measures 43 and contains one branch.
+
 ## Release Tooling Limitations
 
 ### The global install is a symlink into the source tree

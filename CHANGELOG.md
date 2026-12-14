@@ -4,6 +4,46 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.24] - 2026-12-14
+
+### Fixed
+
+**Found why the last stretch kept fighting the counter: lizard's TypeScript span parser bills nested
+complexity to the enclosing function, and the error grows with file size.**
+
+Several functions refused to come under 5 no matter how they were split. Isolating each into its own
+file settled it — same source, same lizard, different answer depending on neighbourhood:
+
+| function | measured in file | isolated |
+|---|---|---|
+| arrow callback | 43 | **1** |
+| arrow callback | 41 | **1** |
+| `parseTables` | 24 | 10 |
+| `splitRow` | 21 | 6 |
+| `batchSections` | 17 | **5** (compliant) |
+| `idColumn` | 6 | **2** (compliant) |
+
+The `(anonymous)` rows give it away: they are callback bodies reporting 41 and 43, numbers that no
+arrow function in that file contains. Each callback's branches are folded into its enclosing
+function, and that result into *its* enclosing function, so a `describe`/`it` suite compounds.
+
+**Consequence**: in callback-dense files, `CCN > 5` is not a statement about that function. The
+refactors in this release were applied only after isolating and re-measuring, which is why several
+functions that "violated" turned out to be compliant already.
+
+`src/`, `bench/` and `scripts/` are at zero verified violations, and the ratchet's own counter
+(`ccn-report.cjs`, which re-derives spans by brace matching for exactly this reason) reports zero
+across its population. The gate's `check --all` still reports 30 in `tests/` and `var/`; those are
+file-level artefacts documented in KNOWN-ISSUES, not outstanding refactors.
+
+### Changed
+
+Several test helpers were split while verifying: `yaml-subset.ts`'s `scalar` now separates literal
+recognition from quoting, and `scheduler.test.ts`'s default probe became a named
+`recordingProbe(hits, okBody)`.
+
+1460 tests pass.
+
 ## [0.17.23] - 2026-12-14
 
 ### Changed

@@ -84,10 +84,32 @@ function parseKeyLine(lines: string[], i: number, indent: number, trimmed: strin
 
 function scalar(raw: string): YamlValue {
   const s = raw.trim();
-  if (s === "true") return true;
-  if (s === "false") return false;
-  if (s === "null" || s === "~" || s === "") return null;
-  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) return s.slice(1, -1);
+  const literal = scalarLiteral(s);
+  if (literal !== undefined) return literal.value;
+  if (isQuoted(s)) return s.slice(1, -1);
   return s;
+}
+
+/** YAML 的三种字面量（布尔/空/数字）；不是字面量返回 undefined。 */
+function scalarLiteral(s: string): { readonly value: YamlValue } | undefined {
+  if (s === "true") return { value: true };
+  if (s === "false") return { value: false };
+  if (isNullLiteral(s)) return { value: null };
+  if (!isNumericLiteral(s)) return undefined;
+  return { value: Number(s) };
+}
+
+/** `null`、`~` 与空串都表示"没有值"。 */
+function isNullLiteral(s: string): boolean {
+  return s === "null" || s === "~" || s === "";
+}
+
+function isNumericLiteral(s: string): boolean {
+  return /^-?\d+(\.\d+)?$/.test(s);
+}
+
+/** 成对的单/双引号包裹。 */
+function isQuoted(s: string): boolean {
+  if (s.startsWith('"') && s.endsWith('"')) return true;
+  return s.startsWith("'") && s.endsWith("'");
 }

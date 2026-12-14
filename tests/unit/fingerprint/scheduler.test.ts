@@ -51,12 +51,7 @@ function setup(s: Setup = {}) {
   const c = clock();
   const patrol = s.patrol?.(store, c) ?? new Patrol({ store, now: c.now });
   const hits = s.hits ?? [];
-  const probe: FakeProbe =
-    s.probe ??
-    (async (url) => {
-      hits.push(url);
-      return { ok: true, status: HTTP_OK, body: okBody };
-    });
+  const probe: FakeProbe = s.probe ?? recordingProbe(hits, okBody);
   const sched = new ProbeScheduler({
     store,
     patrol,
@@ -346,3 +341,11 @@ describe("sampleOf：存储值 → 基线样本（三分支）", () => {
     }
   });
 });
+
+/** 记录被探的 URL 并返回成功响应的假探针（默认探针）。 */
+function recordingProbe(hits: string[], okBody: Record<string, unknown>): FakeProbe {
+  return async (url) => {
+    hits.push(url);
+    return { ok: true, status: HTTP_OK, body: okBody };
+  };
+}

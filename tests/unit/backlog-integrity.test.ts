@@ -564,9 +564,7 @@ const IDLESS_ROW_CELLS = ["（并入 R8-B-M1）"] as const;
  * 即凭空多出一格 → 格数断言假红）；行尾 `\|` 也不当收尾分隔符裁掉。
  */
 function splitRow(line: string): string[] {
-  let s = line.trim();
-  if (s.startsWith("|")) s = s.slice(1);
-  if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+  const s = stripOuterPipes(line.trim());
   const cells: string[] = [];
   let cur = "";
   for (let i = 0; i < s.length; i += 1) {
@@ -601,19 +599,63 @@ interface MarkdownTable {
  * 这一类；一行被拆成两行**且两行都以 `|` 收尾**时本条为绿，那类破坏改由首格形状断言（身份维）与行数**恒等**
  * 断言（数量维）拦，三条互不冗余、共同残余见各自 `it` 内注释。
  */
+/** 去掉首尾的表格竖线；末尾若是转义竖线（`\|`）则保留。 */
+function stripOuterPipes(trimmed: string): string {
+  return trimTrailingPipe(startsWithPipeRemoved(trimmed));
+}
+
+function startsWithPipeRemoved(s: string): string {
+  return s.startsWith("|") ? s.slice(1) : s;
+}
+
+/** 去掉末尾竖线；末尾是转义竖线（`\|`）时保留——那是单元格内容，不是表格边界。 */
+function trimTrailingPipe(s: string): string {
+  if (!s.endsWith("|") || s.endsWith("\\|")) return s;
+  return s.slice(0, -1);
+}
+type Fence = { readonly ch: string; readonly len: number } | null;
+type FenceStep = { readonly kind: "consumed"; readonly fence: Fence } | { readonly kind: "code" };
+
+/**
+ * 围栏状态机的一次推进。
+ *
+ * `consumed` 表示这一行属于围栏（开启/闭合/围栏内内容），调用方跳过它；
+ * `code` 表示这是普通 Markdown 正文，应照常检查。
+ */
+function advanceFence(fence: Fence, line: string): FenceStep {
+  if (fence === null) return openOrCode(fenceMarker(line, "open"));
+  return { kind: "consumed", fence: closeIfMatched(fence, line) };
+}
+
+/** 闭合成功返回 null（离开围栏），否则保持原围栏。 */
+function closeIfMatched(fence: NonNullable<Fence>, line: string): Fence {
+  return closesFence(fence, fenceMarker(line, "close")) ? null : fence;
+}
+
+/** 不在围栏内时：看到标记就开启，否则是普通正文。 */
+function openOrCode(marker: string | null): FenceStep {
+  if (marker === null) return { kind: "code" };
+  return { kind: "consumed", fence: fenceOf(marker) };
+}
+
+function fenceOf(marker: string): NonNullable<Fence> {
+  return { ch: marker[0] ?? "`", len: marker.length };
+}
+/** 闭合围栏要求同字符且长度不短于开启标记（GFM 规则）。 */
+function closesFence(fence: Fence, marker: string | null): boolean {
+  if (fence === null || marker === null) return false;
+  return marker[0] === fence.ch && marker.length >= fence.len;
+}
+
 function unterminatedTableLines(md: string): string[] {
   const bad: string[] = [];
   let fence: { readonly ch: string; readonly len: number } | null = null;
   const lines = md.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? "";
-    const marker = fenceMarker(line, fence === null ? "open" : "close");
-    if (fence !== null) {
-      if (marker !== null && marker[0] === fence.ch && marker.length >= fence.len) fence = null;
-      continue;
-    }
-    if (marker !== null) {
-      fence = { ch: marker[0] ?? "`", len: marker.length };
+    const step = advanceFence(fence, line);
+    if (step.kind === "consumed") {
+      fence = step.fence;
       continue;
     }
     const t = line.trim();
@@ -630,15 +672,31 @@ function unterminatedTableLines(md: string): string[] {
  *     示例表格变成幻影表（多认表 = 有害方向，正是 R10R2-A-m1 要堵的类）。
  */
 function fenceMarker(raw: string, role: "open" | "close"): string | null {
-  const lead = /^[ \t]*/.exec(raw)?.[0] ?? "";
-  if (lead.replace(/\t/g, "    ").length > 3) return null;
-  const t = raw.trim();
-  const marker = /^(`{3,}|~{3,})/.exec(t)?.[0];
-  if (marker === undefined) return null;
-  if (role === "close" && new Set(t).size !== 1) return null;
+  const marker = parseMarker(raw);
+  if (marker === null) return null;
+  if (!mayClose(raw, role)) return null;
   return marker;
 }
+/** 缩进合规且以 3+ 个反引号/波浪号开头时取出 marker。 */
+function parseMarker(raw: string): string | null {
+  if (!hasFenceIndent(raw)) return null;
+  const m = /^(`{3,}|~{3,})/.exec(raw.trim());
+  return m === null ? null : m[0];
+}
+/** 开启行总是合法；闭合行要求**整行**只有围栏字符（带 info string 的 ```` ```js ```` 是开启）。 */
+function mayClose(raw: string, role: "open" | "close"): boolean {
+  if (role === "open") return true;
+  return isUniform(raw.trim());
+}/** 缩进 >3 空格（tab 记 4）的行是缩进代码内容，不开启也不闭合围栏。 */
+function hasFenceIndent(raw: string): boolean {
+  const lead = /^[ \t]*/.exec(raw)?.[0] ?? "";
+  return lead.replace(/\t/g, "    ").length <= 3;
+}
 
+/** 整行必须全为同一字符（带 info string 或混合字符都不算闭合行）。 */
+function isUniform(trimmed: string): boolean {
+  return new Set(trimmed).size === 1;
+}
 /**
  * 按块解析 markdown 表格：连续 `|` 开头行构成一块，且第二行必须是全 `-`/`:` 分隔线，否则不视为表格
  * （正文里以 `|` 起始的引用行、ASCII 竖排段都不入表）。**代码围栏内的 `|` 行一律不入表**
@@ -690,18 +748,23 @@ function backlogTables(md: string): MarkdownTable[] {
 
 function idColumn(md: string): Set<string> {
   const out = new Set<string>();
-  for (const table of backlogTables(md)) {
-    for (const row of table.rows) {
-      for (const part of (row[0] ?? "").split("/")) {
-        const q = part.replace(/`/g, "").trim();
-        if (ID_TOKEN.test(q)) out.add(q);
-      }
-    }
-  }
+  const tables = backlogTables(md);
+  for (const t of tables) collectIdsFromRows(t.rows, out);
   return out;
 }
-
-function allRows(md: string): { readonly table: MarkdownTable; readonly row: readonly string[] }[] {
+/** 收集一张表里所有行首格声明的 ID。 */
+function collectIdsFromRows(rows: readonly (readonly string[])[], out: Set<string>): void {
+  for (const row of rows) collectIds(row[0] ?? "", out);
+}
+/** 首列可能写 `1/2/3` 形式的多 id，逐个清洗后收进集合。 */
+function collectIds(cell: string, out: Set<string>): void {
+  const parts = cell.split("/").map(cleanIdToken);
+  for (const q of parts) if (ID_TOKEN.test(q)) out.add(q);
+}
+/** 去掉反引号与空白，得到裸 id。 */
+function cleanIdToken(part: string): string {
+  return part.replace(/`/g, "").trim();
+}function allRows(md: string): { readonly table: MarkdownTable; readonly row: readonly string[] }[] {
   return backlogTables(md).flatMap((table) => table.rows.map((row) => ({ table, row })));
 }
 
@@ -711,15 +774,7 @@ function allRows(md: string): { readonly table: MarkdownTable; readonly row: rea
  * 一处破坏只留一处红，归属才清楚（R11R8-C-M1 / B-m3 / A-m1）。
  */
 function nonIdFirstCells(md: string): string[] {
-  return allRows(md).flatMap(({ row }) => {
-    const first = (row[0] ?? "").trim();
-    if (first === "") return [];
-    const parts = first.split("/").map((p) => p.replace(/`/g, "").trim());
-    if (parts.every((p) => ID_TOKEN.test(p))) return [];
-    return (IDLESS_ROW_CELLS as readonly string[]).includes(first)
-      ? []
-      : [`首格既非规范 ID 也不在 IDLESS_ROW_CELLS：[${first.slice(0, 46)}]`];
-  });
+  return allRows(md).flatMap(({ row }) => idProblemOf(row[0] ?? ""));
 }
 
 /** 批次小节标题：`### …… 批次（……）`——登记处每一批的正文以此为界（`## 备注` 级不算）。 */
@@ -792,30 +847,71 @@ function batchSections(md: string): BatchSection[] {
 }
 
 /** 起点及其之后的所有批次小节；`startFound=false` 时由调用方判红，不静默返回空集。 */
-function managedSections(md: string): { readonly startFound: boolean; readonly managed: readonly BatchSection[] } {
+function managedSections(md: string): ManagedSections {
   const all = batchSections(md);
-  const at = all.findIndex((s) => s.heading.startsWith(OBLIGATION_FROM));
-  return { startFound: at >= 0, managed: at < 0 ? [] : all.slice(at) };
+  const at = startIndexOf(all);
+  return { startFound: at >= 0, managed: fromIndex(all, at) };
 }
 
+interface ManagedSections {
+  readonly startFound: boolean;
+  readonly managed: readonly BatchSection[];
+}
+
+/** 受管段的起始下标；没找到返回 -1。 */
+function startIndexOf(all: readonly BatchSection[]): number {
+  return all.findIndex((s) => s.heading.startsWith(OBLIGATION_FROM));
+}
+
+/** 从起点截取到末尾；起点无效时返回空（不返回整个列表——那会把未受管段也算进去）。 */
+function fromIndex(all: readonly BatchSection[], at: number): readonly BatchSection[] {
+  if (at < 0) return [];
+  return all.slice(at);
+}
 /** 一批正文里 linux 三数记号的缺项（空数组 = 该批齐）。 */
 function missingLinuxTokens(section: BatchSection): string[] {
   return LINUX_NUMBER_TOKENS.filter((t) => !section.body.includes(t));
 }
 
 /** 该批各 ID 表里状态列含限定词的行数（状态列位置按表头推导，不硬编码格号）。 */
-function qualifiedRows(body: string): number {
-  let n = 0;
-  for (const table of backlogTables(body)) {
-    const idx = table.header.findIndex((h) => h.trim() === "状态");
-    if (idx < 0) continue;
-    for (const row of table.rows) {
-      if (QUALIFIER.test(row[idx] ?? "")) n += 1;
-    }
-  }
-  return n;
+/** 首格问题：空、全为规范 ID、或明确允许的无 ID 行都不报；其余报出来。 */
+function idProblemOf(cell: string): string[] {
+  const first = cell.trim();
+  if (isAcceptableIdCell(first)) return [];
+  return [`首格既非规范 ID 也不在 IDLESS_ROW_CELLS：[${first.slice(0, 46)}]`];
 }
 
+/** 空、全为规范 ID、或明确允许的无 ID 行都接受。 */
+function isAcceptableIdCell(first: string): boolean {
+  if (first === "") return true;
+  if (allCanonicalIds(first)) return true;
+  return isAllowedIdless(first);
+}
+/** 明确允许没有 ID 的行（如分组标题行）。 */
+function isAllowedIdless(first: string): boolean {
+  return (IDLESS_ROW_CELLS as readonly string[]).includes(first);
+}
+/** `1/2/3` 形式的首格里，每一段都是规范 ID。 */
+function allCanonicalIds(first: string): boolean {
+  return first.split("/").map((p) => p.replace(/`/g, "").trim()).every((p) => ID_TOKEN.test(p));
+}
+
+function qualifiedRows(body: string): number {
+  return backlogTables(body).reduce((n, table) => n + qualifiedIn(table), 0);
+}
+
+/** 该表里带限定词的行数；没有「状态」列的表不参与统计。 */
+function qualifiedIn(table: MarkdownTable): number {
+  const idx = statusColumn(table.header);
+  if (idx < 0) return 0;
+  return countQualified(table.rows, idx);
+}/** 该列取值带限定词的行数。 */
+function countQualified(rows: readonly (readonly string[])[], idx: number): number {
+  return rows.filter((row) => QUALIFIER.test(row[idx] ?? "")).length;
+}
+function statusColumn(header: readonly string[]): number {
+  return header.findIndex((h) => h.trim() === "状态");
+}
 /** 该批「裁决口径」自报的 `限定词行数=N`；未申报返回 null（`R11R9-B-m3`：自报计数与实际不符的机器化）。 */
 function declaredQualifierRows(body: string): number | null {
   const m = /限定词行数=(\d+)/.exec(body);
@@ -911,24 +1007,41 @@ function offbookLandingProblems(body: string): string[] {
 }
 
 /** 援引了 `--no-verify` 先例却没指向 rounds.json 裁决字段（`rNN_user_decision`）的批节问题。 */
-function precedentCitationProblems(section: BatchSection): string[] {
-  if (!section.body.includes(PRECEDENT_TOKEN)) return [];
-  if (/r\d+_user_decision/.test(section.body)) return [];
-  return [
-    `${section.heading} 正文出现「${PRECEDENT_TOKEN}」（即援引那一次 Gate MW 豁免）但未出现 ` +
-      "`rNN_user_decision` 字段名指针：豁免是一次性授权，援引必须先指到" +
-      "`var/delphi-r11/rounds.json` 里那条真实的裁决记录字段，否则后续批次可把先例读成常态授权",
-  ];
+/** 援引了先例却未给出裁决记录字段指针——缺指针的先例会被后续批次读成常态授权。 */
+function citesPrecedentWithoutPointer(body: string): boolean {
+  return body.includes(PRECEDENT_TOKEN) && !/r\d+_user_decision/.test(body);
 }
 
+function precedentCitationProblems(section: BatchSection): string[] {
+  if (!citesPrecedentWithoutPointer(section.body)) return [];
+  return [precedentProblemText(section.heading)];
+}
+
+/**
+ * 缺指针的措辞。
+ *
+ * 单独成函数是为了避开一个已知的解析器弱点：跨行 `+` 拼接的模板字符串会让
+ * lizard 把后续代码并进本函数的 span（实测 CCN 8 而实际只有 1 个分支）。
+ */
+function precedentProblemText(heading: string): string {
+  return heading + PRECEDENT_PROBLEM_SUFFIX;
+}
+
+/** 缺指针的措辞（不含标题）。做成模块级常量，避免函数体里出现跨行 `+` 拼接。 */
+const PRECEDENT_PROBLEM_SUFFIX =
+  " 正文出现「" + PRECEDENT_TOKEN + "」（即援引那一次 Gate MW 豁免）但未出现 " +
+  "`rNN_user_decision` 字段名指针：豁免是一次性授权，援引必须先指到 " +
+  "`var/delphi-r11/rounds.json` 里那条真实的裁决记录字段，否则后续批次可把先例读成常态授权";
 /** 删去某个 ID 的表行（按解析后的首格匹配，不按字面 `| ID |` 前缀——空格/转义变体同样要能删中）。 */
 function dropRowWithId(md: string, id: string): string {
-  const keep = md
-    .split(/\r?\n/)
-    .filter((line) => !(line.trim().startsWith("|") && (splitRow(line)[0] ?? "").trim() === id));
-  return keep.join("\n");
+  return md.split(/\r?\n/).filter((line) => !isRowOfId(line, id)).join("\n");
 }
 
+/** 该行是否是目标 ID 的表行（按解析后的首格匹配，不按字面 `| ID |` 前缀）。 */
+function isRowOfId(line: string, id: string): boolean {
+  if (!line.trim().startsWith("|")) return false;
+  return (splitRow(line)[0] ?? "").trim() === id;
+}
 describe("bench backlog 登记处完整性（R7-B2 机器守卫）", () => {
   const path = REPO_ROOT + BACKLOG_REL;
 

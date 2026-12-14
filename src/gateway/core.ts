@@ -9,7 +9,7 @@ import { tryParseJson } from "./sse-tee.ts";
 import type { WireFormat } from "./protocols/types.ts";
 import { protocolFor } from "./protocols/table.ts";
 import { shapeVerdict } from "./protocols/outcome.ts";
-import { decide, pickTopReasonFromErrorFindings, type BehaviorScenario } from "../policy/engine.ts";
+import { type PolicyDecision, decide, pickTopReasonFromErrorFindings, type BehaviorScenario } from "../policy/engine.ts";
 import type { PolicyInput } from "../policy/engine.ts";
 import { resolveActionTaken } from "../policy/mapping.ts";
 import { directionsOf } from "../shared/types.ts";
@@ -253,26 +253,20 @@ export class GatewayCore {
     cmdDedup: ReturnType<typeof createDangerousCommandDedup> = createDangerousCommandDedup(),
     shape?: { readonly format: WireFormat } | undefined,
     preParsed?: Record<string, unknown> | null,
-  ): {
-    inputs: PolicyInput[];
-    scanUnit: ScanUnit;
-  } {
+  ): { inputs: PolicyInput[]; scanUnit: ScanUnit } {
     // 调用方已解析过就复用——同一份 body 不解析两遍（G2 512KB 档的实测教训）。
     const parsed = preParsed === undefined ? tryParseJson(bodyText) : preParsed;
     const scanUnit = buildRequestScanUnit(bodyText, parsed, headers, transport, shape);
     // D-09 默认接线（AC-V2a-27①）：请求体路径按 body 字节数走 G3 分档。
     const defaultBudget = g3BudgetForBodyBytes(Buffer.byteLength(bodyText, "utf8"));
-    const inputs: PolicyInput[] = [];
-    for (const spec of this.checkersIncludingInjected("request")) {
-      const fn = spec.runNonStream as NonStreamChecker | undefined;
-      if (!fn) continue;
-      const r = DEDUP_CHECKER_IDS.has(spec.id)
-        ? safeRun((u: ScanUnit) => checkDangerousCommandWithDedup(u, cmdDedup), scanUnit, this.budgetFor(spec.id, defaultBudget))
-        : safeRun(fn, scanUnit, this.budgetFor(spec.id, defaultBudget));
-      inputs.push({ checkerId: spec.id, safetyClass: spec.safetyClass, threat: spec.threat, result: r });
-    }
+    const inputs = this.checkersIncludingInjected("request")
+      .map((spec) => runRequestSpec(spec, scanUnit, defaultBudget, cmdDedup, (id, d) => this.budgetFor(id, d)))
+      .filter((x): x is PolicyInput => x !== null);
     return { inputs, scanUnit };
   }
+
+
+
 
   /** 危险命令去重入口（0.6.0）：请求侧与响应侧共用一份状态；其它 checker 不受影响。 */
   scanWithDangerousCommandDedup(unit: ScanUnit, dedup: ReturnType<typeof createDangerousCommandDedup>): PolicyInput[] {
@@ -764,37 +758,66 @@ function responseShapeReason(p: NonStreamResponseParams): string | undefined {
 }
 
 function handleNonStreamResponse(p: NonStreamResponseParams): ChatOutcome {
+  const combinedResp = scanResponseBothWays(p);
+  const shapeReason = responseShapeReason(p);
+  const decision = decide([...p.requestInputs, ...combinedResp], { acceptedRules: p.core.acceptedRules() });
+  const findings = [...p.reqFindings, ...flattenFindings(combinedResp)];
+  return decision.action === "block" || shapeReason !== undefined
+    ? nonStreamBlockedOutcome(p, decision, findings, shapeReason)
+    : nonStreamAllowedOutcome(p, decision, findings);
+}
+
+/** 响应扫两遍：常规扫描 + 与请求侧共享去重的第二遍（响应复述同一命令不再二次告警）。 */
+function scanResponseBothWays(p: NonStreamResponseParams): readonly PolicyInput[] {
   const respInputs = p.core.scanResponseNonStream(p.text, p.requestedModel, p.responseMeta);
-  // 0.6.0：与请求侧共享去重的第二遍（响应复述请求里的同一命令不再二次告警）。
   const dedupInputs = p.core.scanWithDangerousCommandDedup(
     buildResponseScanUnit(p.text, tryParseJson(p.text), p.requestedModel, "non-stream", p.responseMeta),
     p.cmdDedup,
   );
-  const combinedResp = withDedupScan(p.responseMeta, respInputs, dedupInputs);
-  const shapeReason = responseShapeReason(p);
-  const respDecision = decide([...p.requestInputs, ...combinedResp], { acceptedRules: p.core.acceptedRules() });
-  const allFindings = [...p.reqFindings, ...flattenFindings(combinedResp)];
-  if (respDecision.action === "block" || shapeReason !== undefined) {
-    return {
-      status: HTTP_STATUS.BAD_GATEWAY,
-      body: "",
-      actionTaken: resolveActionTaken([
-        "blocked_before_deliver",
-        ...(respDecision.degraded ? (["degraded_observational"] as const) : []),
-      ]),
-      findings: allFindings,
-      reason: reasonOf(allFindings, gatewayReasonsOf(shapeReason, p.gwReasons?.[0])),
-      forwardedBody: p.forwardedBody, canaryMeta: p.canaryMeta,
-      deliveredChunks: 0,
-      scenario: "2",
-    };
-  }
+  return withDedupScan(p.responseMeta, respInputs, dedupInputs);
+}
+
+/** 响应阶段拦截：不交付任何字节。 */
+function nonStreamBlockedOutcome(
+  p: NonStreamResponseParams,
+  decision: PolicyDecision,
+  findings: EvidenceFinding[],
+  shapeReason: string | undefined,
+): ChatOutcome {
+  return {
+    status: HTTP_STATUS.BAD_GATEWAY,
+    body: "",
+    actionTaken: resolveActionTaken([
+      "blocked_before_deliver",
+      ...(decision.degraded ? (["degraded_observational"] as const) : []),
+    ]),
+    findings,
+    reason: reasonOf(findings, gatewayReasonsOf(shapeReason, p.gwReasons?.[0])),
+    forwardedBody: p.forwardedBody,
+    canaryMeta: p.canaryMeta,
+    deliveredChunks: 0,
+    scenario: "2",
+  };
+}
+
+/** 放行（可能附 warn 或降级标记）。 */
+function nonStreamAllowedOutcome(p: NonStreamResponseParams, decision: PolicyDecision, findings: EvidenceFinding[]): ChatOutcome {
   const actionTaken = resolveActionTaken([
     "allowed",
-    ...(respDecision.action === "warn" ? (["warned"] as const) : []),
-    ...(respDecision.degraded ? (["degraded_observational"] as const) : []),
+    ...(decision.action === "warn" ? (["warned"] as const) : []),
+    ...(decision.degraded ? (["degraded_observational"] as const) : []),
   ]);
-  return { status: HTTP_STATUS.OK, body: p.text, actionTaken, findings: allFindings, reason: reasonOf(allFindings, p.gwReasons), forwardedBody: p.forwardedBody, canaryMeta: p.canaryMeta, deliveredChunks: 1, scenario: "2" };
+  return {
+    status: HTTP_STATUS.OK,
+    body: p.text,
+    actionTaken,
+    findings,
+    reason: reasonOf(findings, p.gwReasons),
+    forwardedBody: p.forwardedBody,
+    canaryMeta: p.canaryMeta,
+    deliveredChunks: 1,
+    scenario: "2",
+  };
 }
 
 /**
@@ -1066,4 +1089,28 @@ function flattenFindings(inputs: readonly PolicyInput[], ledger?: FindingLedger)
  */
 export function sha256Hex(s: string): string {
   return createHash("sha256").update(s, "utf8").digest("hex");
+}
+
+/**
+ * 跑一条请求侧 checker；没有非流式实现则返回 null（该 spec 不参与本侧判定）。
+ *
+ * 写成模块级函数而不是 `GatewayCore` 的方法：那个类的方法数已到上限，
+ * 而这段逻辑只需要一个"取预算"的回调，不依赖实例的其它状态。
+ *
+ * 危险命令走共享去重入口（0.6.0）：请求侧与响应侧同一份状态，其它 checker 不受影响。
+ */
+function runRequestSpec(
+  spec: CheckerSpec,
+  scanUnit: ScanUnit,
+  defaultBudget: number,
+  cmdDedup: ReturnType<typeof createDangerousCommandDedup>,
+  budgetOf: (id: string, fallback: number) => number,
+): PolicyInput | null {
+  const fn = spec.runNonStream as NonStreamChecker | undefined;
+  if (!fn) return null;
+  const run = DEDUP_CHECKER_IDS.has(spec.id)
+    ? (u: ScanUnit) => checkDangerousCommandWithDedup(u, cmdDedup)
+    : fn;
+  const result = safeRun(run, scanUnit, budgetOf(spec.id, defaultBudget));
+  return { checkerId: spec.id, safetyClass: spec.safetyClass, threat: spec.threat, result };
 }

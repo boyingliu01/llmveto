@@ -56,11 +56,21 @@ export function lexicalForPlat(p: string, plat: string): string {
  */
 export function hostPath(p: string, plat: string = platform()): string {
   if (plat !== "win32") return p;
-  const sep = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
-  // 末段之外的冒号属于盘符（`C:`）或 UNC 共享根（`\\srv\share`），不是流分隔符。
-  const start = sep === -1 && /^[A-Za-z]:/.test(p) ? 2 : sep + 1;
-  const colon = p.indexOf(":", start);
+  return stripStreamSuffix(p);
+}
+
+/** Windows 上 `path` 后面的 `:stream` 后缀不属于文件名；盘符与 UNC 根之外的冒号才是分隔符。 */
+function stripStreamSuffix(p: string): string {
+  const colon = p.indexOf(":", firstSegStart(p));
   return colon === -1 ? p : p.slice(0, colon);
+}
+
+/** 末段起点：有分隔符取其后一位，否则是盘符（`C:`）之后的第 2 位。 */
+function firstSegStart(p: string): number {
+  const sep = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  if (sep !== -1) return sep + 1;
+  // 末段之外的冒号属于盘符（`C:`）或 UNC 共享根（`\\srv\share`），不是流分隔符
+  return /^[A-Za-z]:/.test(p) ? 2 : 0;
 }
 
 /**
@@ -131,12 +141,32 @@ export interface OutPathFate {
  * 三条判据**顺序即语义**：同一条路径可能同时满足多个条件，报哪一条决定了排障方向
  * ——流别名优先于硬链别名，硬链别名优先于同名。原实现压成三层嵌套三元，顺序读不出来。
  */
-function refusalVia(f: { readonly sameName: boolean; readonly sameInode: boolean; readonly aliased: boolean }): RefusalVia | null {
-  if (!f.sameName && !f.sameInode) return null;
-  // 走的是流别名（/dev/stdout 一类）
+/** tracked 读不出 inode 且 stat 抛错 → 身份不可得（与"文件不存在"是两回事）。 */
+function isIdentityAbsent(trackedIdentity: string | null, tracked: string): boolean {
+  return trackedIdentity === null && statThrows(tracked);
+}
+
+function refusalVia(f: RefusalFacts): RefusalVia | null {
+  if (!hitsTracked(f)) return null;
+  return reasonOf(f);
+}
+
+/** 名字或 inode 任一命中即"碰到了受管文件"。 */
+function hitsTracked(f: RefusalFacts): boolean {
+  return f.sameName || f.sameInode;
+}
+
+/** 命中理由：流别名优先，其次同 inode 异名（排障要指向链接而非名字冲突），否则本名。 */
+function reasonOf(f: RefusalFacts): RefusalVia {
   if (f.aliased) return "stream";
-  // 硬链/符号链同 inode，但路径名不同 → 报"别名"，让排障指向链接而非名字冲突
   return f.sameInode && !f.sameName ? "alias" : "tracked";
+}
+
+/** 三种"是否命中受管文件"的事实。 */
+interface RefusalFacts {
+  readonly sameName: boolean;
+  readonly sameInode: boolean;
+  readonly aliased: boolean;
 }
 
 export function inspectOutPath(
@@ -146,19 +176,21 @@ export function inspectOutPath(
   const tracked = opts.tracked ?? TRACKED_BASELINE;
   const plat = opts.plat ?? platform();
   const outHost = hostPath(outPath, plat);
-  const sameName = canonicalPath(outHost, plat) === canonicalPath(tracked, plat);
   const outIdentity = fileIdentity(outHost);
   const trackedIdentity = fileIdentity(tracked);
-  const sameInode = outIdentity !== null && outIdentity === trackedIdentity;
-  const refusal = refusalVia({ sameName, sameInode, aliased: outHost !== outPath });
+  const facts: RefusalFacts = {
+    sameName: canonicalPath(outHost, plat) === canonicalPath(tracked, plat),
+    sameInode: outIdentity !== null && outIdentity === trackedIdentity,
+    aliased: outHost !== outPath,
+  };
   return {
     outPath,
     outHost,
     plat,
-    sameName,
-    sameInode,
-    identityAbsent: trackedIdentity === null && statThrows(tracked),
-    refusal,
+    sameName: facts.sameName,
+    sameInode: facts.sameInode,
+    identityAbsent: isIdentityAbsent(trackedIdentity, tracked),
+    refusal: refusalVia(facts),
   };
 }
 

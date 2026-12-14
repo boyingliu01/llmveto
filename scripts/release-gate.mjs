@@ -288,21 +288,30 @@ function assertSmokeRow(row, r) {
 async function smokeStep(ctx) {
   ensureDir(ctx.stateDir);
   ctx.smokeEnv = buildSmokeEnv();
-  // D-01「纯 Node ≥18」判定：bun 在冒烟 PATH 中不可达（node ≥18 已在 preflight 断言）。
-  const b = run("bun", ["--version"], { env: ctx.smokeEnv, timeout: 30_000 });
-  if (b.code === 0) fail("smoke env: bun 仍可达（PATH 剥离失败）", [tail(b.stdout, 3)]);
-
-  for (const row of SMOKE_ROWS) {
-    if (row.id === "seed") {
-      await seedEvidenceRecord(ctx.gatewayUrl);
-      continue;
-    }
-    if (row.id === 6) writeManagedCopies(ctx);
-    const r = runSmokeRow(ctx, row);
-    assertSmokeRow(row, r);
-    if (row.capture === "gatewayUrl") ctx.gatewayUrl = parseGatewayUrl(row, r.stdout);
-  }
+  assertBunStripped(ctx.smokeEnv);
+  // 顺序遍历：每行都依赖上一行留下的状态（网关已起、配置已写），不能并发
+  for (const row of SMOKE_ROWS) await runOneSmokeRow(ctx, row);
 }
+
+/**
+ * 跑一行冒烟判据。
+ *
+ * seed 行只写证据（不起网关），由它把 gatewayUrl 交给后续各行。
+ */
+async function runOneSmokeRow(ctx, row) {
+  if (row.id === "seed") return await seedEvidenceRecord(ctx.gatewayUrl);
+  if (row.id === 6) writeManagedCopies(ctx);
+  const r = runSmokeRow(ctx, row);
+  assertSmokeRow(row, r);
+  if (row.capture === "gatewayUrl") ctx.gatewayUrl = parseGatewayUrl(row, r.stdout);
+}
+
+/** D-01「纯 Node ≥18」判定：bun 在冒烟 PATH 中不可达（node ≥18 已在 preflight 断言）。 */
+function assertBunStripped(env) {
+  const b = run("bun", ["--version"], { env, timeout: 30_000 });
+  if (b.code === 0) fail("smoke env: bun 仍可达（PATH 剥离失败）", [tail(b.stdout, 3)]);
+}
+
 
 /** 跑一行冒烟判据（环境 = 冒烟环境 + 状态目录 + 该行独有的覆盖）。 */
 function runSmokeRow(ctx, row) {
@@ -317,13 +326,39 @@ function parseGatewayUrl(row, stdout) {
   fail(`smoke row ${row.id}: cannot parse gateway url from status output`, [tail(stdout, 5)]);
 }
 
+/** npm pack 声称成功但产物不在 → 不能继续（后续每步都会读到不存在的文件）。 */
+function requireTarball(ws, name, r) {
+  const tgz = join(ws, name);
+  if (!existsSync(tgz)) fail(`pack: tarball ${name} not found in ${ws}`, [tail(r.stdout, 10)]);
+  return tgz;
+}
+
+/** DD-5 内容白名单：固定项 + files 声明的前缀。 */
+function isAllowedEntry(entry, pkg, files) {
+  return isFixedEntry(entry, pkg) || matchesFilesEntry(entry, files);
+}
+
+/** 包根、package.json、main 指向的文件、中文 README。 */
+function isFixedEntry(entry, pkg) {
+  if (entry === "package/" || entry === "package/package.json") return true;
+  if (pkg.main && entry === `package/${pkg.main}`) return true;
+  return entry === "package/README.zh-CN.md";
+}
+
+/** 是否落在 files 声明的某个前缀之下（目录本身或目录内文件）。 */
+function matchesFilesEntry(entry, files) {
+  return files.some((f) => {
+    const prefix = `package/${f.replace(/\/+$/, "")}`;
+    return entry === prefix || entry.startsWith(`${prefix}/`);
+  });
+}
+
 function packStep(ctx) {
   const pkg = readPkg();
   const name = `llmveto-${pkg.version}.tgz`;
   const r = run("npm", ["pack", "--pack-destination", ctx.ws]);
   if (r.code !== 0) fail("pack (npm pack)", [tail(r.stdout), tail(r.stderr)]);
-  const tgz = join(ctx.ws, name);
-  if (!existsSync(tgz)) fail(`pack: tarball ${name} not found in ${ctx.ws}`, [tail(r.stdout, 10)]);
+  const tgz = requireTarball(ctx.ws, name, r);
   ctx.tgz = tgz;
   // 内容白名单（DD-5）：package.json + files + main + README.zh-CN.md。
   // 修订注（2026-10-09 实测，npm 11）：npm 默认纳入 README* 全部变体，files 白名单/.npmignore/
@@ -334,16 +369,7 @@ function packStep(ctx) {
   const t = run("tar", ["-tzf", name], { cwd: ctx.ws, timeout: 60_000 });
   if (t.code !== 0) fail("pack: tar -tzf inspection failed", [tail(t.stderr, 10)]);
   const files = pkg.files ?? [];
-  const allowed = (entry) =>
-    entry === "package/" ||
-    entry === "package/package.json" ||
-    (pkg.main ? entry === `package/${pkg.main}` : false) ||
-    entry === "package/README.zh-CN.md" ||
-    files.some((f) => {
-      const prefix = `package/${f.replace(/\/+$/, "")}`;
-      return entry === prefix || entry.startsWith(`${prefix}/`);
-    });
-  const bad = t.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).filter((e) => !allowed(e));
+  const bad = t.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).filter((e) => !isAllowedEntry(e, pkg, files));
   if (bad.length) fail("pack: tarball 含白名单之外的内容", bad.slice(0, 20));
 }
 

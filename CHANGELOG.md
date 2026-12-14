@@ -4,6 +4,36 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.23] - 2026-12-14
+
+### Changed
+
+**Every function in `src/`, `bench/` and `scripts/` is now under CCN 5** (15 → 0 in the baseline
+population). That is 106 functions refactored across eleven batches since this work started.
+
+The last fifteen were mostly the same pattern one more time, with two exceptions worth naming:
+
+`release-gate.mjs` and `check-secrets.mjs` both had a `main`-style function with the "what went
+wrong" formatting inlined. Those messages are the only thing a user sees when the gate fails, so
+they were extracted rather than compressed: `reportLeaks` keeps the actionable line ("delete and
+rotate, or register the reason in the allowlist"), and `skipNoTool` keeps the distinction between
+SKIP and PASS that this repository has been bitten by before.
+
+`fingerprint/store.ts`'s `recentFeatures` had a comment explaining why a missing `generation` counts
+as the *current* generation rather than 0 — a subtle rule whose violation would silently invalidate
+every historical baseline on upgrade. It is now `inGeneration`, where that comment sits directly on
+the line that implements it.
+
+### Note on what "zero" covers
+
+`ccn-report.cjs` (the ratchet's counter) scans `src`, `testkit`, `bench`, `scripts`. The gate's own
+`check --all` additionally scans `tests/` and `var/`, where 34 functions remain above the threshold —
+24 test helpers and 10 development scratch scripts. Those are outside this release's scope and are
+listed rather than silently excluded, because a green tick that covers less than it appears to is
+worse than a red one that says so.
+
+1460 tests pass.
+
 ## [0.17.22] - 2026-12-14
 
 ### Changed

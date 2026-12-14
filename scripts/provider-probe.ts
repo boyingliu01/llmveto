@@ -426,30 +426,66 @@ class AcpClient {
   async promptOnce(p: PromptSpec, timeoutMs: number): Promise<ProbeResult> {
     const t0 = Date.now();
     try {
-      const opened = await this.openSession();
-      if ("error" in opened) {
-        return { target: this.t.name, prompt: p.id, ok: false, ms: Date.now() - t0, error: opened.error };
-      }
-      await this.selectModel(opened.sessionId, opened.info);
-      const mark = this.updates.length;
-      const r = await this.request("session/prompt", { sessionId: opened.sessionId, prompt: [{ type: "text", text: expandPrompt(p) }] }, timeoutMs);
-      const text = textOf(this.updates.slice(mark));
-      const stop = r !== null && typeof r === "object" ? (r as Record<string, unknown>)["stopReason"] : undefined;
-      return {
-        target: this.t.name,
-        prompt: p.id,
-        ok: text.length > 0,
-        ms: Date.now() - t0,
-        text: clip(text, 400),
-        ...optional("pass", judge(p, text)),
-        ...(text.length > 0 ? {} : { error: this.emptyTextError(stop) }),
-      };
+      const conversation = await this.startConversation(p, timeoutMs);
+      return conversation.ok ? conversation.result : failureOf(this.t.name, p.id, t0, conversation.error!);
     } catch (e) {
-      return { target: this.t.name, prompt: p.id, ok: false, ms: Date.now() - t0, error: String(e instanceof Error ? e.message : e) };
+      return failureOf(this.t.name, p.id, t0, String(e instanceof Error ? e.message : e));
     }
   }
 
+  /** 建会话 → 选模型 → 提问 → 判分；任一前置失败即返回错误。 */
+  private async startConversation(p: PromptSpec, timeoutMs: number): Promise<ConversationOutcome> {
+    const opened = await this.openSession();
+    if ("error" in opened) return { ok: false, error: opened.error };
+    await this.selectModel(opened.sessionId, opened.info);
+    return await this.askAndJudge(opened.sessionId, p, timeoutMs);
+  }
+
+  /**
+   * 提问并按新到的 update 判分。
+   *
+   * 只取 `mark` 之后的新 update：同一会话里上一次提问的正文不能被算进这一次的回答。
+   */
+  private async askAndJudge(sessionId: string, p: PromptSpec, timeoutMs: number): Promise<ConversationOutcome> {
+    const t0 = Date.now();
+    const mark = this.updates.length;
+    const r = await this.request(
+      "session/prompt",
+      { sessionId, prompt: [{ type: "text", text: expandPrompt(p) }] },
+      timeoutMs,
+    );
+    const text = textOf(this.updates.slice(mark));
+    return { ok: true, result: this.resultOf(p, text, stopReasonOf(r), t0) };
+  }
+
+  /** 组装结果：空应答附 stopReason 与 stderr 尾巴（否则排障无从下手）。 */
+  private resultOf(p: PromptSpec, text: string, stop: unknown, t0: number): ProbeResult {
+    return {
+      target: this.t.name,
+      prompt: p.id,
+      ok: text.length > 0,
+      ms: Date.now() - t0,
+      text: clip(text, 400),
+      ...optional("pass", judge(p, text)),
+      ...(text.length > 0 ? {} : { error: this.emptyTextError(stop) }),
+    };
+  }
+
+
   close(): void { this.child.kill("SIGKILL"); }
+}
+
+/** 一次提问的结果：成功带结果，失败带错误串。 */
+type ConversationOutcome = { readonly ok: true; readonly result: ProbeResult } | { readonly ok: false; readonly error: string };
+
+/** 统一的失败结果形状。 */
+function failureOf(target: string, prompt: string, t0: number, error: string): ProbeResult {
+  return { target, prompt, ok: false, ms: Date.now() - t0, error };
+}
+
+/** 响应里的 stopReason；非对象时为 undefined。 */
+function stopReasonOf(r: unknown): unknown {
+  return r !== null && typeof r === "object" ? (r as Record<string, unknown>)["stopReason"] : undefined;
 }
 
 /** 选项的 `optionId`；不是字符串时为 undefined。 */

@@ -66,29 +66,52 @@ export async function sendProbe(
   body: Record<string, unknown>,
   opts: ProbeHttpOptions = {},
 ): Promise<ProbeHttpResult> {
-  const pickUa = opts.pickUa ?? (() => SDK_USER_AGENTS[Math.floor(Math.random() * SDK_USER_AGENTS.length)]!);
   // C7c 的隔离由调用方保证（探针是独立进程路径，不经过网关的 keep-alive 池）；
   // 这里用独立的 AbortSignal 控制超时，不与主流量共享任何连接状态。
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), PROBE_TIMEOUT_MS);
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}${PROBE_PATH}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "user-agent": pickUa() },
-      body: JSON.stringify(body),
-      signal: ac.signal,
-    });
-    const text = await res.text();
-    if (!res.ok) return { ok: false, status: res.status, errorClass: errorClassFor(res.status) };
-    try {
-      return { ok: true, status: res.status, body: JSON.parse(text) as Record<string, unknown> };
-    } catch {
-      return { ok: false, status: res.status, errorClass: "decode_error" };
-    }
+    const res = await fetch(probeUrl(baseUrl), probeInit(body, opts, ac.signal));
+    return await readProbeResponse(res);
   } catch (err) {
     return { ok: false, errorClass: classifyTransportError(err) };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+function probeUrl(baseUrl: string): string {
+  return `${baseUrl.replace(/\/+$/, "")}${PROBE_PATH}`;
+}
+
+/** 探针请求的固定形态；UA 可注入（测试要可复现）。 */
+function probeInit(body: Record<string, unknown>, opts: ProbeHttpOptions, signal: AbortSignal): RequestInit {
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json", "user-agent": pickUaOf(opts)() },
+    body: JSON.stringify(body),
+    signal,
+  };
+}
+
+/** UA 来源：调用方注入优先，否则从内置 SDK UA 里随机取一个。 */
+function pickUaOf(opts: ProbeHttpOptions): () => string {
+  return opts.pickUa ?? (() => SDK_USER_AGENTS[Math.floor(Math.random() * SDK_USER_AGENTS.length)]!);
+}
+
+/** 响应 → 探针结果：非 2xx 按状态归类，2xx 尝试解析 JSON。 */
+async function readProbeResponse(res: Response): Promise<ProbeHttpResult> {
+  const text = await res.text();
+  if (!res.ok) return { ok: false, status: res.status, errorClass: errorClassFor(res.status) };
+  return parseProbeBody(res.status, text);
+}
+
+/** 解析探针响应体；解不出就是 decode_error（不是"空结果"）。 */
+function parseProbeBody(status: number, text: string): ProbeHttpResult {
+  try {
+    return { ok: true, status, body: JSON.parse(text) as Record<string, unknown> };
+  } catch {
+    return { ok: false, status, errorClass: "decode_error" };
   }
 }
 

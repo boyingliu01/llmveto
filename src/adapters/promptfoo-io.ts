@@ -50,7 +50,7 @@ function replaceValue(line: string, key: string, value: string): string {
 }
 
 /** 目标 provider 内没有该键时，插到区间末尾（保持缩进与列表结构）。 */
-function insertScalar(lines: string[], range: { from: number; to: number }, key: string, value: string): string[] {
+function insertScalar(lines: readonly string[], range: { from: number; to: number }, key: string, value: string): string[] {
   const out = [...lines];
   const indent = /^\s*/.exec(out[range.from + 1] ?? "")?.[0] || "    ";
   out.splice(range.to, 0, `${indent}${key}: ${value}`);
@@ -64,16 +64,36 @@ function insertScalar(lines: string[], range: { from: number; to: number }, key:
 export function writePromptfooScalar(path: string, providerId: string, key: string, value: string): boolean {
   if (!existsSync(path)) throw new Error(`promptfoo 配置不存在：${path}（本适配器不创建项目文件）`);
   const raw = readWithContext(path, "promptfoo config");
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const lines = raw.split(/\r?\n/);
-  const range = providerRange(lines, providerId);
-  if (range === null) throw new Error(`找不到受管 provider：${providerId}`);
+  const range = requireProvider(lines, providerId);
   const at = scalarLine(lines, range, key);
-  const next = at === null ? insertScalar(lines, range, key, value) : lines.map((l, i) => (i === at ? replaceValue(l, key, value) : l));
-  const text = joinLikeOriginal(next, raw, eol);
+  const next = writeAt(lines, range, at, key, value);
+  const text = joinLikeOriginal(next, raw, eolOf(raw));
   if (text === raw) return false;
   persist(path, text);
   return true;
+}
+
+function requireProvider(lines: readonly string[], providerId: string) {
+  const range = providerRange(lines, providerId);
+  if (range === null) throw new Error(`找不到受管 provider：${providerId}`);
+  return range;
+}
+
+/** 已存在则替换该行，否则在 provider 块内插入新标量。 */
+function writeAt(
+  lines: readonly string[],
+  range: { readonly from: number; readonly to: number },
+  at: number | null,
+  key: string,
+  value: string,
+): string[] {
+  if (at === null) return insertScalar(lines, range, key, value);
+  return lines.map((l, i) => (i === at ? replaceValue(l, key, value) : l));
+}
+
+function eolOf(raw: string): string {
+  return raw.includes("\r\n") ? "\r\n" : "\n";
 }
 
 /** 用与原文一致的方式拼回去（末尾换行的有无不被改动）。 */

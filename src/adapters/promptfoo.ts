@@ -93,33 +93,45 @@ function applyEntryKey(current: { apiBaseUrl?: string; apiHost?: string }, line:
  * 状态机三个状态（是否在 providers 段内、当前条目、行内容）分开表达。
  */
 function scanProviders(text: string): ProviderEntry[] {
-  const out: ProviderEntry[] = [];
-  let inProviders = false;
-  let current: ProviderEntry | null = null;
+  const st: ScanState = { out: [], inProviders: false, current: null };
+  for (const [i, line] of text.split(/\r?\n/).entries()) applyLine(st, line, i);
+  flushEntry(st);
+  return st.out;
+}
 
-  const flush = (): void => {
-    if (current !== null) out.push(current);
-    current = null;
-  };
+/** 解析过程中的可变状态（入口块边界、当前条目）。 */
+interface ScanState {
+  readonly out: ProviderEntry[];
+  inProviders: boolean;
+  current: ProviderEntry | null;
+}
 
-  for (const [i, line] of text.split(/\r?\n/).entries()) {
-    // 顶层键：离开 providers 段就要收尾，否则后续段的 `- id:` 会被误认成 provider
-    if (isTopLevelKey(line)) {
-      flush();
-      inProviders = line.startsWith("providers:");
-      continue;
-    }
-    if (!inProviders) continue;
-    const id = listItemId(line);
-    if (id !== null) {
-      flush();
-      current = { id, line: i };
-      continue;
-    }
-    if (current !== null) applyEntryKey(current, line);
+/**
+ * 处理一行，可能是三种角色之一：
+ *   - 顶层键（`key:` 从第 0 列）→ 进出 providers 段
+ *   - 列表项（`- id: x`）→ 收尾上一条并开启新条目
+ *   - 段内的键 → 归属当前条目
+ */
+function applyLine(st: ScanState, line: string, index: number): void {
+  if (isTopLevelKey(line)) {
+    flushEntry(st);
+    st.inProviders = line.startsWith("providers:");
+    return;
   }
-  flush();
-  return out;
+  if (!st.inProviders) return;
+  const id = listItemId(line);
+  if (id !== null) {
+    flushEntry(st);
+    st.current = { id, line: index };
+    return;
+  }
+  if (st.current !== null) applyEntryKey(st.current, line);
+}
+
+/** 收尾当前条目（若有）并入结果。 */
+function flushEntry(st: ScanState): void {
+  if (st.current !== null) st.out.push(st.current);
+  st.current = null;
 }
 
 /** 顶层键行（`key:` 从第 0 列开始）——用来判定是否仍在 providers 段内。 */

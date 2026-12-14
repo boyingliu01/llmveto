@@ -145,19 +145,12 @@ export class FingerprintStore {
    * provider 升级后就是噪声。
    */
   recentFeatures(providerId: string, dimension: ProbeDimension, limit: number, generation?: number): ProbeFeatureEvent[] {
-    const hits = this.readAll().filter(
-      (e): e is ProbeFeatureEvent =>
-        e.kind === "probe_feature" &&
-        e.provider_id === providerId &&
-        e.dimension === dimension &&
-        // 指定代时只取该代：换载荷后 token 数/措辞全变，混算会让换代本身
-        // 表现为一次大规模退化（正是 baselineKey 要防的）
-        // 缺失 generation 视为**当前代**而不是代 0：v0.10.1 之前写入的事件没有该字段，
-        // 把它们一律当作"上一代"会让升级后所有历史基线突然作废，凭空制造一次重建窗口。
-        (generation === undefined || (e.generation ?? generation) === generation),
+    const hits = this.readAll().filter((e): e is ProbeFeatureEvent =>
+      isFeatureOf(e, providerId, dimension) && inGeneration(e, generation),
     );
     return hits.slice(-limit);
   }
+
 
   /** 某 provider 的连续失败次数（驱动退避）。 */
   consecutiveFailures(providerId: string): number {
@@ -170,4 +163,24 @@ export class FingerprintStore {
     }
     return count;
   }
+}
+
+/** 是否是某 provider 某维度的特征事件。 */
+function isFeatureOf(e: ProbeEvent, providerId: string, dimension: ProbeDimension): e is ProbeFeatureEvent {
+  if (e.kind !== "probe_feature") return false;
+  return e.provider_id === providerId && e.dimension === dimension;
+}
+
+/**
+ * 是否属于指定代。
+ *
+ * 指定代时只取该代：换载荷后 token 数/措辞全变，混算会让换代本身表现为一次大规模退化
+ * （正是 baselineKey 要防的）。
+ *
+ * 缺失 generation 视为**当前代**而不是代 0：v0.10.1 之前写入的事件没有该字段，
+ * 把它们一律当作"上一代"会让升级后所有历史基线突然作废，凭空制造一次重建窗口。
+ */
+function inGeneration(e: ProbeFeatureEvent, generation: number | undefined): boolean {
+  if (generation === undefined) return true;
+  return (e.generation ?? generation) === generation;
 }

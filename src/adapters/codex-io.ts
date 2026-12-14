@@ -137,21 +137,29 @@ function appendTable(lines: string[], edit: ManagedTableEdit): string[] {
  */
 export function writeCodexToml(path: string, edit: ManagedTableEdit): boolean {
   const raw = readCodexToml(path);
-  const eol = eolOf(raw);
   const lines = splitLines(raw);
-  const range = tableRange(lines, edit.table);
-  const headers = lines.filter((l) => tableHeaderOf(l) === edit.table).length;
-  if (headers > 1) throw new Error(`多处同形目标表：${edit.table} 出现 ${headers} 次，拒绝写入`);
-  // 内联表写法（`[model_providers]` + `llmveto = { ... }`）无法用行级编辑安全改写：
-  // 追加同名表会生成非法 TOML。定位不确定就拒绝写入——这是本模块自己的原则。
-  if (range === null && hasInlineTable(lines, edit.table)) {
-    throw new Error(`目标表 ${edit.table} 以内联表写法出现，无法安全定点编辑；请改成 [${edit.table}] 表头后重试`);
-  }
+  const range = targetRange(lines, edit.table);
   const next = range === null ? appendTable(lines, edit) : applyKeys(lines, range, edit.keys);
-  const text = joinLikeOriginal(next, raw, eol);
+  const text = joinLikeOriginal(next, raw, eolOf(raw));
   if (text === raw) return false;
   persist(path, text);
   return true;
+}
+
+/**
+ * 定位目标表，并拒绝两种无法安全定点编辑的形态。
+ *
+ * 两处拒绝都遵循同一原则：定位不确定就不写。同名表出现多次时无法确定改哪一处；
+ * 内联表写法（`[model_providers]` + `llmveto = { ... }`）追加同名表会生成非法 TOML。
+ */
+function targetRange(lines: readonly string[], table: string): { header: number; end: number } | null {
+  const headers = lines.filter((l) => tableHeaderOf(l) === table).length;
+  if (headers > 1) throw new Error(`多处同形目标表：${table} 出现 ${headers} 次，拒绝写入`);
+  const range = tableRange(lines, table);
+  if (range === null && hasInlineTable(lines, table)) {
+    throw new Error(`目标表 ${table} 以内联表写法出现，无法安全定点编辑；请改成 [${table}] 表头后重试`);
+  }
+  return range;
 }
 
 /**

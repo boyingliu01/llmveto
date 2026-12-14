@@ -31,24 +31,44 @@ export function splitRow(line: string): string[] {
   const s = stripOuterPipes(line.trim());
   const cells: string[] = [];
   let cur = "";
-  for (let i = 0; i < s.length; i += 1) {
-    const ch = s[i] ?? "";
-    if (ch === "\\" && s[i + 1] === "|") {
-      cur += "|";
-      i += 1;
-      continue;
-    }
-    if (ch === "|") {
-      cells.push(cur.trim());
-      cur = "";
-      continue;
-    }
-    cur += ch;
+  let i = 0;
+  while (i < s.length) {
+    const step = consume(charAt(s, i), s, i, cur);
+    cur = step.cur;
+    if (step.cell !== undefined) cells.push(step.cell);
+    i += step.advance;
   }
   cells.push(cur.trim());
   return cells;
 }
 
+/** 消费一个字符后的状态：新的累积串、可能的完整单元格、以及前进多少个字符。 */
+interface Step {
+  readonly cur: string;
+  readonly cell?: string;
+  readonly advance: number;
+}
+
+/**
+ * 处理一个字符。
+ *
+ * 两种"消费两个字符"的情形：转义竖线（`\|`）作为内容，以及真正的分隔竖线（切出单元格）。
+ */
+function consume(ch: string, s: string, i: number, cur: string): Step {
+  if (isEscapedPipe(ch, s, i)) return { cur: cur + "|", advance: 2 };
+  if (ch === "|") return { cur: "", cell: cur.trim(), advance: 1 };
+  return { cur: cur + ch, advance: 1 };
+}
+
+/** 越界返回空串（循环边界已保证不越界，这里只是让类型收敛）。 */
+function charAt(s: string, i: number): string {
+  const ch = s[i];
+  return ch === undefined ? "" : ch;
+}
+
+function isEscapedPipe(ch: string, s: string, i: number): boolean {
+  return ch === "\\" && s[i + 1] === "|";
+}
 export interface MarkdownTable {
   readonly header: readonly string[];
   readonly rows: readonly (readonly string[])[];
@@ -112,20 +132,30 @@ export function closesFence(fence: Fence, marker: string | null): boolean {
 }
 
 export function unterminatedTableLines(md: string): string[] {
-  const bad: string[] = [];
-  let fence: { readonly ch: string; readonly len: number } | null = null;
-  const lines = md.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? "";
-    const step = advanceFence(fence, line);
-    if (step.kind === "consumed") {
-      fence = step.fence;
-      continue;
-    }
-    const t = line.trim();
-    if (t.startsWith("|") && !t.endsWith("|")) bad.push(`${String(i + 1)}: ${t.slice(0, 40)}`);
+  const st: UnterminatedState = { bad: [], fence: null };
+  for (const [i, line] of md.split(/\r?\n/).entries()) applyUnterminatedLine(st, line, i);
+  return st.bad;
+}
+
+interface UnterminatedState {
+  readonly bad: string[];
+  fence: Fence | null;
+}
+
+/** 围栏内的行一律跳过（那里的 `|` 不是表格）；其余行检查表格行是否有闭合竖线。 */
+function applyUnterminatedLine(st: UnterminatedState, line: string, index: number): void {
+  const step = advanceFence(st.fence, line);
+  if (step.kind === "consumed") {
+    st.fence = step.fence;
+    return;
   }
-  return bad;
+  const t = line.trim();
+  if (isUnterminatedRow(t)) st.bad.push(`${String(index + 1)}: ${t.slice(0, 40)}`);
+}
+
+/** 以竖线开头却没有以竖线结尾的表格行。 */
+function isUnterminatedRow(t: string): boolean {
+  return t.startsWith("|") && !t.endsWith("|");
 }
 
 /**
@@ -170,37 +200,65 @@ export function isUniform(trimmed: string): boolean {
  * 不小于开启长度的**纯**标记串（带 info string 的行按 GFM 只是内容，R10R3-A-m2/B-m1/B-m2 收口）。
  */
 export function parseTables(md: string): MarkdownTable[] {
-  const tables: MarkdownTable[] = [];
-  let block: string[] = [];
-  const flush = (): void => {
-    if (block.length >= 2) {
-      const header = splitRow(block[0] ?? "");
-      const sep = splitRow(block[1] ?? "");
-      if (sep.length > 0 && sep.every((c) => /^:?-+:?$/.test(c))) {
-        tables.push({ header, rows: block.slice(2).map(splitRow) });
-      }
-    }
-    block = [];
-  };
-  let fence: { readonly ch: string; readonly len: number } | null = null;
-  for (const line of md.split(/\r?\n/)) {
-    const t = line.trim();
-    const marker = fenceMarker(line, fence === null ? "open" : "close");
-    if (fence !== null) {
-      if (marker !== null && marker[0] === fence.ch && marker.length >= fence.len) fence = null;
-      flush();
-      continue;
-    }
-    if (marker !== null) {
-      fence = { ch: marker[0] ?? "`", len: marker.length };
-      flush();
-      continue;
-    }
-    if (t.startsWith("|")) block.push(t);
-    else flush();
+  const st: ParseState = { tables: [], block: [], fence: null };
+  for (const line of md.split(/\r?\n/)) applyTableLine(st, line);
+  closeBlock(st);
+  return st.tables;
+}
+
+/** 逐行解析的累加状态：已完成的表、当前表格块、当前围栏。 */
+interface ParseState {
+  readonly tables: MarkdownTable[];
+  block: string[];
+  fence: Fence | null;
+}
+
+/**
+ * 一行 Markdown 对解析状态的影响。
+ *
+ * 三类行：围栏（开启/闭合/围栏内）一律先收尾当前块——围栏里的 `|` 不是表格；
+ * 表格行累积；其它行收尾当前块。
+ */
+function applyTableLine(st: ParseState, line: string): void {
+  const marker = fenceMarker(line, fenceRole(st.fence));
+  if (st.fence !== null) {
+    st.fence = closesFence(st.fence, marker) ? null : st.fence;
+    closeBlock(st);
+    return;
   }
-  flush();
-  return tables;
+  if (marker !== null) {
+    st.fence = fenceOf(marker);
+    closeBlock(st);
+    return;
+  }
+  const t = line.trim();
+  if (t.startsWith("|")) st.block.push(t);
+  else closeBlock(st);
+}
+
+function fenceRole(fence: Fence): "open" | "close" {
+  return fence === null ? "open" : "close";
+}
+
+/** 收尾当前块：够两行且第二行是分隔线才算一张表，之后清空。 */
+function closeBlock(st: ParseState): void {
+  if (isTableBlock(st.block)) st.tables.push(tableOf(st.block));
+  st.block = [];
+}
+
+function isTableBlock(block: readonly string[]): boolean {
+  if (block.length < 2) return false;
+  const sep = splitRow(block[1] ?? "");
+  return sep.length > 0 && sep.every(isSeparatorCell);
+}
+
+/** 表头分隔线单元格：`---`、`:--`、`--:`、`:-:`。 */
+function isSeparatorCell(cell: string): boolean {
+  return /^:?-+:?$/.test(cell);
+}
+
+function tableOf(block: readonly string[]): MarkdownTable {
+  return { header: splitRow(block[0] ?? ""), rows: block.slice(2).map(splitRow) };
 }
 
 /**

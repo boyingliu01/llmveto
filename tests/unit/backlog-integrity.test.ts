@@ -782,22 +782,71 @@ const PRECEDENT_TOKEN = "--no-verify";
 
 /** 状态列标了「落点在卷外」却没同格给「终局判据」的行（空数组 = 合规）。 */
 function offbookLandingProblems(body: string): string[] {
-  const out: string[] = [];
-  for (const table of backlogTables(body)) {
-    const idx = table.header.findIndex((h) => h.trim() === "状态");
-    if (idx < 0) continue;
-    for (const row of table.rows) {
-      const cell = row[idx] ?? "";
-      if (cell.includes(OFFBOOK_MARKER) && !cell.includes(OFFBOOK_TERMINAL)) {
-        out.push(
-          `${(row[0] ?? "").trim()} 状态列标了「${OFFBOOK_MARKER}」却没给「${OFFBOOK_TERMINAL}」：` +
-            `卷外落点的行在 tracked 面只剩一个 ID，读者无从判它是否已落地，须同行写明下一份卷里可逐字 grep 的那一段`,
-        );
-      }
-    }
-  }
-  return out;
+  return backlogTables(body).flatMap((table) => problemsInTable(table));
 }
+
+/** 一张表里的"卷外落点但没说下落在哪"的行。 */
+function problemsInTable(table: MarkdownTable): string[] {
+  const idx = statusColumn(table.header);
+  if (idx < 0) return [];
+  return table.rows.filter((row) => isOffbookWithoutLanding(row[idx] ?? "")).map(offbookProblemText);
+}
+
+/** 标了「卷外」却没写「已落地」——读者无从判断它是否真的落地了。 */
+function isOffbookWithoutLanding(cell: string): boolean {
+  return cell.includes(OFFBOOK_MARKER) && !cell.includes(OFFBOOK_TERMINAL);
+}
+
+/** 措辞单独成函数：函数体里避免跨行 `+` 拼接（读起来也更清楚）。 */
+function offbookProblemText(row: readonly string[]): string {
+  const id = (row[0] ?? "").trim();
+  const head = `${id} 状态列标了「${OFFBOOK_MARKER}」却没给「${OFFBOOK_TERMINAL}」：`;
+  return head + OFFBOOK_WHY;
+}
+
+/** 一行的结构问题：格数、ID 列、状态列（表头或取值）。 */
+function rowProblems(table: MarkdownTable, row: readonly string[]): string[] {
+  const problems: string[] = [];
+  if (row.length !== table.header.length) {
+    problems.push(`格数 ${String(row.length)} ≠ 表头 ${String(table.header.length)}：${row[0] ?? ""}`);
+  }
+  if (isBlankCell(row, 0)) problems.push("ID 列为空");
+  problems.push(...statusProblems(table, row));
+  return problems;
+}
+
+/** 状态列问题：表头没有该列，或该行取值为空。 */
+function statusProblems(table: MarkdownTable, row: readonly string[]): string[] {
+  const idx = statusColumn(table.header);
+  if (idx < 0) return [`表头缺「状态」列：${table.header.join(",")}`];
+  return isBlankCell(row, idx) ? [`状态列为空：${row[0] ?? ""}`] : [];
+}
+
+function isBlankCell(row: readonly string[], idx: number): boolean {
+  return (row[idx] ?? "").trim() === "";
+}
+
+/**
+ * 环境缺件的原因；环境完好返回 null。
+ *
+ * 两种缺件都必须与"真丢失"区分（R10R1-A-N5）：git 不在（spawn 失败 → status null）、
+ * 树里没有 .git（status 128 + "not a git repository"）。而 git 在、仓在、文件未跟踪 → status 1，
+ * 那才是本步要拦的形态，必须落到断言上。
+ */
+function environmentMissingReason(r: { status: number | null; stderr?: string | null; error?: unknown }): string | null {
+  if (r.status === null) return spawnFailureReason(r.error);
+  const stderr = r.stderr ?? "";
+  if (r.status === 128 && /not a git repository/i.test(stderr)) return "not a repository";
+  return null;
+}
+
+function spawnFailureReason(error: unknown): string {
+  return error instanceof Error ? error.message : "spawn failed";
+}
+
+const OFFBOOK_WHY =
+  "卷外落点的行在 tracked 面只剩一个 ID，读者无从判它是否已落地，" +
+  "须同行写明下一份卷里可逐字 grep 的那一段";
 
 /** 援引了 `--no-verify` 先例却没指向 rounds.json 裁决字段（`rNN_user_decision`）的批节问题。 */
 /** 援引了先例却未给出裁决记录字段指针——缺指针的先例会被后续批次读成常态授权。 */
@@ -850,13 +899,12 @@ describe("bench backlog 登记处完整性（R7-B2 机器守卫）", () => {
     // 三种"非丢失"红必须与真丢失区分（R10R1-A-N5）：git 可执行文件缺失（spawn 失败 → status null）、
     // 树无 .git（status 128 + "not a git repository"）皆为环境缺件 → warn 后跳过；
     // 而 git 在、仓在、文件未跟踪 → status 1，落下面的断言 fail（这才是本步要拦的形态）。
-    const stderr = r.stderr ?? "";
-    if (r.status === null || (r.status === 128 && /not a git repository/i.test(stderr))) {
-      const why = r.status === null ? (r.error instanceof Error ? r.error.message : "spawn failed") : "not a repository";
-      console.warn(`[backlog-integrity] git unavailable (${why}); tracked-check skipped`);
+    const missing = environmentMissingReason(r);
+    if (missing !== null) {
+      console.warn(`[backlog-integrity] git unavailable (${missing}); tracked-check skipped`);
       return;
     }
-    expect(r.status, `git ls-files 失败（status=${String(r.status)}）：${stderr.trim()}`).toBe(0);
+    expect(r.status, `git ls-files 失败（status=${String(r.status)}）：${(r.stderr ?? "").trim()}`).toBe(0);
   });
 
   it("锁清单中每个 ID 仍在登记处的 ID 列内（缺 ID 即 fail-loud）", () => {
@@ -902,17 +950,7 @@ describe("bench backlog 登记处完整性（R7-B2 机器守卫）", () => {
       `${BACKLOG_REL} 表行数 ≠ 棘轮常量 ${String(MIN_BACKLOG_ROWS)}（当前 ${String(rows.length)}）：` +
         `少行 = 静默丢失或合法裁剪未同批下调常量；多行 = 幻影表 / 竖排段被认成表 / 一行被拆成两行`,
     ).toBe(MIN_BACKLOG_ROWS);
-    const malformed = rows.flatMap(({ table, row }) => {
-      const problems: string[] = [];
-      if (row.length !== table.header.length) {
-        problems.push(`格数 ${String(row.length)} ≠ 表头 ${String(table.header.length)}：${row[0] ?? ""}`);
-      }
-      if ((row[0] ?? "").trim() === "") problems.push("ID 列为空");
-      const statusIdx = table.header.findIndex((h) => h.trim() === "状态");
-      if (statusIdx < 0) problems.push(`表头缺「状态」列：${table.header.join(",")}`);
-      else if ((row[statusIdx] ?? "").trim() === "") problems.push(`状态列为空：${row[0] ?? ""}`);
-      return problems;
-    });
+    const malformed = rows.flatMap(({ table, row }) => rowProblems(table, row));
     expect(malformed, `表行结构不合该表表头契约`).toEqual([]);
   });
 

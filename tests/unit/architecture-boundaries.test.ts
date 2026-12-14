@@ -18,21 +18,33 @@ const ROOT = new URL("../..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/
 
 function walk(dir: string): string[] {
   const abs = join(ROOT, dir);
-  try {
-    if (!statSync(abs).isDirectory()) return [];
-  } catch {
-    return [];
-  }
+  if (!isDirectory(abs)) return [];
   const out: string[] = [];
-  for (const name of readdirSync(abs)) {
-    const p = join(abs, name);
-    const st = statSync(p);
-    if (st.isDirectory()) out.push(...walk(relative(ROOT, p)));
-    else if (name.endsWith(".ts") && !name.endsWith(".d.ts")) out.push(relative(ROOT, p));
-  }
+  for (const name of readdirSync(abs)) collectEntry(out, join(abs, name), name);
   return out;
 }
 
+/** 目录可读且确实是目录；读不到（不存在/无权限）当作空。 */
+function isDirectory(abs: string): boolean {
+  try {
+    return statSync(abs).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** 子项：目录递归，`.ts` 且非 `.d.ts` 收进结果，其余忽略。 */
+function collectEntry(out: string[], fullPath: string, name: string): void {
+  if (statSync(fullPath).isDirectory()) {
+    out.push(...walk(relative(ROOT, fullPath)));
+    return;
+  }
+  if (isSourceFile(name)) out.push(relative(ROOT, fullPath));
+}
+
+function isSourceFile(name: string): boolean {
+  return name.endsWith(".ts") && !name.endsWith(".d.ts");
+}
 const LAYER_ALLOW: Record<string, string[]> = {
   "src/shared":    ["../shared", "./"],
   "src/canary":    ["../shared", "./"],
@@ -64,53 +76,65 @@ const allSrcFiles = walk("src").filter((f) => layerOf(f.replace(/\\/g, "/")) !==
 
 describe("architecture boundaries (TEST 契约 #2)", () => {
   it("src/checkers/** 不 import gateway/evidence/policy/adapters/cli", () => {
-    const forbidden = /from\s+["'][^"']*(?:gateway|evidence|policy|adapters|cli)[^"']*["']/;
-    const offenders: string[] = [];
-    for (const f of allSrcFiles) {
-      const fposix = f.replace(/\\/g, "/");
-      if (!fposix.startsWith("src/checkers/")) continue;
-      const src = readFileSync(join(ROOT, fposix), "utf8");
-      for (const line of src.split("\n")) {
-        if (line.trimStart().startsWith("//")) continue;
-        if (forbidden.test(line)) offenders.push(`${fposix}: ${line.trim()}`);
-      }
-    }
-    expect(offenders).toEqual([]);
+    expect(forbiddenCheckerImports(FORBIDDEN_FOR_CHECKERS)).toEqual([]);
   });
 
   it("所有 src 层 import 路径落在 LAYER_ALLOW 白名单内", () => {
-    // 三种导入形态都要覆盖（2026-11-30 delphi 设计评审可行席指出）：
-    //   静态 `from "./x"`、动态 `import("./x")`、CommonJS `require("./x")`。
-    // 原实现只有第一种——实测 `await import("../checkers/a.ts")` 与
-    // `require("../checkers/a.ts")` 都能绕过层边界。这不只影响 TLS 功能，
-    // 是**所有层的边界**都漏了这个口子。
-    const importRe = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](\.\.?\/[^"']+)["']/g;
-    const violations: string[] = [];
-    for (const f of allSrcFiles) {
-      const fposix = f.replace(/\\/g, "/");
-      const layer = layerOf(fposix);
-      if (!layer) continue;
-      const allow = LAYER_ALLOW[layer]!;
-      const src = readFileSync(join(ROOT, fposix), "utf8");
-      for (const m of src.matchAll(importRe)) {
-        const spec = m[1]!;
-        // 归一化：src/checkers/x.ts 中 import "../shared/types" → 目标层为 src/shared
-        const targetDir = fposix.replace(/\/[^/]+$/, "");
-        const resolved = join(targetDir, spec).replace(/\\/g, "/").replace(/^(\.\.\/)+/, "");
-        const targetLayer = "src/" + resolved.split("/").find((seg) => !seg.startsWith("."));
-        // 简化：只要目标不是本层且不在允许前缀 → 违规。实际判定见下方 ok（allow 数组参与）。
-        const isLocal = spec.startsWith("./");
-        const crossLayer = targetLayer !== layer;
-        if (crossLayer && !isLocal) {
-          const ok = Object.keys(LAYER_ALLOW).some((l) => resolved.startsWith(l + "/") && allow.includes("../" + l.split("/").pop()!));
-          if (!ok) violations.push(`${fposix}: import ${spec} → ${resolved} (layer ${targetLayer} not allowed)`);
-        }
-      }
-    }
     // 当前 SL-02 只引入 checkers→shared，其他跨层留待后续 slice；先断言"已知安全"
-    expect(violations).toEqual([]);
+    expect(allLayerViolations()).toEqual([]);
   });
 });
+
+/**
+ * 三种导入形态都要覆盖（2026-11-30 delphi 设计评审可行席指出）：
+ *   静态 `from "./x"`、动态 `import("./x")`、CommonJS `require("./x")`。
+ * 原实现只有第一种——实测 `await import("../checkers/a.ts")` 与
+ * `require("../checkers/a.ts")` 都能绕过层边界。这不只影响 TLS 功能，
+ * 是**所有层的边界**都漏了这个口子。
+ */
+const IMPORT_SPEC = /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](\.\.?\/[^"']+)["']/g;
+
+/** 全部跨层违规。 */
+function allLayerViolations(): string[] {
+  return allSrcFiles.map(toPosix).flatMap(layerViolationsOf);
+}
+
+/** 单个文件的跨层违规行。 */
+function layerViolationsOf(fposix: string): string[] {
+  const layer = layerOf(fposix);
+  if (!layer) return [];
+  const allow = LAYER_ALLOW[layer]!;
+  const src = readFileSync(join(ROOT, fposix), "utf8");
+  return [...src.matchAll(IMPORT_SPEC)].flatMap((m) => violationOf(fposix, m[1]!, allow));
+}
+
+/** 归一化：src/checkers/x.ts 中 import "../shared/types" → 目标为 src/shared。 */
+function resolveSpec(fposix: string, spec: string): string {
+  const targetDir = fposix.replace(/\/[^/]+$/, "");
+  return join(targetDir, spec).replace(/\\/g, "/").replace(/^(\.\.\/)+/, "");
+}
+
+/** 该 import 是否违规；不违规返回空数组（便于 flatMap）。 */
+function violationOf(fposix: string, spec: string, allow: readonly string[]): string[] {
+  const resolved = resolveSpec(fposix, spec);
+  const targetLayer = "src/" + resolved.split("/").find((seg) => !seg.startsWith("."));
+  // 同层与相对同目录导入都不算跨层
+  if (!isCrossLayer(spec, targetLayer, layerOf(fposix)!)) return [];
+  if (isAllowedTarget(resolved, allow)) return [];
+  return [`${fposix}: import ${spec} → ${resolved} (layer ${targetLayer} not allowed)`];
+}
+
+function isCrossLayer(spec: string, targetLayer: string, layer: string): boolean {
+  if (spec.startsWith("./")) return false;
+  return targetLayer !== layer;
+}
+
+function isAllowedTarget(resolved: string, allow: readonly string[]): boolean {
+  return Object.keys(LAYER_ALLOW).some(
+    (l) => resolved.startsWith(l + "/") && allow.includes("../" + l.split("/").pop()!),
+  );
+}
+
 
 // ── v2a 扩展（REQ-V2a-07 / AC-V2a-19③，设计决策 D-01）────────────────────────
 
@@ -121,35 +145,36 @@ describe("architecture boundaries (TEST 契约 #2)", () => {
 
 function parseLayers(): Record<string, string[]> {
   const text = readFileSync(join(ROOT, "architecture.yaml"), "utf8");
-  const layers: Record<string, string[]> = {};
-  let current: string | null = null;
-  let inLayers = false;
+  const st: LayerState = { layers: {}, current: null, inLayers: false };
   for (const line of text.split("\n")) {
-    if (/^layers:\s*$/.test(line)) {
-      inLayers = true;
-      continue;
-    }
-    if (!inLayers) continue;
-    // 顶层键结束 layers 块
-    if (/^\S/.test(line)) break;
-    // 同时接受序列形式（- name: X）与 xp-gate 层检查器要求的 map 形式（两空格缩进 X:）
-    const seqMatch = /^\s*-\s*name:\s*(\S+)\s*$/.exec(line);
-    const mapMatch = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
-    const nameMatch = seqMatch ?? mapMatch;
-    if (nameMatch) {
-      current = nameMatch[1]!;
-      layers[current] = [];
-      continue;
-    }
-    const importMatch = /^\s*allowed_imports:\s*\[([^\]]*)\]/.exec(line);
-    if (importMatch && current !== null) {
-      layers[current] = importMatch[1]!
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
-    }
+    if (!applyLayerLine(st, line)) break;
   }
-  return layers;
+  return st.layers;
+}
+
+/** 逐行解析状态：已解析出的层、当前层名、是否已进入 layers 块。 */
+interface LayerState {
+  readonly layers: Record<string, string[]>;
+  current: string | null;
+  inLayers: boolean;
+}
+
+/**
+ * 一行 architecture.yaml 对解析状态的影响。
+ *
+ * 返回 false 表示可以停止（遇到 `layers:` 块之后的顶层键）。
+ */
+function applyLayerLine(st: LayerState, line: string): boolean {
+  if (isLayersHeader(line)) {
+    st.inLayers = true;
+    return true;
+  }
+  if (!st.inLayers) return true;
+  // 顶层键结束 layers 块
+  if (isTopLevel(line)) return false;
+  const name = layerNameOf(line);
+  if (name !== null) return startLayer(st, name);
+  return applyAllowedImports(st, line);
 }
 
 describe("architecture boundaries v2a (REQ-V2a-07 / AC-V2a-19③, D-01)", () => {
@@ -183,18 +208,7 @@ describe("architecture boundaries v2a (REQ-V2a-07 / AC-V2a-19③, D-01)", () => 
   });
 
   it("src/checkers/** 源码不 import canary（AC-V2a-26④ 不放宽）", () => {
-    const forbidden = /from\s+["'][^"']*canary[^"']*["']/;
-    const offenders: string[] = [];
-    for (const f of allSrcFiles) {
-      const fposix = f.replace(/\\/g, "/");
-      if (!fposix.startsWith("src/checkers/")) continue;
-      const src = readFileSync(join(ROOT, fposix), "utf8");
-      for (const line of src.split("\n")) {
-        if (line.trimStart().startsWith("//")) continue;
-        if (forbidden.test(line)) offenders.push(`${fposix}: ${line.trim()}`);
-      }
-    }
-    expect(offenders).toEqual([]);
+    expect(forbiddenCheckerImports(FORBIDDEN_FOR_CHECKERS_CANARY)).toEqual([]);
   });
 
   it("src/cli/** 不 import canary 写侧（AC-V2a-19③ 静态断言，防未来回归）", () => {
@@ -209,3 +223,73 @@ describe("architecture boundaries v2a (REQ-V2a-07 / AC-V2a-19③, D-01)", () => 
     expect(offenders).toEqual([]);
   });
 });
+
+/** `layers:` 块头（独占一行）。 */
+function isLayersHeader(line: string): boolean {
+  return /^layers:\s*$/.test(line);
+}
+
+/** 顶层键（第 0 列非空白）——layers 块到此结束。 */
+function isTopLevel(line: string): boolean {
+  return /^\S/.test(line);
+}
+
+/**
+ * 层名。
+ *
+ * 同时接受序列形式（`- name: X`）与 xp-gate 层检查器要求的 map 形式（两空格缩进 `X:`）。
+ */
+function layerNameOf(line: string): string | null {
+  const seq = /^\s*-\s*name:\s*(\S+)\s*$/.exec(line);
+  if (seq !== null) return seq[1]!;
+  const map = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
+  return map === null ? null : map[1]!;
+}
+
+/** 开启一个新层（同名层重复出现时重置）。 */
+function startLayer(st: LayerState, name: string): boolean {
+  st.current = name;
+  st.layers[name] = [];
+  return true;
+}
+
+/** `allowed_imports: [a, b]` 行归属当前层；当前层未知时忽略。 */
+function applyAllowedImports(st: LayerState, line: string): boolean {
+  const m = /^\s*allowed_imports:\s*\[([^\]]*)\]/.exec(line);
+  if (m === null || st.current === null) return true;
+  st.layers[st.current] = splitImports(m[1]!);
+  return true;
+}
+
+function splitImports(list: string): string[] {
+  return list.split(",").map((x) => x.trim()).filter((x) => x.length > 0);
+}
+
+/** checkers 层禁止 import 的上层模块。 */
+const FORBIDDEN_FOR_CHECKERS = /from\s+["'][^"']*(?:gateway|evidence|policy|adapters|cli)[^"']*["']/;
+
+/** checkers 层禁止 import 的 canary 模块（AC-V2a-26④ 不放宽）。 */
+const FORBIDDEN_FOR_CHECKERS_CANARY = /from\s+["'][^"']*canary[^"']*["']/;
+
+/** 全部 checkers 文件里命中给定正则的 import 行（已排除注释）。 */
+function forbiddenCheckerImports(forbidden: RegExp): string[] {
+  return checkerFiles().flatMap((f) => violationsIn(f, forbidden));
+}
+
+function checkerFiles(): string[] {
+  return allSrcFiles.map(toPosix).filter((f) => f.startsWith("src/checkers/"));
+}
+
+function toPosix(f: string): string {
+  return f.replace(/\\/g, "/");
+}
+
+/** 单个文件里命中禁用 import 的行。 */
+function violationsIn(file: string, forbidden: RegExp): string[] {
+  const src = readFileSync(join(ROOT, file), "utf8");
+  return src
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("//"))
+    .filter((line) => forbidden.test(line))
+    .map((line) => `${file}: ${line.trim()}`);
+}

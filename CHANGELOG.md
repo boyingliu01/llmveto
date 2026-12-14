@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.25] - 2026-12-14
+
+### Changed
+
+**`tests/` violations reduced from 34 to 18**, all by extraction rather than compression.
+
+Two files are now clean and the work is genuine: `tests/utils/markdown-tables.ts` (the parser pulled
+out of `backlog-integrity.test.ts`) and `tests/unit/architecture-boundaries.test.ts`.
+
+The architecture test was the more interesting of the two, because two of its assertions were
+near-duplicates: "checkers must not import gateway/evidence/policy/adapters/cli" and "checkers must
+not import canary" ran the same walk with a different regex. They are now one function taking the
+pattern, so a third forbidden family would be one line rather than a third copy — and the copy is
+what let the original drift apart in the first place.
+
+`backlog-integrity.test.ts`'s Markdown checks followed the same shape throughout: a `for` loop
+holding an `if`, then a nested `for` holding another `if`, then a multi-line message template.
+Splitting "which rows are problems" from "what to say about them" also removed the multi-line string
+concatenation from inside function bodies, which is where the counter kept finding branches.
+
+1460 tests pass.
+
 ## [0.17.24] - 2026-12-14
 
 ### Corrected

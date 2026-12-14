@@ -33,33 +33,54 @@ function skipped(body: string): InjectResult {
  * 不注入、原样返回。
  */
 export function inject(body: string, canary: string): InjectResult {
-  let parsed: unknown;
+  // 分支 6①：不可解析体一字节不动
+  const parsed = parseBody(body);
+  if (parsed === null) return skipped(body);
+  // 分支 6②：缺 messages / 整请求无 user message → 不注入
+  const target = injectTarget(parsed);
+  if (target === null) return skipped(body);
+  // 表外形态：content 形态 §4.4 表未定义 → 不注入
+  if (!placeCanary(target, canary)) return skipped(body);
+  // 字符串格式规范化不属违例（R2 A-MAJ1）
+  return { body: JSON.stringify(parsed), injected: true };
+}
+
+/** 解析请求体；不可解析或顶层不是对象都视为"不可注入"（原样返回由调用方决定）。 */
+function parseBody(body: string): Record<string, unknown> | null {
   try {
-    parsed = JSON.parse(body);
+    const parsed: unknown = JSON.parse(body);
+    return isPlainObject(parsed) ? parsed : null;
   } catch {
-    return skipped(body); // 分支 6①：不可解析体一字节不动
+    return null;
   }
-  if (!isPlainObject(parsed)) return skipped(body);
+}
+
+/** 定位要安置 canary 的那条 message；任一步不成立都返回 null。 */
+function injectTarget(parsed: Record<string, unknown>): Record<string, unknown> | null {
   const messages = parsed["messages"];
-  if (!Array.isArray(messages)) return skipped(body); // 分支 6②：缺 messages（AC-V2a-18 B_skip 形态）
+  if (!Array.isArray(messages)) return null;
   const point = injectionPoint(messages);
-  if (point === null) return skipped(body); // 分支 6②：整请求无 user message（含 messages 为空）
+  if (point === null) return null;
   const msg = messages[point];
-  if (!isPlainObject(msg)) return skipped(body); // 表外形态：注入点 message 非对象 → 不可安置
-  if (!placeCanary(msg, canary)) return skipped(body); // 表外形态：content 形态 §4.4 表未定义 → 不注入
-  return { body: JSON.stringify(parsed), injected: true }; // 字符串格式规范化不属违例（R2 A-MAJ1）
+  return isPlainObject(msg) ? msg : null;
 }
 
 /** 注入点：末条非 tool → 末条自身；末条 role="tool" → 回溯最近 role="user"（§4.4 分支 5）；无 → null。 */
 function injectionPoint(messages: readonly unknown[]): number | null {
   const last = messages.length - 1;
   if (last < 0) return null;
-  const lastMsg = messages[last];
-  if (!(isPlainObject(lastMsg) && lastMsg["role"] === "tool")) return last;
-  for (let i = last - 1; i >= 0; i -= 1) {
-    const m = messages[i];
-    if (isPlainObject(m) && m["role"] === "user") return i;
-  }
+  if (!hasRole(messages[last], "tool")) return last;
+  return lastIndexWithRole(messages, last, "user");
+}
+
+/** 该元素是否是 role 为 `role` 的对象。 */
+function hasRole(m: unknown, role: string): boolean {
+  return isPlainObject(m) && m["role"] === role;
+}
+
+/** 从 `from - 1` 往前找第一条该 role 的 message；没有则 null。 */
+function lastIndexWithRole(messages: readonly unknown[], from: number, role: string): number | null {
+  for (let i = from - 1; i >= 0; i -= 1) if (hasRole(messages[i], role)) return i;
   return null;
 }
 

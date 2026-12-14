@@ -189,24 +189,47 @@ function classifyTexts(
   originOf: ReadonlyMap<string, string>,
   selfEntropy: string | null,
 ): Finding | null {
+  const crossHit = firstCandidateHit(texts, candidates);
+  if (crossHit !== null) return hitFinding(originOf.get(crossHit));
+  return selfHit(texts, selfEntropy);
+}
+
+/** 任意文本里第一次出现的候选串；没有则 null。 */
+function firstCandidateHit(texts: readonly string[], candidates: readonly string[]): string | null {
   for (const text of texts) {
     for (const candidate of candidates) {
-      if (text.includes(candidate)) return hitFinding(originOf.get(candidate));
+      if (text.includes(candidate)) return candidate;
     }
-  }
-  const selfNeedle = selfEntropy === null ? null : SELF_CANARY_PREFIX + selfEntropy;
-  if (selfNeedle !== null && texts.some((t) => t.includes(selfNeedle))) {
-    // origin 刻意缺席：本规则的命中来源就是"本会话"，写一个 origin 等于重复同一事实。
-    return {
-      checker: CHECKER_ID,
-      threat: "T1a",
-      verdict: "finding",
-      severity: "medium",
-      rule_id: SELF_RULE_ID,
-    };
   }
   return null;
 }
+
+/**
+ * 本会话自身的 canary 是否出现在文本里。
+ *
+ * origin 刻意缺席：本规则的命中来源就是"本会话"，写一个 origin 等于重复同一事实。
+ */
+function selfHit(texts: readonly string[], selfEntropy: string | null): Finding | null {
+  const needle = selfNeedleOf(selfEntropy);
+  if (needle === null) return null;
+  return mentions(texts, needle) ? SELF_HIT_FINDING : null;
+}
+
+function selfNeedleOf(selfEntropy: string | null): string | null {
+  return selfEntropy === null ? null : SELF_CANARY_PREFIX + selfEntropy;
+}
+
+function mentions(texts: readonly string[], needle: string): boolean {
+  return texts.some((t) => t.includes(needle));
+}
+
+const SELF_HIT_FINDING: Finding = {
+  checker: CHECKER_ID,
+  threat: "T1a",
+  verdict: "finding",
+  severity: "medium",
+  rule_id: SELF_RULE_ID,
+};
 
 export const checkCanaryReturnScan: NonStreamChecker = (unit: ScanUnit): CheckerResult => {
   const candidates = readStringArray(unit.meta, "canary_candidates");
@@ -231,39 +254,53 @@ const ACC_KEY = "canary_acc";
  * **窗口完全不推进**（cursor 恒 0）。真实上游把 delta 按任意切点分发，逐帧独立匹配
  * 形同虚设。累积尾部同时保留了"跨帧命中"与"单帧成本与响应总长无关"两个性质。
  */
-export const checkCanaryReturnScanStream: StreamChecker = (
-  window: ScanWindow,
-  chunk: ScanUnit,
-): readonly [CheckerResult, ScanWindow] => {
-  // 归并重投影（advance:false）是已消费内容的重放：窗口零推进，但**照常判定**。
-  // 跳过判定的写法会把"canary 藏在 tool_calls.arguments 里"整类漏掉（2026-12-02 Delphi 指出）：
-  // 归并文本正是工具参数的重投影，跳过它等于让攻击者把 canary 塞进工具参数。
-  const reprojected = chunk.meta[REPROJECTION_META_KEY] === true;
-  const prev = typeof window.extra?.[ACC_KEY] === "string" ? (window.extra[ACC_KEY] as string) : "";
+export const checkCanaryReturnScanStream: StreamChecker = (window, chunk) => {
   // 判定文本 = 上一帧末尾的重叠 + 本帧全文。**不是**有界尾部：取本帧全文才能让
-  // canary 完整落在帧内时被看到，同时 26 字符的重叠让"被切开的 canary"接上——
+  // canary 完整落在帧内时被看到，同时定长重叠让"被切开的 canary"接上——
   // 两者合起来做到"任意切分都命中"，且与填充长度无关。
-  //
-  // 重投影**同样**接在前文之后：只取 chunk.text 会让跨"普通帧 → 重投影帧"的串漏检
-  // （2026-12-02 Delphi 第二/三席指出，已实测复现）。
-  const acc = prev + chunk.text;
-  const next: ScanWindow = reprojected
-    ? window // 重投影窗口零推进：它不产生新的消费，只做判定
-    : {
-      pendingBytes: window.pendingBytes, // 由网关侧维护；checker 透传
-      cursor: window.cursor + chunk.text.length,
-      // 存留的只是重叠部分：窗口大小恒定 26，与帧内容长度无关。
-      extra: { ...window.extra, [ACC_KEY]: acc.slice(-STREAM_OVERLAP_CHARS) },
-    };
+  const acc = previousTextOf(window) + chunk.text;
+  return [verdictFor(acc, chunk), nextWindow(window, chunk, acc)];
+};
+
+/** 上一帧留在窗口里的重叠文本；没有则空串。 */
+function previousTextOf(window: ScanWindow): string {
+  const v = window.extra?.[ACC_KEY];
+  return typeof v === "string" ? v : "";
+}
+
+/**
+ * 推进窗口。
+ *
+ * 归并重投影（`advance:false`）是已消费内容的重放：窗口零推进，但**照常判定**——
+ * 跳过判定的写法会把"canary 藏在 tool_calls.arguments 里"整类漏掉。
+ * 存留的只是重叠部分：窗口大小恒定，与帧内容长度无关。
+ */
+function nextWindow(window: ScanWindow, chunk: ScanUnit, acc: string): ScanWindow {
+  if (chunk.meta[REPROJECTION_META_KEY] === true) return window;
+  return {
+    pendingBytes: window.pendingBytes, // 由网关侧维护；checker 透传
+    cursor: window.cursor + chunk.text.length,
+    extra: { ...window.extra, [ACC_KEY]: acc.slice(-STREAM_OVERLAP_CHARS) },
+  };
+}
+
+/**
+ * 对给定文本做判定。
+ *
+ * 重投影**同样**接在前文之后：只取 chunk.text 会让跨"普通帧 → 重投影帧"的串漏检
+ * （2026-12-02 Delphi 第二/三席指出，已实测复现）。原文与还原投影都判定，转义写法
+ * （`\u200b`）不该是绕过面，与 scanTexts 契约同口径。
+ */
+function verdictFor(acc: string, chunk: ScanUnit): CheckerResult {
   const candidates = readStringArray(chunk.meta, "canary_candidates");
   const selfEntropy = selfEntropyOf(chunk.meta);
-  if (candidates.length === 0 && selfEntropy === null) return [{ verdict: "clean", evidence: [] }, next];
+  if (candidates.length === 0 && selfEntropy === null) return CLEAN_RESULT;
   const originOf = new Map(readCandidatesWithOrigin(chunk.meta).map((c) => [c.canary, c.origin]));
-  // 原文与还原投影都判定：转义写法（`\u200b`）不该是绕过面，与 scanTexts 契约同口径。
-  const texts = scanTexts({ ...chunk, text: acc });
-  const hit = classifyTexts(texts, candidates, originOf, selfEntropy);
-  return [hit === null ? { verdict: "clean", evidence: [] } : { verdict: "finding", evidence: [hit] }, next];
-};
+  const hit = classifyTexts(scanTexts({ ...chunk, text: acc }), candidates, originOf, selfEntropy);
+  return hit === null ? CLEAN_RESULT : { verdict: "finding", evidence: [hit] };
+}
+
+const CLEAN_RESULT: CheckerResult = { verdict: "clean", evidence: [] };
 
 export const CANARY_RETURN_SCAN_SPEC = {
   id: CHECKER_ID,

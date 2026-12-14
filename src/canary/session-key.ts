@@ -47,6 +47,15 @@ function fallbackKey(body: string): string {
 
 /** 首条 role="user" 的 text parts；无 user / messages 缺失 / body 不可解析 → 空集（锚键见 fallbackKey）。 */
 function firstUserTextParts(body: string): readonly string[] {
+  const messages = messagesOf(body);
+  for (const m of messages) {
+    if (isPlainObject(m) && m["role"] === "user") return textContentParts(m["content"]);
+  }
+  return [];
+}
+
+/** 请求体里的 messages 数组；不可解析、非对象、缺 messages 一律返回空数组。 */
+function messagesOf(body: string): readonly unknown[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -55,7 +64,5 @@ function firstUserTextParts(body: string): readonly string[] {
   }
   if (!isPlainObject(parsed)) return [];
   const messages = parsed["messages"];
-  if (!Array.isArray(messages)) return [];
-  for (const m of messages) if (isPlainObject(m) && m["role"] === "user") return textContentParts(m["content"]);
-  return [];
+  return Array.isArray(messages) ? messages : [];
 }

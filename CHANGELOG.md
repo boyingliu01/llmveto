@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.14] - 2026-12-14
+
+### Changed
+
+**Five more functions under CCN 5** (79 → 74 in the baseline population).
+
+`canary/inject.ts` and `checkers/canary-return-scan.ts` are now clear. The shape is the same
+throughout: a validation ladder becomes a named predicate per step (`hasRole`, `isToolMessage`,
+`boundsOf`), and a function that mixed "advance the window" with "judge this frame" splits into
+`nextWindow` / `verdictFor`.
+
+`session-key.ts`'s `firstUserTextParts` gained a `messagesOf(body)` helper that answers "what are the
+messages, if any" in one place — the three ways a body can fail to have them (unparseable, not an
+object, no `messages`) were three separate early returns that all meant the same thing.
+
+`inject()` is the clearest case for why this is worth doing: it had six early returns in a row, each
+returning `skipped(body)`. Reading it required holding six distinct rejection reasons in mind at
+once. Now it reads as three questions — can the body be parsed, is there a target, can the canary be
+placed there — with the reasons still named at each step.
+
+1375 tests pass.
+
 ## [0.17.13] - 2026-12-14
 
 ### Changed

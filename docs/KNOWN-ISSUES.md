@@ -873,6 +873,28 @@ which one I believed instead of re-reading the format definition. A one-line loo
 would have settled it before anything was changed. When two measurements disagree, the next step is
 to read the specification, not to pick the more convenient number.
 
+### Canary injection contradicts its own spec for requests with no user message (found 2026-12-14)
+
+`inject()` places the canary in the **last message**, whatever its role, as long as that message is
+not a `tool` message. So a request whose only message is `system` gets a canary written into that
+system message.
+
+Two places say the opposite:
+
+- `docs/plans/2026-09-27-v2a-requirements.md` line 118 and A-MIN2: "body 不可解析为 JSON，或整请求无
+  user message → **不注入**", with A-MIN2 explicitly requiring "整请求无 user message → 落分支 6".
+- `src/gateway/protocols/outcome.ts` states its shape check follows "注入逻辑的『无 user message →
+  inject_skipped』同口径".
+
+Found by a test written for a different purpose — asserting that every refusing path returns the
+request body byte-for-byte. Eight of nine cases held; the one that did not is this one, because the
+case is not a refusal at all today.
+
+**Not changed here.** Which behaviour is correct is a product decision, not a refactor: injecting
+into a system message still yields a working detection signal, so "leave it" is defensible; but two
+spec statements would then need correcting, and the protocol layer's shape check would need to match.
+Either way it must be decided and the losing side updated, rather than the two drifting further.
+
 ## Release Tooling Limitations
 
 ### The global install is a symlink into the source tree

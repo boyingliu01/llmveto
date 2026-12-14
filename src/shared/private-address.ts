@@ -63,11 +63,19 @@ function isPrivateV4(ip: string): boolean {
 /** IPv6 的私网/特殊段（按前两个 hextet 的数值区间判定）。 */
 function isPrivateV6(ip: string): boolean {
   const lower = ip.toLowerCase();
-  if (lower === "::" || lower === "::1") return true; // 未指定 / 回环
+  if (isV6LoopbackOrUnspecified(lower)) return true;
   if (lower.startsWith("fe80:") || lower.startsWith("fe80::")) return true; // 链路本地 fe80::/10
-  // 唯一本地 fc00::/7：fc00 与 fd00 开头
-  if (lower.startsWith("fc") || lower.startsWith("fd")) return true;
-  return false;
+  return isUniqueLocal(lower);
+}
+
+/** 未指定（`::`）与回环（`::1`）。 */
+function isV6LoopbackOrUnspecified(lower: string): boolean {
+  return lower === "::" || lower === "::1";
+}
+
+/** 唯一本地 fc00::/7：fc00 与 fd00 开头。 */
+function isUniqueLocal(lower: string): boolean {
+  return lower.startsWith("fc") || lower.startsWith("fd");
 }
 
 /**

@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.17] - 2026-12-14
+
+### Changed
+
+**Ten more functions under CCN 5** (57 → 47).
+
+Most were the same shape: a function that answered a question by running every check inline. They
+now name their checks — `isV6LoopbackOrUnspecified` / `isUniqueLocal`, `windowDaysShapeProblem`,
+`expiryShapeProblem` / `expiryRangeProblem`, `canonicalScalar`, `isExactOkObject`.
+
+`unseenSecret` deserved the most care, because its early return is a **performance** decision fused
+with a **correctness** one. Decoding the body costs ~1.5 ms on a 512 KB payload, which was enough to
+move the G2 gate from 1.8 ms to 4.1 ms — so the prefix test has to run against raw text first and
+only decode when an escape sequence makes decoding necessary. That reasoning is now `mayContainSecret`
+with the measurement in its comment, and `candidateTexts` separately owns the "which three forms get
+scanned" rule. Splitting them makes it obvious that the fast path and the three rungs serve different
+purposes: one is about cost, the other about escape blind spots that a reviewer found in round 6.
+
+`numericDeviation` keeps the `-1` sentinel for "deviated but unquantifiable" with its original
+explanation intact — a `0` baseline makes relative deviation undefined, and reporting `1` there would
+be read downstream as "suspicious small model".
+
+A new test pins the IPv6/IPv4 reserved ranges (`::`, `::1`, `fe80::`, `fc00::/7`, `10/8`, `192.168/16`,
+…) because those are one-character boundaries where a refactor silently widens or narrows what gets
+blocked.
+
+1412 tests pass.
+
 ## [0.17.16] - 2026-12-14
 
 ### Changed

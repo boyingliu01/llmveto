@@ -31,9 +31,18 @@ function hasThinkingBlock(text: string): boolean {
 function readBoolean(meta: Readonly<Record<string, unknown>>, key: string): boolean | undefined {
   const v = meta[key];
   if (typeof v === "boolean") return v;
-  // Non-boolean truthy values (string "true", number 1, etc.) → treat as truthy
-  if (v !== undefined && v !== null && v !== false && v !== 0 && v !== "") return true;
+  if (isTruthyNonBoolean(v)) return true;
   return undefined;
+}
+
+/**
+ * 非布尔的真值（字符串 `"true"`、数字 `1` 等）按真处理——上游各实现对此字段的类型不统一。
+ *
+ * 明确的假值（`undefined`/`null`/`false`/`0`/`""`）返回 false，让调用方走"无依据"分支，
+ * 而不是被当成"已关闭"从而静默跳过检查。
+ */
+function isTruthyNonBoolean(v: unknown): boolean {
+  return v !== undefined && v !== null && v !== false && v !== 0 && v !== "";
 }
 
 export const checkThinkingSignaturePresence: NonStreamChecker = (unit: ScanUnit): CheckerResult => {

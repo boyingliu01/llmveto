@@ -215,12 +215,26 @@ type FrameStep =
  * 该子类的响应侧 checker 全部落空（R2-N1 扫描回归）。 */
 function stepForFrame(st: StreamState, f: SseFrame, threatOf: (id: string) => string | undefined): FrameStep {
   if (f.data === undefined) return stepRawFrame(st, f.raw, threatOf);
-  if (f.data === "[DONE]") return { kind: "emit", text: `data: ${f.data}\n\n`, delivers: false };
+  if (f.data === "[DONE]") return emitStep(f.data, false);
   // SL-01：归并增量扫描在交付当前帧之前——跨帧才完整的载荷此刻已可判定
-  const delivered = scanDelivered(st, f.data);
-  if (delivered !== "continue") return { kind: "veto", why: delivered === "budget_exhausted" ? "budget" : "block" };
-  if (scanMergedArgs(st, threatOf)) return { kind: "veto", why: "block" };
-  return { kind: "emit", text: `data: ${f.data}\n\n`, delivers: true };
+  const veto = vetoReason(st, f.data, threatOf);
+  return veto === null ? emitStep(f.data, true) : { kind: "veto", why: veto };
+}
+
+/** 交付一帧；`delivers` 表示是否计入已交付内容（尾部终止帧不计）。 */
+function emitStep(data: string, delivers: boolean): FrameStep {
+  return { kind: "emit", text: `data: ${data}\n\n`, delivers };
+}
+
+/** 对该帧做两次扫描；返回否决原因，或 null 表示放行。 */
+function vetoReason(
+  st: StreamState,
+  data: string,
+  threatOf: (id: string) => string | undefined,
+): "block" | "budget" | null {
+  const delivered = scanDelivered(st, data);
+  if (delivered !== "continue") return delivered === "budget_exhausted" ? "budget" : "block";
+  return scanMergedArgs(st, threatOf) ? "block" : null;
 }
 
 /** 无 data 字段的帧：按原文扫描，命中即 veto。 */

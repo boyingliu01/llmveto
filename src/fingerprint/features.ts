@@ -55,15 +55,33 @@ function tokenizerFeature(parsed: Record<string, unknown>): FeatureResult {
 function formatFeature(parsed: Record<string, unknown>): FeatureResult {
   const raw = contentOf(parsed);
   if (raw === undefined) return MISSING;
-  const stripped = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  return parseFeatureAnswer(stripCodeFence(raw));
+}
+
+/** 去掉模型可能套上的 Markdown 代码围栏（` ```json ... ``` `）。 */
+function stripCodeFence(raw: string): string {
+  return raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+}
+
+/**
+ * 答案判定：只有恰好 `{"ok": true}` 这一种形态算通过。
+ *
+ * 非对象（数字、字符串、null）与多余键都判否——特征题的答案唯一，
+ * 放宽会把这题变成"模型说了点什么"的测试。
+ */
+function parseFeatureAnswer(stripped: string): FeatureResult {
   try {
     const value: unknown = JSON.parse(stripped);
-    if (value === null || typeof value !== "object") return { kind: "boolean", value: false };
-    const obj = value as Record<string, unknown>;
-    return { kind: "boolean", value: Object.keys(obj).length === 1 && obj.ok === true };
+    return { kind: "boolean", value: isExactOkObject(value) };
   } catch {
     return { kind: "boolean", value: false };
   }
+}
+
+function isExactOkObject(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return false;
+  const obj = value as Record<string, unknown>;
+  return Object.keys(obj).length === 1 && obj.ok === true;
 }
 
 /** D2：可接受的答案集（同一城市的不同写法）。冷门到弱模型会答错，但答案唯一。 */

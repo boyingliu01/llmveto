@@ -35,14 +35,21 @@ function canonicalObject(obj: Record<string, unknown>): string {
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value !== null && typeof value === "object") return canonicalObject(value as Record<string, unknown>);
-  switch (typeof value) {
-    case "number":
-    case "boolean":
-    case "string":
-      return JSON.stringify(value);
-    default:
-      return "null";
-  }
+  return canonicalScalar(value);
+}
+
+/**
+ * 标量序列化。
+ *
+ * 数字、布尔、字符串用 JSON 形态；其余（undefined、函数、symbol）在"规范化后要能比字节"
+ * 的语境下没有合法表示，统一落成 `null`——与 JSON.stringify 对这些值在数组里的处理一致。
+ */
+function canonicalScalar(value: unknown): string {
+  return isJsonScalar(value) ? JSON.stringify(value) : "null";
+}
+
+function isJsonScalar(v: unknown): v is number | boolean | string {
+  return typeof v === "number" || typeof v === "boolean" || typeof v === "string";
 }
 
 export function sha256Hex(bytes: Uint8Array | string): string {

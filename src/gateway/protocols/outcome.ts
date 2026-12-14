@@ -124,38 +124,56 @@ function coverageShape(direction: Direction, body: Record<string, unknown>, prot
 const CREDENTIAL_PREFIX = /sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|AKIA|ASIA|xox[abps]-|sk-ant-|-----BEGIN|AIza|glpat-|npm_|pypi-|SG\./;
 
 function unseenSecret(body: Record<string, unknown>, rawText: string, scannedText: string): boolean {
-  // 前缀检查用**原文 + 解码串**（`\u0073k-ant-…` 原文没有 `sk-`，解码后才有）。
-  // 但 `decodeVariants` 要遍历整棵树并拼接大字符串——512KB 体上实测 1.5ms，
-  // 足以让 G2 门从 1.8ms 涨到 4.1ms。所以先用原文做常数级预判：
-  // 原文不含前缀 **且** 不含任何 `\u00` 转义时，解码形态必然也不含前缀，直接返回。
-  const mayHideInEscapes = rawText.includes("\\u") || rawText.includes("%");
-  const rawHasPrefix = CREDENTIAL_PREFIX.test(rawText);
-  // 原文既无前缀、也无转义：三种形态都不可能含前缀 → 立刻返回，连 decodeVariants 都不做。
-  if (!rawHasPrefix && !mayHideInEscapes) return false;
-  // 需要解码形态时才构造它（遍历整棵树 + 拼接大字符串，512KB 上是毫秒级开销）。
-  const decoded = mayHideInEscapes ? decodeVariants(body) : rawText;
-  if (!rawHasPrefix && !CREDENTIAL_PREFIX.test(decoded)) return false;
-  // 三种形态都要扫（GLM 席第 6 轮指出转义盲区，实测成立）：
-  //   ① 原始文本：字面凭据
-  //   ② 换行还原：PEM 块在 JSON 里是 `\n` 两字符，扫描器的 PEM 规则要真实换行
-  //   ③ **JSON 解码后的文本**：`\u0073k-ant-…` 这种全转义写法，字面上没有任何凭据字符，
-  //      扫描器对①和②都是全盲。解码后才是上游真正拿到的东西。
-  // 坐标系各自独立：每趟的 offsets 只在它自己那趟的文本里切片。
-  const variants = [rawText, rawText.replace(/\\n/g, "\n").replace(/\\r/g, "\r"), decoded].filter(
-    (v, i, arr) => v.length > 0 && arr.indexOf(v) === i,
-  );
+  if (!mayContainSecret(body, rawText)) return false;
+  return candidateTexts(body, rawText).some((text) => hasUnseenSecret(text, scannedText));
+}
 
-  return variants.some((text) => {
-    const scan = egressSecretScan({ direction: "request", transport: "non-stream", text, meta: {} });
-    if (scan.verdict !== "finding") return false;
-    return scan.evidence.some((finding) => {
-      const start = finding.offsets?.[0];
-      // 设计上排除在扫描单元之外的认证头：出现在投影之外是**预期**，不是覆盖缺口。
-      if (start !== undefined && isExcludedHeaderHit(text, start)) return false;
-      const hit = tokenedAt(text, finding.offsets);
-      return !visibleInProjection(hit, scannedText);
-    });
-  });
+/**
+ * 常数级预判：原文不含前缀、也不含任何转义，则三种形态都不可能含前缀。
+ *
+ * 为什么需要：`decodeVariants` 要遍历整棵树并拼接大字符串——512KB 体上实测 1.5ms，
+ * 足以让 G2 门从 1.8ms 涨到 4.1ms。前缀检查用**原文 + 解码串**（`\u0073k-ant-…`
+ * 原文没有 `sk-`，解码后才有），所以有转义时才不得不构造解码形态。
+ */
+function mayContainSecret(body: Record<string, unknown>, rawText: string): boolean {
+  if (CREDENTIAL_PREFIX.test(rawText)) return true;
+  const mayHideInEscapes = rawText.includes("\\u") || rawText.includes("%");
+  if (!mayHideInEscapes) return false;
+  return CREDENTIAL_PREFIX.test(decodeVariants(body));
+}
+
+/**
+ * 需要扫描的三种文本形态（GLM 席第 6 轮指出转义盲区，实测成立）：
+ *
+ *   ① 原始文本：字面凭据
+ *   ② 换行还原：PEM 块在 JSON 里是 `\n` 两字符，扫描器的 PEM 规则要真实换行
+ *   ③ JSON 解码后的文本：`\u0073k-ant-…` 这种全转义写法字面上没有任何凭据字符，
+ *      扫描器对①和②都是全盲。解码后才是上游真正拿到的东西。
+ *
+ * 坐标系各自独立：每趟的 offsets 只在它自己那趟的文本里切片。
+ */
+function candidateTexts(body: Record<string, unknown>, rawText: string): string[] {
+  const mayHideInEscapes = rawText.includes("\\u") || rawText.includes("%");
+  const decoded = mayHideInEscapes ? decodeVariants(body) : rawText;
+  return [rawText, rawText.replace(/\\n/g, "\n").replace(/\\r/g, "\r"), decoded];
+}
+
+/** 该形态里是否存在"命中但不在投影内"的凭据。 */
+function hasUnseenSecret(text: string, scannedText: string): boolean {
+  const scan = egressSecretScan({ direction: "request", transport: "non-stream", text, meta: {} });
+  if (scan.verdict !== "finding") return false;
+  return scan.evidence.some((finding) => isUnseenHit(text, finding, scannedText));
+}
+
+function isUnseenHit(
+  text: string,
+  finding: { readonly offsets?: readonly number[] },
+  scannedText: string,
+): boolean {
+  const start = finding.offsets?.[0];
+  // 设计上排除在扫描单元之外的认证头：出现在投影之外是**预期**，不是覆盖缺口。
+  if (start !== undefined && isExcludedHeaderHit(text, start)) return false;
+  return !visibleInProjection(tokenedAt(text, finding.offsets), scannedText);
 }
 
 /**
@@ -248,13 +266,19 @@ function tokenedAt(rawText: string, offsets: readonly number[] | undefined): str
   const start = offsets?.[0];
   if (start === undefined) return "";
   const rest = rawText.slice(start);
-  if (rest.startsWith("-----BEGIN")) {
-    const end = rest.indexOf(PEM_FOOTER_MARKER);
-    if (end !== -1) {
-      const close = rest.indexOf("-----", end + PEM_FOOTER_MARKER.length);
-      if (close !== -1) return rest.slice(0, close + PEM_FOOTER_DASHES);
-    }
-  }
+  return rest.startsWith("-----BEGIN") ? pemBlock(rest) : nextToken(rest);
+}
+
+/** PEM 块：取到闭合的 `-----` 为止；缺少闭合标记时退化为普通 token。 */
+function pemBlock(rest: string): string {
+  const end = rest.indexOf(PEM_FOOTER_MARKER);
+  if (end === -1) return nextToken(rest);
+  const close = rest.indexOf("-----", end + PEM_FOOTER_MARKER.length);
+  return close === -1 ? nextToken(rest) : rest.slice(0, close + PEM_FOOTER_DASHES);
+}
+
+/** 第一个不落在分隔符上的片段。 */
+function nextToken(rest: string): string {
   const token = /^[^\s"',}\]]+/.exec(rest);
   return token === null ? "" : token[0];
 }

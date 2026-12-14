@@ -99,22 +99,36 @@ export interface VerdictResult {
  */
 /** 观测值是否偏离基线（各维度各自的判据）。 */
 function deviates(input: VerdictInput): { deviated: boolean; deviation: number } {
-  if (input.kind === "numeric") {
-    const base = input.baseValue as number;
-    const observed = input.observed as number;
-    // base=0 时"相对偏离"没有定义（除零）。此时判退化是对的，但**不能算 deviation**
-    // ——任何非零观测都会得到 1，而那会被绝对基线读成"疑似小模型"（评审 MAJOR-1）。
-    // 用 -1 表示"偏离但无法量化"，绝对基线见到负值即跳过归因。
-    if (base === 0) return { deviated: observed !== 0, deviation: observed === 0 ? 0 : -1 };
-    const ratio = Math.abs(observed - base) / base;
-    return { deviated: ratio > NUMERIC_DEVIATION, deviation: ratio };
-  }
-  if (input.kind === "boolean") {
-    const deviated = input.baseValue !== input.observed;
-    return { deviated, deviation: deviated ? 1 : 0 };
-  }
+  if (input.kind === "numeric") return numericDeviation(input);
+  if (input.kind === "boolean") return booleanDeviation(input);
+  return textDeviation(input);
+}
+
+/**
+ * 数值特征的相对偏离。
+ *
+ * base=0 时"相对偏离"没有定义（除零）。此时判退化是对的，但**不能算 deviation**
+ * ——任何非零观测都会得到 1，而那会被绝对基线读成"疑似小模型"（评审 MAJOR-1）。
+ * 用 -1 表示"偏离但无法量化"，绝对基线见到负值即跳过归因。
+ */
+function numericDeviation(input: VerdictInput): { deviated: boolean; deviation: number } {
+  const base = input.baseValue as number;
+  const observed = input.observed as number;
+  if (base === 0) return { deviated: observed !== 0, deviation: observed === 0 ? 0 : -1 };
+  const ratio = Math.abs(observed - base) / base;
+  return { deviated: ratio > NUMERIC_DEVIATION, deviation: ratio };
+}
+
+/** 文本特征：按 Jaccard 相似度；低于下限即偏离，偏离量 = 1 - 相似度。 */
+function textDeviation(input: VerdictInput): { deviated: boolean; deviation: number } {
   const sim = jaccard(String(input.baseValue), String(input.observed));
   return { deviated: sim < TEXT_SIMILARITY_FLOOR, deviation: 1 - sim };
+}
+
+/** 布尔特征：不同即偏离；偏离量恒为 1（没有"偏一半"的语义）。 */
+function booleanDeviation(input: VerdictInput): { deviated: boolean; deviation: number } {
+  const deviated = input.baseValue !== input.observed;
+  return { deviated, deviation: deviated ? 1 : 0 };
 }
 
 /** 退化时的结果：带上归因，并按"字段是否撒谎"分级。 */

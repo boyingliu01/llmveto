@@ -46,11 +46,19 @@ function notOk(status: WatchListStatus, error?: string): WatchList {
 /** 校验并归一 `window_days`；非法返回错误串。 */
 function windowDaysOf(raw: unknown): { readonly days: number } | { readonly error: string } {
   if (raw === undefined) return { days: WATCH_DEFAULT_WINDOW_DAYS };
-  if (typeof raw !== "number" || !Number.isInteger(raw)) return { error: `window_days 必须是整数，收到 ${String(raw)}` };
-  if (raw < 1 || raw > WATCH_MAX_WINDOW_DAYS) {
-    return { error: `window_days 必须在 1..${WATCH_MAX_WINDOW_DAYS} 之间，收到 ${raw}` };
+  const shape = windowDaysShapeProblem(raw);
+  if (shape !== null) return { error: shape };
+  const n = raw as number;
+  if (n < 1 || n > WATCH_MAX_WINDOW_DAYS) {
+    return { error: `window_days 必须在 1..${WATCH_MAX_WINDOW_DAYS} 之间，收到 ${n}` };
   }
-  return { days: raw };
+  return { days: n };
+}
+
+/** 形态校验：必须是正整数。范围另判——"类型不对"与"超出范围"是两种不同的用户错误。 */
+function windowDaysShapeProblem(raw: unknown): string | null {
+  if (typeof raw !== "number" || !Number.isInteger(raw)) return `window_days 必须是整数，收到 ${String(raw)}`;
+  return null;
 }
 
 /** 校验 `agents` 是字符串数组；非法返回错误串。 */
@@ -70,10 +78,15 @@ function parseObject(text: string): { readonly obj: Record<string, unknown> } | 
   } catch (err) {
     return { error: `JSON 无法解析：${err instanceof Error ? err.message : String(err)}` };
   }
-  if (parsed === null || typeof parsed !== "object") return { error: "配置必须是 JSON 对象" };
-  const obj = parsed as Record<string, unknown>;
-  if (obj.schema_version !== 1) return { error: `不支持的 schema_version: ${String(obj.schema_version)}` };
-  return { obj };
+  const shape = shapeProblem(parsed);
+  return shape === null ? { obj: parsed as Record<string, unknown> } : { error: shape };
+}
+
+/** 两次形状校验合并成一次性检查：非对象、版本不符都是"这份文件不是我们认得的配置"。 */
+function shapeProblem(parsed: unknown): string | null {
+  if (parsed === null || typeof parsed !== "object") return "配置必须是 JSON 对象";
+  const v = (parsed as Record<string, unknown>).schema_version;
+  return v === 1 ? null : `不支持的 schema_version: ${String(v)}`;
 }
 
 function parse(text: string): WatchList {

@@ -54,10 +54,29 @@ export interface SignOptions {
 const MAX_HOSTNAME_LENGTH = 253;
 
 function isSafeHostName(host: string): boolean {
-  if (host === "" || host.length > MAX_HOSTNAME_LENGTH) return false;
-  if (host.includes("/") || host.includes("\\") || host.includes("..")) return false;
-  return /^[a-z0-9.\-[\]:]+$/.test(host);
+  if (!hasSaneLength(host)) return false;
+  if (hasPathSeparator(host)) return false;
+  return HOST_CHARS.test(host);
 }
+
+/**
+ * 空名、超长名、以及**规范化后只剩点**的形态都拒绝。
+ *
+ * 后者是 `".."` 的去尾点结果：`".."` 本身含 `..` 会被路径检查拦下，但去掉尾点后
+ * 变成 `"."`，既不含 `..` 也不是空串，会一路走到文件名拼接（`./.crt`）。
+ * 它不逃逸目录，但也不是主机名——放行等于承认一种没有意义的输入。
+ */
+function hasSaneLength(host: string): boolean {
+  if (host === "" || host.length > MAX_HOSTNAME_LENGTH) return false;
+  return !/^\.+$/.test(host);
+}
+
+/** 路径分隔符与 `..` 会逃出缓存目录，必须在任何文件操作之前拒绝。 */
+function hasPathSeparator(host: string): boolean {
+  return host.includes("/") || host.includes("\\") || host.includes("..");
+}
+
+const HOST_CHARS = /^[a-z0-9.\-[\]:]+$/;
 
 /** 读已有缓存；不存在返回 undefined。 */
 function readCached(certPath: string, keyPath: string): SignResult | undefined {
@@ -98,30 +117,69 @@ function writeExtFile(dir: string, host: string): string {
  * 因为后者无法在不加锁的前提下保证，而加锁的复杂度换不来什么。
  */
 export function signForHost(host: string, opts: SignOptions): SignResult {
-  const normalized = host.trim().toLowerCase().replace(/\.$/, "");
-  if (!isSafeHostName(normalized)) return { status: "invalid_host", detail: `${host} 不是合法主机名` };
-
-  const caCert = join(opts.caDir, "ca.crt");
-  const caKey = join(opts.caDir, "ca.key");
-  if (!existsSync(caCert) || !existsSync(caKey)) return { status: "ca_missing", detail: `CA 不在 ${opts.caDir}` };
+  const normalized = normalizeHost(host);
+  const reject = hostOrCaProblem(normalized, host, opts);
+  if (reject !== null) return reject;
 
   const certPath = join(opts.hostDir, `${normalized}.crt`);
   const keyPath = join(opts.hostDir, `${normalized}.key`);
   const cached = readCached(certPath, keyPath);
   if (cached !== undefined) return cached;
 
+  ensureHostDir(opts.hostDir);
+  return issueCertificate({
+    normalized,
+    caCert: join(opts.caDir, "ca.crt"),
+    caKey: join(opts.caDir, "ca.key"),
+    certPath,
+    keyPath,
+    hostDir: opts.hostDir,
+    bin: opts.opensslPath ?? "openssl",
+  });
+}
+
+/** 主机名规范化：去空白、小写、去掉尾点（FQDN 的根标记）。 */
+function normalizeHost(host: string): string {
+  return host.trim().toLowerCase().replace(/\.$/, "");
+}
+
+/** 签发前置检查：主机名合法 + CA 在位。两者都不满足时才返回 null。 */
+function hostOrCaProblem(normalized: string, raw: string, opts: SignOptions): SignResult | null {
+  if (!isSafeHostName(normalized)) return { status: "invalid_host", detail: `${raw} 不是合法主机名` };
+  const caCert = join(opts.caDir, "ca.crt");
+  const caKey = join(opts.caDir, "ca.key");
+  if (existsSync(caCert) && existsSync(caKey)) return null;
+  return { status: "ca_missing", detail: `CA 不在 ${opts.caDir}` };
+}
+
+/**
+ * 准备好主机证书目录。
+ *
+ * 签出来的私钥要落到这个目录；建不出来就不要开始签发，否则失败会推迟到 openssl 阶段，
+ * 那时的错误信息（"cannot write to ..."）无法指向真正的起因。
+ */
+function ensureHostDir(dir: string): void {
   try {
-    mkdirSync(opts.hostDir, { recursive: true, mode: DIR_MODE });
-    chmodSync(opts.hostDir, DIR_MODE);
+    mkdirSync(dir, { recursive: true, mode: DIR_MODE });
+    chmodSync(dir, DIR_MODE);
   } catch (err) {
-    // 签出来的私钥要落到这个目录；建不出来就不要开始签发，否则失败会推迟到 openssl 阶段。
-    throw new Error(`certificate directory preparation failed: ${opts.hostDir}`, { cause: err });
+    throw new Error(`certificate directory preparation failed: ${dir}`, { cause: err });
   }
-  return issueCertificate({ normalized, caCert, caKey, certPath, keyPath, hostDir: opts.hostDir, bin: opts.opensslPath ?? "openssl" });
 }
 
 /** 调 openssl 完成签发（临时文件 → 原子 rename）。 */
-function issueCertificate(p: {
+function issueCertificate(p: IssueParams): SignResult {
+  const t = tempPathsOf(p.hostDir);
+  try {
+    return signAndInstall(p, t);
+  } catch (err) {
+    cleanupTemp([t.key, t.csr, t.cert, t.ext]);
+    return { status: "openssl_failed", detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** 一次性签发所需的输入（避免把七个字段逐个改名传下去）。 */
+interface IssueParams {
   readonly normalized: string;
   readonly caCert: string;
   readonly caKey: string;
@@ -129,41 +187,75 @@ function issueCertificate(p: {
   readonly keyPath: string;
   readonly hostDir: string;
   readonly bin: string;
-}): SignResult {
-  const opts = { hostDir: p.hostDir };
-  const bin = p.bin;
-  const normalized = p.normalized;
-  const certPath = p.certPath;
-  const keyPath = p.keyPath;
-  const caCert = p.caCert;
-  const caKey = p.caKey;
-  // 临时文件名带随机后缀：并发时各自的临时文件不冲突
-  const suffix = `${process.pid}-${Math.floor(Math.random() * 1e9)}`;
-  const tmpKey = join(opts.hostDir, `.tmp-${suffix}.key`);
-  const tmpCsr = join(opts.hostDir, `.tmp-${suffix}.csr`);
-  const tmpCert = join(opts.hostDir, `.tmp-${suffix}.crt`);
-  let extPath: string | undefined;
+}
 
+interface TempPaths {
+  readonly key: string;
+  readonly csr: string;
+  readonly cert: string;
+  ext?: string;
+}
+
+/** 临时文件带随机后缀：并发签同名主机时各自的临时文件不冲突。 */
+function tempPathsOf(hostDir: string): TempPaths {
+  const suffix = `${process.pid}-${Math.floor(Math.random() * 1e9)}`;
+  return {
+    key: join(hostDir, `.tmp-${suffix}.key`),
+    csr: join(hostDir, `.tmp-${suffix}.csr`),
+    cert: join(hostDir, `.tmp-${suffix}.crt`),
+  };
+}
+
+/** 生成密钥与 CSR → 用 CA 签出证书 → 原子改名到位 → 读回结果。 */
+function signAndInstall(p: IssueParams, t: TempPaths): SignResult {
+  generateKeyAndCsr(p.bin, p.normalized, t.key, t.csr);
+  const ext = writeExtFile(p.hostDir, p.normalized);
+  signWithCa(p, t, ext);
+  installKeyAndCert(t, p.keyPath, p.certPath);
+  return { status: "ok", cert: readUtf8OrThrow(p.certPath), key: readUtf8OrThrow(p.keyPath) };
+}
+
+function generateKeyAndCsr(bin: string, normalized: string, keyPath: string, csrPath: string): void {
+  execFileSync(
+    bin,
+    ["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", keyPath, "-out", csrPath, "-subj", `/CN=${normalized}`],
+    { stdio: "pipe", timeout: 30_000 },
+  );
+}
+
+function signWithCa(p: IssueParams, t: TempPaths, ext: string): void {
+  execFileSync(
+    p.bin,
+    ["x509", "-req", "-in", t.csr, "-CA", p.caCert, "-CAkey", p.caKey, "-CAcreateserial",
+     "-out", t.cert, "-days", String(CERT_DAYS), "-extfile", ext],
+    { stdio: "pipe", timeout: 30_000 },
+  );
+}
+
+/** 私钥收紧权限后原子改名：先 rename 私钥再 rename 证书，半成品不会同时可见。 */
+function installKeyAndCert(t: TempPaths, keyPath: string, certPath: string): void {
+  chmodSync(t.key, KEY_MODE);
+  renameSync(t.key, keyPath);
+  renameSync(t.cert, certPath);
+}
+
+/** 刚签好的文件读不回来 = 这笔签发无效；抛出会被外层转成 openssl_failed 并清掉临时物。 */
+function readUtf8OrThrow(path: string): string {
   try {
-    execFileSync(bin, ["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", tmpKey, "-out", tmpCsr, "-subj", `/CN=${normalized}`], {
-      stdio: "pipe",
-      timeout: 30_000,
-    });
-    extPath = writeExtFile(opts.hostDir, normalized);
-    execFileSync(
-      bin,
-      ["x509", "-req", "-in", tmpCsr, "-CA", caCert, "-CAkey", caKey, "-CAcreateserial",
-       "-out", tmpCert, "-days", String(CERT_DAYS), "-extfile", extPath],
-      { stdio: "pipe", timeout: 30_000 },
-    );
-    chmodSync(tmpKey, KEY_MODE);
-    renameSync(tmpKey, keyPath);
-    renameSync(tmpCert, certPath);
-    return { status: "ok", cert: readFileSync(certPath, "utf8"), key: readFileSync(keyPath, "utf8") };
+    return readFileSync(path, "utf8");
   } catch (err) {
-    for (const p of [tmpKey, tmpCsr, tmpCert, extPath]) {
-      if (p !== undefined && existsSync(p)) unlinkSync(p);
+    throw new Error(`cannot read signed file: ${path}`, { cause: err });
+  }
+}
+
+/** 清理临时文件；删不掉不算错误——它们是带随机后缀的遗留物，不该盖住真正的失败原因。 */
+function cleanupTemp(paths: readonly (string | undefined)[]): void {
+  for (const p of paths) {
+    if (p === undefined) continue;
+    try {
+      if (existsSync(p)) unlinkSync(p);
+    } catch {
+      // 清理失败只留垃圾，不影响签发结论
     }
-    return { status: "openssl_failed", detail: err instanceof Error ? err.message : String(err) };
   }
 }

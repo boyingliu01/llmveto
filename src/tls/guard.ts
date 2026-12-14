@@ -71,14 +71,24 @@ function checkAddresses(addresses: readonly string[], host: string): ValidateRes
  */
 export async function validateTarget(opts: ValidateOptions): Promise<ValidateResult> {
   if (opts.port !== CONNECT_PORT) return reject("bad_port", `只允许 ${CONNECT_PORT}，收到 ${opts.port}`);
-
   const host = normalizeHost(opts.host);
-  const allowed = new Set(opts.allowlist.map(normalizeHost));
-  if (!allowed.has(host)) return reject("not_allowlisted", `${host} 不在白名单`);
+  if (!isAllowlisted(host, opts.allowlist)) return reject("not_allowlisted", `${host} 不在白名单`);
+  return checkHostAddresses(host, opts);
+}
 
-  // 字面 IP 不查 DNS：客户端已经指定了地址，解析它既无意义又会引入可绕过的窗口
+/** 白名单比对在规范化后进行：`Example.COM.` 与 `example.com` 是同一个目标。 */
+function isAllowlisted(host: string, allowlist: readonly string[]): boolean {
+  return new Set(allowlist.map(normalizeHost)).has(host);
+}
+
+/**
+ * 对目标地址做校验。
+ *
+ * 字面 IP 不查 DNS：客户端已经指定了地址，解析它既无意义，又引入一个
+ * "校验时解析一次、连接时再解析一次"的可绕过窗口。
+ */
+async function checkHostAddresses(host: string, opts: ValidateOptions): Promise<ValidateResult> {
   if (isIpLiteral(host)) return checkAddresses([host], host);
-
   try {
     const resolve = opts.resolve ?? defaultResolve;
     return checkAddresses(await resolve(host), host);

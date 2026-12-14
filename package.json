@@ -1,6 +1,6 @@
 {
   "name": "llmveto",
-  "version": "0.17.15",
+  "version": "0.17.16",
   "description": "Local security gateway that vetoes malicious LLM relay traffic — deterministic verification, fail-closed blocking, tamper-evident audit trail.",
   "type": "module",
   "license": "MIT",

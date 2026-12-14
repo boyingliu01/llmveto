@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.16] - 2026-12-14
+
+### Changed
+
+**Six more functions under CCN 5** (63 → 57). The whole of `src/tls/` is now clear.
+
+`signForHost` had five rejection checks interleaved with three pieces of work; the checks are now one
+`hostOrCaProblem` predicate and the work is `ensureHostDir` + `issueCertificate`. `issueCertificate`
+itself was a 40-line try block mixing "generate", "sign", "install" and "clean up" — those are now
+four named steps with one try around them.
+
+Two security-relevant comments moved rather than disappeared, because they explain choices that
+look arbitrary without them:
+
+- `isSafeHostName` now names why `..` and `/` are rejected *before* any file operation: they escape
+  the cache directory. The check order is the protection.
+- `cleanupTemp`'s failure is now explicitly swallowed, with the reason stated: leftover files with
+  random suffixes are garbage, and letting a failed unlink replace the real openssl error would hide
+  the cause of a failed signing.
+
+1399 tests pass. `src/` remains free of Clean Code violations.
+
 ## [0.17.15] - 2026-12-14
 
 ### Changed

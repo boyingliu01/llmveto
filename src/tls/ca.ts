@@ -78,15 +78,25 @@ function fingerprintOf(certPath: string, bin: string): string {
  */
 export function ensureCa(dir: string, opts: EnsureOptions = {}): CaInfo {
   const bin = opts.opensslPath ?? "openssl";
-  if (!opensslAvailable(bin)) return { status: "openssl_missing", detail: `${bin} 不可用` };
+  const early = opensslOrExisting(dir, opts, bin);
+  return early ?? prepareDir(dir) ?? generateCa(dir, bin);
+}
 
-  const certPath = join(dir, "ca.crt");
-  const keyPath = join(dir, "ca.key");
-  if (existsSync(certPath) && existsSync(keyPath)) return inspectCa(dir, opts);
+/** 前置短路：openssl 不可用、或 CA 已存在（转 inspect）。两者都不成立时返回 null。 */
+function opensslOrExisting(dir: string, opts: EnsureOptions, bin: string): CaInfo | null {
+  const missing = missingOpenssl(bin);
+  if (missing !== null) return missing;
+  return caFilesExist(dir) ? inspectCa(dir, opts) : null;
+}
 
-  const dirProblem = prepareDir(dir);
-  if (dirProblem !== null) return dirProblem;
-  return generateCa(dir, bin);
+/** openssl 不可用时给出统一的拒绝结果；可用则返回 null。 */
+function missingOpenssl(bin: string): CaInfo | null {
+  return opensslAvailable(bin) ? null : { status: "openssl_missing", detail: `${bin} 不可用` };
+}
+
+/** CA 的两个文件都在 → 视为已存在（缺一个就当不存在，重新生成）。 */
+function caFilesExist(dir: string): boolean {
+  return existsSync(join(dir, "ca.crt")) && existsSync(join(dir, "ca.key"));
 }
 
 /**
@@ -215,12 +225,15 @@ function inspectFiles(dir: string, certPath: string, keyPath: string): CaInfo | 
 export function inspectCa(dir: string, opts: EnsureOptions = {}): CaInfo {
   const bin = opts.opensslPath ?? "openssl";
   const certPath = join(dir, "ca.crt");
-  const keyPath = join(dir, "ca.key");
-
-  const fileProblem = inspectFiles(dir, certPath, keyPath);
+  const fileProblem = inspectFiles(dir, certPath, join(dir, "ca.key"));
   if (fileProblem !== null) return fileProblem;
-  if (!opensslAvailable(bin)) return { status: "openssl_missing", detail: `${bin} 不可用` };
+  const missing = missingOpenssl(bin);
+  if (missing !== null) return missing;
+  return fingerprintOrInvalid(certPath, bin);
+}
 
+/** 读指纹；openssl 报错时归为 invalid（"读不出"与"不合法"对调用方是同一件事：不可用）。 */
+function fingerprintOrInvalid(certPath: string, bin: string): CaInfo {
   try {
     return { status: "ok", fingerprint: fingerprintOf(certPath, bin) };
   } catch (err) {

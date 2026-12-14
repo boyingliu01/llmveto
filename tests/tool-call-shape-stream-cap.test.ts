@@ -61,14 +61,14 @@ describe("checkToolCallShapeStream：256KiB 只约束工具载荷", () => {
   });
 
   it("累积字节按 UTF-8 计（CJK 不被低估）", () => {
-    let w = emptyWindow();
+    const w = emptyWindow();
     const cjk = "中".repeat(100); // UTF-8 下 300 字节
     const [, next] = checkToolCallShapeStream(w, unit(cjk, PAYLOAD));
     expect(next.extra?.accumulatedBytes).toBe(300);
   });
 
   it("未闭合片段 → clean（不逐帧解析，避免 O(n²)）", () => {
-    let w = emptyWindow();
+    const w = emptyWindow();
     const open = '{"a":1,';
     const [r, next] = checkToolCallShapeStream(w, unit(open, PAYLOAD));
     expect(r.verdict).toBe("clean");

@@ -75,13 +75,15 @@ const CANARY_META = Object.freeze({
 /** 响应侧 tool_call 正文：extractToolCalls 解析 JSON 里的 tool_calls。
  *  填充里混入闭合的 tool_calls 结构，保证走的是"解析 + 逐调用校验"而不是空路径。 */
 function toolCallBody(sizeKb: number): string {
-  const perCall = { id: "call_x", type: "function", function: { name: "bash", arguments: "{}" } };
-  const frame = JSON.stringify({ choices: [{ delta: { tool_calls: [perCall] } }] });
-  const pad = "The quick brown fox jumps over the lazy dog. ";
-  let text = "";
-  while (text.length < sizeKb * 1024) text += frame + pad;
-  return text.slice(0, sizeKb * 1024);
+  const frame = JSON.stringify({ choices: [{ delta: { tool_calls: [PER_CALL] } }] });
+  const unitLen = frame.length + PAD.length;
+  const repeats = Math.ceil((sizeKb * 1024) / unitLen);
+  return (frame + PAD).repeat(repeats).slice(0, sizeKb * 1024);
 }
+
+/** 一条 tool_call 帧的内容（各档共用，避免每档重新构造）。 */
+const PER_CALL = { id: "call_x", type: "function", function: { name: "bash", arguments: "{}" } };
+const PAD = "The quick brown fox jumps over the lazy dog. ";
 
 /**
  * 每个 shape 建单元。

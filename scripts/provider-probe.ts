@@ -295,25 +295,37 @@ class AcpClient {
 
   private onData(chunk: string): void {
     this.buf += chunk;
-    for (;;) {
-      const idx = this.buf.indexOf("\n");
-      if (idx < 0) return;
-      const line = this.buf.slice(0, idx).trim();
-      this.buf = this.buf.slice(idx + 1);
-      if (line === "") continue;
-      const msg = safeJson(line);
-      if (msg === null) continue;
-      if (this.settle(msg)) continue;
-      this.handleServerRequest(msg);
+    let line = this.takeLine();
+    while (line !== null) {
+      this.dispatch(line);
+      line = this.takeLine();
     }
   }
 
+  /** 取出一行（去掉换行并 trim）；缓冲里还没有完整行时返回 null。 */
+  private takeLine(): string | null {
+    const idx = this.buf.indexOf("\n");
+    if (idx < 0) return null;
+    const line = this.buf.slice(0, idx).trim();
+    this.buf = this.buf.slice(idx + 1);
+    return line;
+  }
+
+  /** 一行 JSON-RPC：空行与坏 JSON 静默跳过；能 settle 的就不当作请求。 */
+  private dispatch(line: string): void {
+    if (line === "") return;
+    const msg = safeJson(line);
+    if (msg === null) return;
+    if (!this.settle(msg)) this.handleServerRequest(msg);
+  }
+
+  /** 是否是某个待决请求的响应；是则结算并返回 true。 */
   private settle(msg: Record<string, unknown>): boolean {
     const id = msg["id"];
     if (typeof id !== "number") return false;
     const p = this.pending.get(id);
     if (p === undefined) return false;
-    if (!("result" in msg) && !("error" in msg)) return false;
+    if (!isResponse(msg)) return false;
     this.pending.delete(id);
     clearTimeout(p.timer);
     const err = msg["error"];
@@ -338,17 +350,26 @@ class AcpClient {
 
   private handleServerRequest(msg: Record<string, unknown>): void {
     const method = msg["method"];
-    const id = msg["id"];
     if (method === "session/update") {
-      const params = msg["params"];
-      if (params !== null && typeof params === "object") this.updates.push(params as Record<string, unknown>);
+      this.recordUpdate(msg["params"]);
       return;
     }
+    const id = msg["id"];
     if (typeof id !== "number") return;
     if (method === "session/request_permission") {
       this.replyPermission(id, msg["params"]);
       return;
     }
+    this.replyError(id);
+  }
+
+  /** 通知类消息：只累积 params，不回复。 */
+  private recordUpdate(params: unknown): void {
+    if (params !== null && typeof params === "object") this.updates.push(params as Record<string, unknown>);
+  }
+
+  /** 未实现的方法：按 JSON-RPC 约定回 -32601，而不是让对端一直等。 */
+  private replyError(id: number): void {
     this.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "not supported by probe" } }) + "\n");
   }
 
@@ -606,6 +627,19 @@ function printTarget(target: string, rows: readonly ProbeResult[]): void {
 }
 
 function printTokenDrift(results: readonly ProbeResult[]): void {
+  const drift = [...groupTokensByPrompt(results).entries()].filter(([, s]) => s.size > 1);
+  if (drift.length === 0) return;
+  console.log("\n[norm] prompt_tokens 跨 target 不一致（tokenizer 差异属正常，同家族漂移才可疑）:");
+  for (const [prompt, s] of drift) console.log(`  ${prompt}: ${[...s].join(", ")}`);
+}
+
+/** JSON-RPC 响应必须带 result 或 error 之一（两者皆无的是畸形消息，不该结算待决请求）。 */
+function isResponse(msg: Record<string, unknown>): boolean {
+  return "result" in msg || "error" in msg;
+}
+
+/** prompt → 各 target 报的 prompt_tokens 集合。 */
+function groupTokensByPrompt(results: readonly ProbeResult[]): Map<string, Set<number>> {
   const fp = new Map<string, Set<number>>();
   for (const r of results) {
     if (r.promptTokens === undefined) continue;
@@ -613,10 +647,7 @@ function printTokenDrift(results: readonly ProbeResult[]): void {
     set.add(r.promptTokens);
     fp.set(r.prompt, set);
   }
-  const drift = [...fp.entries()].filter(([, s]) => s.size > 1);
-  if (drift.length === 0) return;
-  console.log("\n[norm] prompt_tokens 跨 target 不一致（tokenizer 差异属正常，同家族漂移才可疑）:");
-  for (const [prompt, s] of drift) console.log(`  ${prompt}: ${[...s].join(", ")}`);
+  return fp;
 }
 
 function printSummary(results: readonly ProbeResult[]): void {

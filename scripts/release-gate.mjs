@@ -374,15 +374,20 @@ function captureGlobalInstall() {
   // npm ls 在"包不存在"时返回非 0，这是正常状态而非失败：按"原本没有"处理。
   // 只有拿不到任何 JSON 时才当作未知——未知不能当作"没有"，否则又会误删。
   const raw = String(r.stdout ?? "").trim();
-  if (!raw) {
-    // 空输出有两种可能：包不存在（npm ls 会报 "empty"），或根本无法执行 npm。
-    // 用 stderr 区分：执行不了时 stderr 会有 loader/module 一类错误。
-    const err = String(r.stderr ?? "");
-    if (/Cannot find module|ENOENT|not found/i.test(err)) {
-      return { state: "unknown", detail: `npm 无法执行：${err.split("\n")[0]}` };
-    }
-    return { state: "absent" };
+  if (!raw) return emptyOutputState(String(r.stderr ?? ""));
+  return parsedInstallState(raw);
+}
+
+/** 空 stdout 的两种可能：包不存在，或 npm 根本无法执行（用 stderr 区分）。 */
+function emptyOutputState(stderr) {
+  if (/Cannot find module|ENOENT|not found/i.test(stderr)) {
+    return { state: "unknown", detail: `npm 无法执行：${stderr.split("\n")[0]}` };
   }
+  return { state: "absent" };
+}
+
+/** 解析 npm ls --json 的输出，得出"原本装了什么"。 */
+function parsedInstallState(raw) {
   let parsed;
   try {
     parsed = JSON.parse(raw);
@@ -442,44 +447,62 @@ function teardown(ctx) {
 }
 
 function restoreGlobalInstall(prior) {
-  if (prior?.state === "present") {
-    if (!prior.version) {
-      console.warn(
-        "[release-gate] ⚠️ 本机原有全局 llmveto，但版本号读不到，无法自动还原。\n" +
-          "  请手工执行： npm i -g llmveto@<原版本>",
-      );
-      return;
-    }
-    // 还原**必须优先用本地包**：门链跑在待发布的版本上，而该版本通常**尚未进 registry**
-    // （实测 0.16.4 未发布时 `npm i -g llmveto@0.16.4` 报 ETARGET）。先试本地工作区，
-    // 版本号一致时它就是要还原的东西；不一致（本地是下一个待发布版本）才回退到 registry。
-    const localVersion = readPkg().version;
-    const useLocal = localVersion === prior.version;
-    const args = useLocal ? ["i", "-g", ROOT] : ["i", "-g", `llmveto@${prior.version}`];
-    const r = run("npm", args, { timeout: 300_000 });
-    if (r.code === 0) {
-      console.log(
-        `[release-gate] 已还原本机原有的全局 llmveto@${prior.version}` + (useLocal ? "（取自本地工作区）" : ""),
-      );
-    } else {
-      console.warn(
-        `[release-gate] ⚠️ 还原全局 llmveto@${prior.version} 失败，请手工执行：\n` +
-          `  npm i -g ${useLocal ? "<本仓库路径>" : `llmveto@${prior.version}`}\n` +
-          `  然后确认： systemctl --user is-active llmveto.service && llmveto status`,
-        [tail(r.stderr)],
-      );
-    }
-    return;
-  }
-  if (prior?.state === "unknown") {
-    console.warn(
-      "[release-gate] ⚠️ 无法判定本机是否原本装有全局 llmveto，**未删除**全局包。\n" +
-        `  原因：${prior.detail ?? "未知"}\n` +
-        "  若这台机器本不该有全局包，请手工执行： npm rm -g llmveto",
-    );
-    return;
-  }
+  if (prior?.state === "present") return restorePresent(prior);
+  if (prior?.state === "unknown") return skipUnknown(prior);
+  // 原本没有 → 把门链装上去的那个删掉
   bestEffort("npm rm -g", () => run("npm", ["rm", "-g", "--ignore-scripts", "llmveto"], { timeout: 120_000 }));
+}
+
+/** 原本装了：还回原版本；版本号读不到就只提示，不动全局包。 */
+function restorePresent(prior) {
+  if (!prior.version) return warnNoVersion();
+  const plan = restorePlan(prior.version);
+  const r = run("npm", plan.args, { timeout: 300_000 });
+  if (r.code === 0) return reportRestored(prior.version, plan.useLocal);
+  warnRestoreFailed(prior.version, plan.useLocal, r);
+}
+
+/**
+ * 还原方案：**优先用本地包**。
+ *
+ * 门链跑在待发布的版本上，而该版本通常尚未进 registry（实测 0.16.4 未发布时
+ * `npm i -g llmveto@0.16.4` 报 ETARGET）。版本号一致时本地工作区就是要还原的东西；
+ * 不一致（本地已是下一个待发布版本）才回退到 registry。
+ */
+function restorePlan(priorVersion) {
+  const useLocal = readPkg().version === priorVersion;
+  return { useLocal, args: useLocal ? ["i", "-g", ROOT] : ["i", "-g", `llmveto@${priorVersion}`] };
+}
+
+function reportRestored(priorVersion, useLocal) {
+  console.log(
+    `[release-gate] 已还原本机原有的全局 llmveto@${priorVersion}` + (useLocal ? "（取自本地工作区）" : ""),
+  );
+}
+
+function warnNoVersion() {
+  console.warn(
+    "[release-gate] ⚠️ 本机原有全局 llmveto，但版本号读不到，无法自动还原。\n" +
+      "  请手工执行： npm i -g llmveto@<原版本>",
+  );
+}
+
+function warnRestoreFailed(priorVersion, useLocal, r) {
+  console.warn(
+    `[release-gate] ⚠️ 还原全局 llmveto@${priorVersion} 失败，请手工执行：\n` +
+      `  npm i -g ${useLocal ? "<本仓库路径>" : `llmveto@${priorVersion}`}\n` +
+      `  然后确认： systemctl --user is-active llmveto.service && llmveto status`,
+    [tail(r.stderr)],
+  );
+}
+
+/** 原本状态不可判定 → **不删除**全局包（未知不等于没有）。 */
+function skipUnknown(prior) {
+  console.warn(
+    "[release-gate] ⚠️ 无法判定本机是否原本装有全局 llmveto，**未删除**全局包。\n" +
+      `  原因：${prior.detail ?? "未知"}\n` +
+      "  若这台机器本不该有全局包，请手工执行： npm rm -g llmveto",
+  );
 }
 
 function preflight() {

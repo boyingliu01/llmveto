@@ -4,6 +4,29 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.21] - 2026-12-14
+
+### Changed
+
+**Nine more functions under CCN 5** (27 → 20). Remaining: 20 functions, all in `scripts/` and `bench/`.
+
+`release-gate.mjs`'s `restoreGlobalInstall` was the largest at CCN 9, and it is the function that
+decides what happens to the machine's global `llmveto` install after the gate runs. Three outcomes
+(was `present` / `unknown` / `absent`) were fused into one body with early returns and inline
+`console.warn` strings. They are now `restorePresent` / `skipUnknown` / delete, with the "use the
+local workspace copy if the versions match" rule lifted into `restorePlan` where its ETARGET
+reasoning can be read.
+
+Verified by running the full release gate, not just by the tests: 11/11 steps pass and it restored
+this machine's global install to the version it found beforehand.
+
+`provider-probe.ts` (JSON-RPC line reader) and `check-orphan-exports.mjs` followed the same pattern.
+The probe's `onData` split into `takeLine` / `dispatch` so that "buffer management" and "what a line
+means" are separate — the JSON-RPC reply codes (`-32601` for unimplemented methods) now live in one
+named place instead of inside a `stdin.write` call.
+
+1460 tests pass.
+
 ## [0.17.20] - 2026-12-14
 
 ### Changed

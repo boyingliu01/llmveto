@@ -6,43 +6,32 @@ take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ## [0.17.24] - 2026-12-14
 
-### Fixed
+### Corrected
 
-**Found why the last stretch kept fighting the counter: lizard's TypeScript span parser bills nested
-complexity to the enclosing function, and the error grows with file size.**
+**The "lizard mis-attributes complexity" finding in this release's first draft was wrong, and it was
+the same mistake as before: I read column 0 (NLOC) as CCN.**
 
-Several functions refused to come under 5 no matter how they were split. Isolating each into its own
-file settled it — same source, same lizard, different answer depending on neighbourhood:
+`lizard --csv` emits `NLOC, CCN, token, PARAM, length, …`. Every number in that table was a line
+count. Re-measured correctly, all of those functions are genuine violations:
 
-| function | measured in file | isolated |
+| function | what I read (NLOC) | CCN |
 |---|---|---|
-| arrow callback | 43 | **1** |
-| arrow callback | 41 | **1** |
-| `parseTables` | 24 | 10 |
 | `splitRow` | 21 | 6 |
-| `batchSections` | 17 | **5** (compliant) |
-| `idColumn` | 6 | **2** (compliant) |
+| `parseTables` | 24 | 10 |
+| `buildSessions` | 37 | 6 |
+| `report` | 37 | 15 |
+| arrow callback | 43 | 1 |
 
-The `(anonymous)` rows give it away: they are callback bodies reporting 41 and 43, numbers that no
-arrow function in that file contains. Each callback's branches are folded into its enclosing
-function, and that result into *its* enclosing function, so a `describe`/`it` suite compounds.
+The last row shows why it was believable — a 43-line callback whose CCN is genuinely 1 — and that is
+exactly the trap: 43 against a threshold of 5 looks like a verdict, so I built a theory of nested
+callbacks around a number that never measured complexity.
 
-**Consequence**: in callback-dense files, `CCN > 5` is not a statement about that function. The
-refactors in this release were applied only after isolating and re-measuring, which is why several
-functions that "violated" turned out to be compliant already.
+**What is actually true**: `tests/` and `var/` hold 34 real violations. `src/`, `bench/` and
+`scripts/` are at zero, and that result stands — it came from `scripts/ccn-report.cjs`, which reads
+`cols[1]` and was always correct.
 
-`src/`, `bench/` and `scripts/` are at zero verified violations, and the ratchet's own counter
-(`ccn-report.cjs`, which re-derives spans by brace matching for exactly this reason) reports zero
-across its population. The gate's `check --all` still reports 30 in `tests/` and `var/`; those are
-file-level artefacts documented in KNOWN-ISSUES, not outstanding refactors.
-
-### Changed
-
-Several test helpers were split while verifying: `yaml-subset.ts`'s `scalar` now separates literal
-recognition from quoting, and `scheduler.test.ts`'s default probe became a named
-`recordingProbe(hits, okBody)`.
-
-1460 tests pass.
+`tests/utils/markdown-tables.ts` was extracted from `backlog-integrity.test.ts` during this work and
+keeps the parser readable regardless; its four violations are real and remain to be fixed.
 
 ## [0.17.23] - 2026-12-14
 

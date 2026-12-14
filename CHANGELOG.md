@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.27] - 2026-12-14
+
+### Changed
+
+**`xp-gate check --all` reports `PASSED - All functions`: zero functions above CCN 5 across the
+entire tree** — `src/`, `tests/`, `scripts/`, `bench/` and `var/`.
+
+The last ten were the development scratch scripts under `var/`, which are the least valuable code in
+the repository and got the treatment they earned rather than more. `capture-proxy.ts`'s response
+relay is the one that mattered: it had `finalize` closure holding "end the response, concat the
+buffer, build the record, write it, print a summary" in one block, and the write-once guard was a
+plain `recorded` flag between two closures that both call it. That guard is now `finishOnce`, which
+is what it always was.
+
+`canary-split.ts`'s `report` (CCN 15) was the largest remaining function in the repository — a
+console-printing procedure holding five separate analyses. Split into `finishDistribution`,
+`countRejected`, `sessionLine` and `reportNotices`, the output is identical and each piece can be
+read on its own.
+
+1460 tests pass. This closes the goal set when this work started: internal quality at zero warnings.
+
 ## [0.17.26] - 2026-12-14
 
 ### Changed

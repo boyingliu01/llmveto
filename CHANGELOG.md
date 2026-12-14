@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.15] - 2026-12-14
+
+### Changed
+
+**Eleven more functions under CCN 5** (74 → 63). `policy/config.ts` and `gateway/server.ts` are now
+clear.
+
+`policy/config.ts` had the same story three times: a function that validated, decided, and mutated a
+caller's array. `collectDegraded` now asks `classifyOverride` about one override and pushes the
+result; `validateExpiry` split into "is the literal well-formed" and "is the instant in range";
+`loadPolicyConfig` and `renewPolicyRisk` each delegate their precondition ladder to a named helper.
+
+`gateway/server.ts` split along its own seams: `startGateway` became `assertLoopback` /
+`consumeSentinelBeforeListen` / `createGuardedServer` / `listen`, and the request-handling path
+extracted `sendJson` so the models-snapshot path no longer repeats the three-line
+"set status, set header, end" dance twice.
+
+Two details preserved deliberately:
+
+- `resolveUpstream`'s three-tier fallback stays an **array** rather than three `if`s. The order *is*
+  the semantics there (exact > client wildcard > global fallback), and an array makes the sequence a
+  visible constant instead of something to reconstruct from branch positions.
+- The `fail-closed` comment on the dispatch boundary moved with the code into
+  `createGuardedServer`, because that is where the guarantee now lives — an unhandled rejection
+  there kills the daemon for every subsequent request, not just the failing one.
+
+1383 tests pass.
+
 ## [0.17.14] - 2026-12-14
 
 ### Changed

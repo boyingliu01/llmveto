@@ -49,31 +49,23 @@ export interface StartOptions {
 export { consumeRotateSentinel, sentinelPathFor } from "./sentinel.ts";
 export type { CanarySentinelOutcome, SentinelIo } from "./sentinel.ts";
 
-export async function startGateway(opts: StartOptions): Promise<{ server: ReturnType<typeof createServer>; url: string; close: () => Promise<void>; canarySentinel?: CanarySentinelOutcome }> {
+/** 启动结果：server 句柄、监听地址、关闭函数，以及（可选）哨兵消费结果。 */
+export interface StartedGateway {
+  readonly server: ReturnType<typeof createServer>;
+  readonly url: string;
+  readonly close: () => Promise<void>;
+  readonly canarySentinel?: CanarySentinelOutcome;
+}
+
+export async function startGateway(opts: StartOptions): Promise<StartedGateway> {
   const host = opts.host ?? "127.0.0.1";
-  if (host !== "127.0.0.1" && host !== "localhost") {
-    throw new Error(`AC-VETO-002-01: gateway MUST bind to 127.0.0.1; got '${host}'. Loopback-only is a security invariant.`);
-  }
+  assertLoopback(host);
   const core = new GatewayCore(opts.config);
-  // D-03：哨兵消费在 listen 之前（启动序内），admin/请求路径看到轮换后状态；结果经返回值 carry。
-  const canarySentinel = core.canary !== null && opts.config.canaryRegistryPath !== undefined
-    ? consumeRotateSentinel(core.canary, sentinelPathFor(opts.config.canaryRegistryPath))
-    : undefined;
-  // fail-closed 的边界（REQ-VETO-002）：dispatch 是 async，而其内部会 await 上游 fetch。
-  // 上游失败（ECONNRESET / 超时 / DNS）会抛出——若不在**这里**兜住，异常会冒泡成
-  // unhandledRejection 并杀死整个 daemon 进程：客户端拿不到任何响应、该次交互不落 evidence、
-  // 且此后全部流量失去网关保护。故每个请求的失败必须被收敛成"这一个请求的 502 + 留痕"。
-  const server = createServer((req, res) => {
-    // 每请求转发计数：兜底路径据此如实写 evidence 的 delivered_chunks（PWR1-B-M3）。
-    const fwd: DeliveryState = { chunks: 0 };
-    dispatch(req, res, core, opts.config, fwd).catch((err: unknown) => {
-      handleDispatchFailure(req, res, opts.config, err, fwd);
-    });
-  });
+  const canarySentinel = consumeSentinelBeforeListen(core, opts.config);
+  const server = createGuardedServer(core, opts.config);
   mountTlsIntercept(server, core, opts.config);
-  await new Promise<void>((resolve) => server.listen(opts.port ?? 0, host, () => resolve()));
-  const addr = server.address() as AddressInfo;
-  const url = `http://${host}:${addr.port}`;
+  await listen(server, opts.port ?? 0, host);
+  const url = `http://${host}:${(server.address() as AddressInfo).port}`;
   return {
     server,
     url,
@@ -82,19 +74,64 @@ export async function startGateway(opts: StartOptions): Promise<{ server: Return
   };
 }
 
+/** AC-VETO-002-01：只绑回环。这是安全不变量，不是默认值偏好。 */
+function assertLoopback(host: string): void {
+  if (host === "127.0.0.1" || host === "localhost") return;
+  throw new Error(`AC-VETO-002-01: gateway MUST bind to 127.0.0.1; got '${host}'. Loopback-only is a security invariant.`);
+}
+
+/** D-03：哨兵消费在 listen 之前（启动序内），admin/请求路径看到轮换后状态。 */
+function consumeSentinelBeforeListen(core: GatewayCore, cfg: GatewayConfig): CanarySentinelOutcome | undefined {
+  if (core.canary === null || cfg.canaryRegistryPath === undefined) return undefined;
+  return consumeRotateSentinel(core.canary, sentinelPathFor(cfg.canaryRegistryPath));
+}
+
+/**
+ * 请求分发的 fail-closed 边界（REQ-VETO-002）。
+ *
+ * `dispatch` 是 async 且内部会 await 上游 fetch。上游失败（ECONNRESET / 超时 / DNS）会抛出——
+ * 若不在这里兜住，异常会冒泡成 unhandledRejection 并杀死整个 daemon：客户端拿不到任何响应、
+ * 该次交互不落 evidence、此后全部流量失去网关保护。故同时把监听与 await listen 收在一处。
+ */
+function createGuardedServer(core: GatewayCore, cfg: GatewayConfig): ReturnType<typeof createServer> {
+  return createServer((req, res) => {
+    // 每请求转发计数：兜底路径据此如实写 evidence 的 delivered_chunks（PWR1-B-M3）。
+    const fwd: DeliveryState = { chunks: 0 };
+    dispatch(req, res, core, cfg, fwd).catch((err: unknown) => {
+      handleDispatchFailure(req, res, cfg, err, fwd);
+    });
+  });
+}
+
+/** 等监听建立；端口占用等错误在 reject 前已由 Node 抛出，这里只负责转成 Promise。 */
+function listen(server: ReturnType<typeof createServer>, port: number, host: string): Promise<void> {
+  return new Promise<void>((resolve) => server.listen(port, host, () => resolve()));
+}
+
 /** D-03 admin 控制通道（仅回环可达）：rotate 确认（同步持久化完成）后 200；未配置 503（不误报成功）；metrics 恒可用（未配置全零，观测面不随配置降级）；未知 404。 */
 function handleAdminRoute(pathname: string, method: string, res: ServerResponse, core: GatewayCore): void {
-  const adminJson = (status: number, payload: Record<string, unknown>): void => {
-    res.statusCode = status; res.setHeader("content-type", "application/json"); res.end(JSON.stringify(payload));
-  };
   if (pathname === "/_llmveto/canary/rotate" && method === "POST") {
-    if (core.canary === null) { adminJson(HTTP_STATUS.SERVICE_UNAVAILABLE, { error: { code: "llmveto:canary-not-configured" } }); return; }
-    adminJson(HTTP_STATUS.OK, core.canary.rotate());
-  } else if (pathname === "/_llmveto/metrics" && method === "GET") {
-    adminJson(HTTP_STATUS.OK, { ...core.canaryMetrics }); // D-14 live p50/p95/max 属 SL-12 handoff，本切片只接计数面
-  } else {
-    adminJson(HTTP_STATUS.NOT_FOUND, { error: { code: "llmveto:not-found" } });
+    rotateCanary(res, core);
+    return;
   }
+  if (pathname === "/_llmveto/metrics" && method === "GET") {
+    // D-14 live p50/p95/max 属 SL-12 handoff，本切片只接计数面
+    adminJson(res, HTTP_STATUS.OK, { ...core.canaryMetrics });
+    return;
+  }
+  adminJson(res, HTTP_STATUS.NOT_FOUND, { error: { code: "llmveto:not-found" } });
+}
+
+function rotateCanary(res: ServerResponse, core: GatewayCore): void {
+  if (core.canary === null) {
+    adminJson(res, HTTP_STATUS.SERVICE_UNAVAILABLE, { error: { code: "llmveto:canary-not-configured" } });
+    return;
+  }
+  adminJson(res, HTTP_STATUS.OK, core.canary.rotate());
+}
+
+function adminJson(res: ServerResponse, status: number, payload: Record<string, unknown>): void {
+  sendJson(res, status, JSON.stringify(payload));
 }
 
 /** 路径路由解析结果：`/<client>/<provider>/<rest...>`；api-only 路径（/v1/...）两段为空。 */
@@ -112,13 +149,27 @@ import { egressSecretScan } from "../checkers/egress-secret-scan.ts";
 export function parseRoute(urlPath: string): RouteInfo {
   const path = urlPath.split("?")[0] ?? "/";
   const segs = path.split("/").filter((s) => s.length > 0);
-  if (segs.length === 0 || RESERVED_SEGMENTS.has(segs[0]!)) {
-    return { client: null, providerId: null, rest: "/" + segs.join("/") };
-  }
+  if (isReserved(segs)) return { client: null, providerId: null, rest: "/" + segs.join("/") };
   const client = segs[0]!;
-  const provider = segs.length >= ROUTE_MIN_SEGMENTS_WITH_PROVIDER ? segs[1]! : null;
+  const provider = providerOf(segs);
+  const rest = restOf(segs, provider);
+  return { client, providerId: provider, rest };
+}
+
+/** 保留段（管理/控制通道等）与空路径都不属于 client 路由。 */
+function isReserved(segs: readonly string[]): boolean {
+  return segs.length === 0 || RESERVED_SEGMENTS.has(segs[0]!);
+}
+
+/** 第二段存在时视为 provider，否则整条路径都归 client。 */
+function providerOf(segs: readonly string[]): string | null {
+  return segs.length >= ROUTE_MIN_SEGMENTS_WITH_PROVIDER ? segs[1]! : null;
+}
+
+/** 去掉 client/provider 之后剩余的路径；根路径返回空串（而不是 "/"）。 */
+function restOf(segs: readonly string[], provider: string | null): string {
   const rest = "/" + segs.slice(provider !== null ? 2 : 1).join("/");
-  return { client, providerId: provider, rest: rest === "/" ? "" : rest };
+  return rest === "/" ? "" : rest;
 }
 
 /** upstream 解析结果：viaHeader=true 表示 base 是头注入的完整目标 URL（不拼接 rest）。 */
@@ -149,21 +200,34 @@ export function resolveUpstream(
 ): UpstreamResolution | null {
   const headerUrl = headers["x-llmveto-upstream-url"];
   if (cfg.allowUpstreamHeaderOverride === true && headerUrl) return { base: headerUrl, viaHeader: true };
+  const base = firstConfiguredBase(route, cfg);
+  // 空串 = 未配置 → fail-closed（返回 null，由调用方 502）
+  return base === undefined ? null : { base, viaHeader: false };
+}
 
+/**
+ * 三层回退，按**从具体到宽泛**排列：精确 > 客户端通配 > 全量兜底。
+ *
+ * 写成数组而不是三个 if，是为了让顺序本身成为一个可见的常量——这层的语义就是顺序，
+ * 埋进分支里容易在改动时被无意识地打乱。
+ */
+function firstConfiguredBase(
+  route: RouteInfo,
+  cfg: Pick<GatewayConfig, "upstreamBaseUrl" | "upstreams">,
+): string | undefined {
   const client = route.client ?? "*";
   const provider = route.providerId ?? "*";
   const table = cfg.upstreams ?? {};
-  // 三层回退按**从具体到宽泛**排列：精确 > 客户端通配 > 全量兜底。
-  // 写成数组而不是三个 if，是为了让顺序本身成为一个可见的常量——
-  // 这层的语义就是顺序，埋进分支里容易在改动时被无意识地打乱。
   const candidates: readonly (string | undefined)[] = [
     table[`${client}/${provider}`],
     table[`${client}/*`],
     cfg.upstreamBaseUrl,
   ];
-  const base = candidates.find((c) => c !== undefined && c !== "");
-  // 空串 = 未配置 → fail-closed（返回 null，由调用方 502）
-  return base === undefined ? null : { base, viaHeader: false };
+  return candidates.find(isNonEmpty);
+}
+
+function isNonEmpty(v: string | undefined): v is string {
+  return v !== undefined && v !== "";
 }
 
 /** 拼接 upstream base + rest + 查询串（`search` 含前导 `?`）；去重双重 /v1（base 末尾带 /v1 且 rest 以 /v1 开头）。 */
@@ -171,10 +235,24 @@ export function joinUpstream(base: string, rest: string, viaHeader: boolean, sea
   if (viaHeader) return base; // TEST 契约 #1：头注入的是完整目标 URL
   if (!rest) return base + search;
   const trimmed = base.replace(/\/+$/, "");
-  if (trimmed.endsWith(API_VERSION_SEGMENT) && (rest === API_VERSION_SEGMENT || rest.startsWith(API_VERSION_SEGMENT + "/"))) {
-    return trimmed + rest.slice(API_VERSION_SEGMENT.length) + search;
-  }
-  return trimmed + rest + search;
+  return joinVersioned(trimmed, rest) + search;
+}
+
+/**
+ * 拼接 rest，避免 `/v1` 被重复。
+ *
+ * base 已以版本段结尾、而 rest 又以同一段开头时，只保留一份——否则
+ * `https://api/v1` + `/v1/chat` 会拼成 `/v1/v1/chat`。
+ */
+function joinVersioned(trimmed: string, rest: string): string {
+  if (!trimmed.endsWith(API_VERSION_SEGMENT)) return trimmed + rest;
+  if (!hasVersionPrefix(rest)) return trimmed + rest;
+  return trimmed + rest.slice(API_VERSION_SEGMENT.length);
+}
+
+/** rest 是否以版本段开头（`/v1` 或 `/v1/...`）。 */
+function hasVersionPrefix(rest: string): boolean {
+  return rest === API_VERSION_SEGMENT || rest.startsWith(API_VERSION_SEGMENT + "/");
 }
 
 /**
@@ -474,19 +552,32 @@ function maybeServeModelsSnapshot(
   res: ServerResponse,
   cfg: GatewayConfig,
 ): boolean {
-  if (method !== "GET" || route.client !== "opencode" || route.providerId !== null || route.rest !== "/models") return false;
-  if (!cfg.modelsSnapshotPath) return false;
-  try {
-    const snapshot = readFileSync(cfg.modelsSnapshotPath, "utf8");
-    res.statusCode = HTTP_STATUS.OK;
-    res.setHeader("content-type", "application/json");
-    res.end(snapshot);
-  } catch {
-    res.statusCode = HTTP_STATUS.BAD_GATEWAY; // 快照丢失 = models URL 锁死失效，fail-closed 不回落真源
-    res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ error: { code: "llmveto:models-snapshot-missing" } }));
-  }
+  if (!isSnapshotRoute(route, method) || !cfg.modelsSnapshotPath) return false;
+  serveSnapshot(cfg.modelsSnapshotPath, res);
   return true;
+}
+
+/** 快照只服务 `GET /opencode/models`（无 provider 段、无更深路径）。 */
+function isSnapshotRoute(route: RouteInfo, method: string | undefined): boolean {
+  if (method !== "GET") return false;
+  if (route.client !== "opencode" || route.providerId !== null) return false;
+  return route.rest === "/models";
+}
+
+/** 读快照并回写；丢失时 fail-closed，不回落真源（否则 models URL 锁死失效）。 */
+function serveSnapshot(path: string, res: ServerResponse): void {
+  try {
+    sendJson(res, HTTP_STATUS.OK, readFileSync(path, "utf8"));
+  } catch {
+    sendJson(res, HTTP_STATUS.BAD_GATEWAY, JSON.stringify({ error: { code: "llmveto:models-snapshot-missing" } }));
+  }
+}
+
+/** 直接回写一段已是 JSON 文本的 body（快照原样透传，不重新序列化）。 */
+function sendJson(res: ServerResponse, status: number, body: string): void {
+  res.statusCode = status;
+  res.setHeader("content-type", "application/json");
+  res.end(body);
 }
 
 /** 请求身份五元组：路径段优先，x-llmveto-* 头 fallback（兼容 legacy 直连 /v1 与测试 harness）。
@@ -510,12 +601,31 @@ function firstDefined(...candidates: readonly (string | undefined | null)[]): st
 function resolveIdentity(route: RouteInfo, headers: Readonly<Record<string, string>>, cfg: GatewayConfig): RequestIdentity {
   const requestId = headers["x-llmveto-request-id"] ?? randomUUID();
   return {
-    client: firstDefined(route.client, headers["x-llmveto-client"]) ?? "unknown",
-    providerId: firstDefined(route.providerId, headers["x-llmveto-provider"], cfg.providerId) ?? "unknown",
+    client: clientOf(route, headers),
+    providerId: providerIdOf(route, headers, cfg),
     requestId,
-    sessionId: firstDefined(headers["x-llmveto-session-id"]) ?? "s-" + requestId.slice(0, DERIVED_ID_PREFIX_LEN),
-    turnId: firstDefined(headers["x-llmveto-turn-id"]) ?? "t-" + requestId.slice(0, DERIVED_ID_PREFIX_LEN),
+    sessionId: derivedId(headers["x-llmveto-session-id"], "s", requestId),
+    turnId: derivedId(headers["x-llmveto-turn-id"], "t", requestId),
   };
+}
+
+/** 客户端：路由段 > 请求头 > unknown。 */
+function clientOf(route: RouteInfo, headers: Readonly<Record<string, string>>): string {
+  return firstDefined(route.client, headers["x-llmveto-client"]) ?? "unknown";
+}
+
+/** provider：路由段 > 请求头 > 配置 > unknown。 */
+function providerIdOf(
+  route: RouteInfo,
+  headers: Readonly<Record<string, string>>,
+  cfg: GatewayConfig,
+): string {
+  return firstDefined(route.providerId, headers["x-llmveto-provider"], cfg.providerId) ?? "unknown";
+}
+
+/** session/turn 标识：调用方给了就用，否则从 requestId 派生（前缀区分两者）。 */
+function derivedId(given: string | undefined, prefix: string, requestId: string): string {
+  return firstDefined(given) ?? `${prefix}-${requestId.slice(0, DERIVED_ID_PREFIX_LEN)}`;
 }
 
 /**

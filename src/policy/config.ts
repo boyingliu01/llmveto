@@ -72,11 +72,22 @@ const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 /** 校验 `expires_at` 的形态与时效；通过返回 null。 */
 function validateExpiry(ack: AcknowledgedRisk, nowMs: number): string | null {
   const prefix = `acknowledged_risks[${ack.rule_id}]`;
+  const shapeProblem = expiryShapeProblem(ack, prefix);
+  if (shapeProblem !== null) return shapeProblem;
+  return expiryRangeProblem(Date.parse(ack.expires_at), ack.expires_at, prefix, nowMs);
+}
+
+/** 时间字面量的形态：必须是 ISO-8601 UTC 且可解析。 */
+function expiryShapeProblem(ack: AcknowledgedRisk, prefix: string): string | null {
   if (typeof ack.expires_at !== "string") return `${prefix}: expires_at is required`;
   if (!ISO_UTC.test(ack.expires_at)) return `${prefix}: expires_at 必须是 ISO-8601 UTC（如 2026-12-31T00:00:00Z）`;
-  const expiry = Date.parse(ack.expires_at);
-  if (Number.isNaN(expiry)) return `${prefix}: expires_at 不是合法时间`;
-  if (expiry <= nowMs) return `${prefix}: expired at ${ack.expires_at}`;
+  if (Number.isNaN(Date.parse(ack.expires_at))) return `${prefix}: expires_at 不是合法时间`;
+  return null;
+}
+
+/** 时间语义：不能已过期，也不能一次接受过久（否则"有期限"名不副实）。 */
+function expiryRangeProblem(expiry: number, raw: string, prefix: string, nowMs: number): string | null {
+  if (expiry <= nowMs) return `${prefix}: expired at ${raw}`;
   if (expiry - nowMs > ACK_MAX_DAYS * DAY_MS) return `${prefix}: expires_at 超过 ${ACK_MAX_DAYS} 天上限`;
   return null;
 }
@@ -100,27 +111,49 @@ function validateShape(config: PolicyConfigFile): string | null {
 }
 
 /** 逐条校验 override 与豁免，产出降级清单。 */
-function collectDegraded(config: PolicyConfigFile, nowMs: number): { degraded: string[]; acceptedRisks: string[] } | { error: string } {
+function collectDegraded(config: PolicyConfigFile, nowMs: number): DegradedResult {
   const degraded: string[] = [];
   const acceptedRisks: string[] = [];
   for (const o of config.overrides ?? []) {
-    if (!isProtectedDowngrade(o)) {
-      // B 类：观测类降级，无需登记，但要记入降级清单
-      if (o.finding_action !== "block") degraded.push(o.checker);
-      continue;
-    }
-    const ack = ackFor(config, o.rule_id!);
-    if (ack === undefined) {
-      return {
-        error: `overrides: 尝试降级受保护规则 ${o.rule_id}（block → ${o.finding_action}）但缺少 acknowledged_risks 登记`,
-      };
-    }
-    const problem = validateAck(ack, nowMs);
-    if (problem !== null) return { error: problem };
-    degraded.push(o.rule_id!);
-    acceptedRisks.push(o.rule_id!);
+    const step = classifyOverride(config, o, nowMs);
+    if ("error" in step) return step;
+    pushIfPresent(degraded, step.entry);
+    pushIfPresent(acceptedRisks, step.acknowledged);
   }
   return { degraded, acceptedRisks };
+}
+
+function pushIfPresent(list: string[], v: string | null): void {
+  if (v !== null) list.push(v);
+}
+
+type DegradedResult = { degraded: string[]; acceptedRisks: string[] } | { error: string };
+type OverrideStep = { error: string } | { entry: string | null; acknowledged: string | null };
+
+/**
+ * 单条 override 的分类结果。
+ *
+ * B 类（观测类降级）只需记入降级清单；A 类（受保护规则）必须有未过期的登记，
+ * 否则整份配置被拒——放宽一条受保护规则却不留痕是这里唯一不允许的事。
+ */
+function classifyOverride(config: PolicyConfigFile, o: PolicyOverride, nowMs: number): OverrideStep {
+  if (!isProtectedDowngrade(o)) {
+    return { entry: o.finding_action === "block" ? null : o.checker, acknowledged: null };
+  }
+  return acknowledgeProtected(config, o, nowMs);
+}
+
+/** 受保护规则降级：必须有登记，且登记本身要有效。 */
+function acknowledgeProtected(config: PolicyConfigFile, o: PolicyOverride, nowMs: number): OverrideStep {
+  const ack = ackFor(config, o.rule_id!);
+  if (ack === undefined) {
+    return {
+      error: `overrides: 尝试降级受保护规则 ${o.rule_id}（block → ${o.finding_action}）但缺少 acknowledged_risks 登记`,
+    };
+  }
+  const problem = validateAck(ack, nowMs);
+  if (problem !== null) return { error: problem };
+  return { entry: o.rule_id!, acknowledged: o.rule_id! };
 }
 
 /**
@@ -139,14 +172,21 @@ function readPolicyFile(path: string): { readonly config: PolicyConfigFile } | {
 
 export function loadPolicyConfig(path: string, opts: { readonly now?: () => number } = {}): PolicyConfig {
   if (!existsSync(path)) return OK; // 没有配置 = 默认策略，不是错误
+  const first = firstRejection(path);
+  return "value" in first ? first.value : finishLoad(first.config, (opts.now ?? Date.now)());
+}
 
+/** 逐步校验直到第一次拒绝；全部通过时返回解析出的配置。 */
+function firstRejection(path: string): { config: PolicyConfigFile } | { value: PolicyConfig } {
   const read = readPolicyFile(path);
-  if ("error" in read) return rejected(read.error);
-
+  if ("error" in read) return { value: rejected(read.error) };
   const shapeError = validateShape(read.config);
-  if (shapeError !== null) return rejected(shapeError);
+  return shapeError === null ? { config: read.config } : { value: rejected(shapeError) };
+}
 
-  const result = collectDegraded(read.config, (opts.now ?? Date.now)());
+/** 形状校验通过后的最后一步：把 override 分类成降级清单（含拒绝条件）。 */
+function finishLoad(config: PolicyConfigFile, nowMs: number): PolicyConfig {
+  const result = collectDegraded(config, nowMs);
   if ("error" in result) return rejected(result.error);
   return { status: "ok", degraded: result.degraded, acceptedRisks: result.acceptedRisks, fallback: false };
 }
@@ -242,19 +282,33 @@ export function renewPolicyRisk(
   days: number,
   opts: { readonly now?: () => number } = {},
 ): RenewResult {
-  const dayProblem = validateRenewDays(days);
-  if (dayProblem !== null) return { status: "rejected", error: dayProblem };
-
-  const read = readConfigForRenew(path);
-  if ("error" in read) return { status: "rejected", error: read.error };
-
+  const gate = renewalGate(path, days);
+  if ("error" in gate) return gate;
   const nowMs = (opts.now ?? Date.now)();
   const expiresAt = new Date(nowMs + days * DAY_MS).toISOString();
-  const applied = applyRenewal(read.config, ruleId, expiresAt, nowMs);
+  const applied = applyRenewal(gate.config, ruleId, expiresAt, nowMs);
   if ("error" in applied) return { status: "rejected", error: applied.error };
+  return renewWithAudit(path, applied.next, { ruleId, days, nowMs, expiresAt });
+}
 
-  const written = writeRenewal(path, applied.next, expiresAt);
-  return written.status === "ok"
-    ? { ...written, audit: { rule_id: ruleId, days, renewed_at: new Date(nowMs).toISOString(), expires_at: expiresAt } }
-    : written;
+/** 续期前置条件：天数合法 + 配置可读。任一不成立即终止。 */
+function renewalGate(path: string, days: number): { config: PolicyConfigFile } | { status: "rejected"; error: string } {
+  const dayProblem = validateRenewDays(days);
+  if (dayProblem !== null) return { status: "rejected", error: dayProblem };
+  const read = readConfigForRenew(path);
+  return "error" in read ? { status: "rejected", error: read.error } : { config: read.config };
+}
+
+/** 落盘 + 返回审计条目（谁在何时把哪条风险续到了什么时候）。 */
+function renewWithAudit(
+  path: string,
+  next: PolicyConfigFile,
+  a: { readonly ruleId: string; readonly days: number; readonly nowMs: number; readonly expiresAt: string },
+): RenewResult {
+  const written = writeRenewal(path, next, a.expiresAt);
+  if (written.status !== "ok") return written;
+  return {
+    ...written,
+    audit: { rule_id: a.ruleId, days: a.days, renewed_at: new Date(a.nowMs).toISOString(), expires_at: a.expiresAt },
+  };
 }

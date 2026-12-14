@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { EvidenceWriter } from "../../src/evidence/writer.ts";
 import { startGateway } from "../../src/gateway/server.ts";
 import { exceedsWindowOverflowLimit } from "../../src/gateway/window-store.ts";
-import { STREAM_WINDOW_OVERFLOW_LIMIT, type CheckerSpec, type ScanUnit, type ScanWindow } from "../../src/shared/types.ts";
+import { STREAM_WINDOW_OVERFLOW_LIMIT, type CheckerResult, type CheckerSpec, type ScanUnit, type ScanWindow } from "../../src/shared/types.ts";
 import { startMockUpstream, type MockUpstream } from "../utils/mock-upstream.ts";
 import {
   OVERFLOW_CHUNK_BYTES,
@@ -95,34 +95,7 @@ function toolCallShapeStub(opts: { readonly revealAt?: number } = {}): StubHandl
     synchronous: true,
     safetyClass: true,
     threat: "T2a",
-    runStream: (window: ScanWindow, chunk: ScanUnit) => {
-      // 归并重投影是已消费内容的重放：不累积、不判定（否则 AC-V2a-14 的 i=2049 会被
-      // 归并路径的重复计账提前触发）
-      if (chunk.meta.llmveto_reprojected === true) {
-        return [{ verdict: "clean", evidence: [] }, window] as const;
-      }
-      const prev = typeof window.extra?.accumulated === "number" ? window.extra.accumulated : 0;
-      const total = prev + chunk.text.length;
-      captured.push(total);
-      const next: ScanWindow = {
-        pendingBytes: window.pendingBytes,
-        cursor: window.cursor,
-        extra: { accumulated: total },
-      };
-      if (exceedsWindowOverflowLimit(prev, chunk.text.length)) {
-        return [{ verdict: "error", evidence: [], reason: "window_overflow" }, next] as const;
-      }
-      if (opts.revealAt !== undefined && total >= opts.revealAt && prev < opts.revealAt) {
-        return [
-          {
-            verdict: "finding",
-            evidence: [{ checker: "tool-call-shape", threat: "T2a", verdict: "finding", rule_id: "stub-extra-alive" }],
-          },
-          next,
-        ] as const;
-      }
-      return [{ verdict: "clean", evidence: [] }, next] as const;
-    },
+    runStream: (window: ScanWindow, chunk: ScanUnit) => stubRunStream(window, chunk, captured, opts),
   };
   return { spec, captured };
 }
@@ -447,3 +420,45 @@ describe("SL-02 integration: AC-V2a-20 终止流幂等（event:error 恰一次�
     expect(text.trimEnd().endsWith(errs[0]!)).toBe(true);
   });
 });
+
+/**
+ * 流式 stub：累积字节数，越顶报 window_overflow，到达 revealAt 时报一次 finding。
+ *
+ * 归并重投影是已消费内容的重放：不累积、不判定（否则 AC-V2a-14 的 i=2049 会被
+ * 归并路径的重复计账提前触发）。
+ */
+function stubRunStream(
+  window: ScanWindow,
+  chunk: ScanUnit,
+  captured: number[],
+  opts: { readonly revealAt?: number },
+): readonly [CheckerResult, ScanWindow] {
+  if (chunk.meta.llmveto_reprojected === true) return [CLEAN_WITHOUT_EVIDENCE, window];
+  const prev = accumulatedOf(window);
+  const total = prev + chunk.text.length;
+  captured.push(total);
+  const next: ScanWindow = { pendingBytes: window.pendingBytes, cursor: window.cursor, extra: { accumulated: total } };
+  if (exceedsWindowOverflowLimit(prev, chunk.text.length)) return [OVERFLOW_RESULT, next];
+  if (crossedReveal(opts.revealAt, total, prev)) return [ALIVE_RESULT, next];
+  return [CLEAN_WITHOUT_EVIDENCE, next];
+}
+
+function accumulatedOf(window: ScanWindow): number {
+  const v = window.extra?.accumulated;
+  return typeof v === "number" ? v : 0;
+}
+
+/** 本次是否刚刚跨过 revealAt（已到达且之前未到达）。 */
+function crossedReveal(revealAt: number | undefined, total: number, prev: number): boolean {
+  if (revealAt === undefined) return false;
+  return total >= revealAt && prev < revealAt;
+}
+
+const CLEAN_WITHOUT_EVIDENCE: CheckerResult = { verdict: "clean", evidence: [] };
+
+const OVERFLOW_RESULT: CheckerResult = { verdict: "error", evidence: [], reason: "window_overflow" };
+
+const ALIVE_RESULT: CheckerResult = {
+  verdict: "finding",
+  evidence: [{ checker: "tool-call-shape", threat: "T2a", verdict: "finding", rule_id: "stub-extra-alive" }],
+};

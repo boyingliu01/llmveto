@@ -62,24 +62,41 @@ function headersOf(raw: IncomingMessage["headers"]): Record<string, string> {
 
 async function handle(req: IncomingMessage, res: ServerResponse, spec: MockUpstreamSpec, sink: MockUpstream["requests"]): Promise<void> {
   const { body, headers } = await readRequest(req);
-  (sink as { method: string; url: string; body: string; headers: Record<string, string> }[]).push({ method: req.method ?? "GET", url: req.url ?? "", body, headers });
+  record(sink, req, body, headers);
+  applyHeaders(res, spec);
+  if (spec.transport === "non-stream") return writeJson(res, spec);
+  return await writeSse(res, spec);
+}
 
+/** 记录本次请求（测试据此断言"网关真的发了什么"）。 */
+function record(sink: MockUpstream["requests"], req: IncomingMessage, body: string, headers: Record<string, string>): void {
+  (sink as { method: string; url: string; body: string; headers: Record<string, string> }[]).push({
+    method: req.method ?? "GET",
+    url: req.url ?? "",
+    body,
+    headers,
+  });
+}
+
+/** 写入 spec 声明的响应头与状态码。 */
+function applyHeaders(res: ServerResponse, spec: MockUpstreamSpec): void {
   for (const [k, v] of Object.entries(spec.headers ?? {})) res.setHeader(k, v);
   res.statusCode = spec.status ?? 200;
+}
 
-  if (spec.transport === "non-stream") {
-    res.setHeader("content-type", "application/json");
-    res.end(spec.body ?? "");
-    return;
-  }
+/** 非流式：整体 JSON 应答。 */
+function writeJson(res: ServerResponse, spec: MockUpstreamSpec): void {
+  res.setHeader("content-type", "application/json");
+  res.end(spec.body ?? "");
+}
+
+/** 流式：按 spec 的边界策略写出各帧，最后补 [DONE]。 */
+async function writeSse(res: ServerResponse, spec: MockUpstreamSpec): Promise<void> {
   res.setHeader("content-type", "text/event-stream");
   const frames = spec.chunks ?? [];
   const boundaries = spec.boundaryChunks;
-  if (boundaries && boundaries.length === frames.length) {
-    await writeAtBoundaries(res, frames, boundaries);
-  } else {
-    await writeWholeFrames(res, frames);
-  }
+  if (boundaries && boundaries.length === frames.length) await writeAtBoundaries(res, frames, boundaries);
+  else await writeWholeFrames(res, frames);
   res.write("data: [DONE]\n\n");
   res.end();
 }

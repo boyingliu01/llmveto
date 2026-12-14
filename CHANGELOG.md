@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.26] - 2026-12-14
+
+### Changed
+
+**All of `tests/` is now under CCN 5** (18 → 0). Every directory the repository builds, tests or
+ships from is clean; the 10 remaining violations are development scratch scripts under `var/`.
+
+The last eighteen were mostly fixture plumbing with dispatch inline. `relay-detection.test.ts` was
+the clearest: a `switch` over five checker ids, plus an `if` for the `"all"` case that listed the
+same five by hand. Adding a checker meant editing both lists and hoping. They are now one
+`CHECKER_BY_ID` table that the `"all"` case iterates — a sixth checker gets covered by both paths
+for free, which is what the `"all"` case was supposed to mean.
+
+`mock-upstream.ts`'s request handler went from one function doing "record the request, set headers,
+branch on transport, stream or not" to five named steps. That file is the substrate for every
+integration test, so its readability is load-bearing in a way a helper's usually is not.
+
+1460 tests pass.
+
 ## [0.17.25] - 2026-12-14
 
 ### Changed

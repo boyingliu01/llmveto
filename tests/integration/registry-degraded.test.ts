@@ -6,6 +6,7 @@ import { EvidenceWriter } from "../../src/evidence/writer.ts";
 import { consumeRotateSentinel, startGateway } from "../../src/gateway/server.ts";
 import { CanaryStore } from "../../src/canary/store.ts";
 import type { CheckerSpec, ScanUnit } from "../../src/shared/types.ts";
+import type { GatewayConfig } from "../../src/gateway/core.ts";
 import { startMockUpstream, type MockUpstream } from "../utils/mock-upstream.ts";
 
 // @test REQ-V2a-11 / AC-V2a-19①③ · D-03 控制通道与哨兵消费
@@ -103,19 +104,33 @@ function metaProbe(): { spec: CheckerSpec; seen: { injectedKey: boolean; injecte
 type GatewayHandle = Awaited<ReturnType<typeof startGateway>>;
 
 async function boot(opts: { registryContent?: string; extra?: readonly CheckerSpec[] } = {}): Promise<{ g: GatewayHandle; evidencePath: string; registryPath: string }> {
-  const registryPath = join(dir, "registry-" + Math.random().toString(36).slice(2) + ".json");
+  const registryPath = tempPath("registry-", ".json");
   if (opts.registryContent !== undefined) writeFileSync(registryPath, opts.registryContent, "utf8");
-  const evidencePath = join(dir, "ev-" + Math.random().toString(36).slice(2) + ".jsonl");
-  const handle = await startGateway({
-    config: {
-      upstreamBaseUrl: mock !== null ? mock.url : "",
-      evidenceWriter: new EvidenceWriter(evidencePath),
-      canaryRegistryPath: registryPath,
-      ...(opts.extra !== undefined && opts.extra.length > 0 ? { extraCheckers: opts.extra } : {}),
-    },
-  });
+  const evidencePath = tempPath("ev-", ".jsonl");
+  const handle = await startGateway({ config: gatewayConfigOf(evidencePath, registryPath, opts.extra) });
   gw = handle;
   return { g: handle, evidencePath, registryPath };
+}
+
+/** 每个用例独立的临时文件（并行跑时互不覆盖）。 */
+function tempPath(prefix: string, ext: string): string {
+  return join(dir, prefix + Math.random().toString(36).slice(2) + ext);
+}
+
+/** 网关配置：上游取自 mock，可选挂额外 checker。 */
+function gatewayConfigOf(evidencePath: string, registryPath: string, extra: readonly CheckerSpec[] | undefined): GatewayConfig {
+  return {
+    upstreamBaseUrl: mock !== null ? mock.url : "",
+    evidenceWriter: new EvidenceWriter(evidencePath),
+    canaryRegistryPath: registryPath,
+    ...optionalExtraCheckers(extra),
+  };
+}
+
+/** 额外 checker 为空或未给时不出现在配置里（保持默认装配）。 */
+function optionalExtraCheckers(extra: readonly CheckerSpec[] | undefined): { extraCheckers?: readonly CheckerSpec[] } {
+  if (extra === undefined || extra.length === 0) return {};
+  return { extraCheckers: extra };
 }
 
 const chatBody = (content: string): string =>

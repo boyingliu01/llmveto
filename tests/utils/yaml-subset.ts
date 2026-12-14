@@ -28,23 +28,54 @@ function indentOf(l: string): number { return l.length - l.trimStart().length; }
 
 /** 逐行推进到缩进回收（`ind < indent`）为止；列表项与 kv 行各交一个专职函数。 */
 function parseBlock(lines: string[], start: number, indent: number, out: YamlMap | YamlValue[]): number {
-  let i = start;
   const isArray = Array.isArray(out);
+  let i = start;
   while (i < lines.length) {
-    const line = lines[i]!;
-    const ind = indentOf(line);
-    if (ind < indent) return i;
-    if (ind > indent) { i++; continue; }
-    const trimmed = line.trim();
-    if (isArray && trimmed.startsWith("- ")) {
-      i = parseListItem(lines, i, indent, trimmed, out as YamlValue[]);
-    } else if (!isArray && trimmed.includes(":")) {
-      i = parseKeyLine(lines, i, indent, trimmed, out);
-    } else {
-      i++;
-    }
+    const step = advance(lines, i, indent, isArray, out);
+    if (step.done) return i;
+    i = step.next;
   }
   return i;
+}
+
+/** 推进结果：是否应当结束本块，以及下一行游标。 */
+interface BlockStep {
+  readonly done: boolean;
+  readonly next: number;
+}
+
+/**
+ * 一行的归属判断。
+ *
+ * 缩进浅于本块 → 本块结束；缩进深于本块 → 属于更深层的块，由调用方在那层处理过，跳过；
+ * 缩进相同 → 按容器类型解析（数组项 / 键值 / 其它忽略）。
+ */
+function advance(
+  lines: string[],
+  i: number,
+  indent: number,
+  isArray: boolean,
+  out: YamlMap | YamlValue[],
+): BlockStep {
+  const line = lines[i]!;
+  const ind = indentOf(line);
+  if (ind < indent) return { done: true, next: i };
+  if (ind > indent) return { done: false, next: i + 1 };
+  return { done: false, next: parseAt(lines, i, indent, line.trim(), isArray, out) };
+}
+
+/** 同缩进的一行：数组项或键值行各自解析，其它跳过。 */
+function parseAt(
+  lines: string[],
+  i: number,
+  indent: number,
+  trimmed: string,
+  isArray: boolean,
+  out: YamlMap | YamlValue[],
+): number {
+  if (isArray && trimmed.startsWith("- ")) return parseListItem(lines, i, indent, trimmed, out as YamlValue[]);
+  if (!isArray && trimmed.includes(":")) return parseKeyLine(lines, i, indent, trimmed, out as YamlMap);
+  return i + 1;
 }
 
 /** `- 标量` 或 `- key: value` 起手的列表项；返回下一行游标。 */

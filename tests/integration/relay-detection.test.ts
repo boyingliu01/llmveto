@@ -178,48 +178,63 @@ describe.skipIf(!RELAY_MATRIX)("SL-13 relay false-positive matrix (REQ-V2a-08 AC
 
   for (const fp of relayFps) {
     it(`${fp.id}: ${fp.description}`, () => {
-      const unit: ScanUnit = {
-        direction: fp.unit.direction,
-        transport: fp.unit.transport,
-        text: fp.unit.text,
-        meta: fp.unit.meta || {},
-      };
-
-      let result: CheckerResult;
-
-      if (fp.checker === "all") {
-        const results = [
-          egressSecretScan(unit),
-          invisibleUnicodeScanNonStream(unit),
-          modelLabelConsistency(unit),
-          checkThinkingSignaturePresence(unit),
-          checkToolCallShapeNonStream(unit),
-        ];
-        expect(results.every(r => r.verdict === "clean")).toBe(true);
-        return;
-      }
-
-      switch (fp.checker) {
-        case "egress-secret-scan":
-          result = egressSecretScan(unit);
-          break;
-        case "invisible-unicode-scan":
-          result = invisibleUnicodeScanNonStream(unit);
-          break;
-        case "model-label-consistency":
-          result = modelLabelConsistency(unit);
-          break;
-        case "thinking-signature-presence":
-          result = checkThinkingSignaturePresence(unit);
-          break;
-        case "tool-call-shape":
-          result = checkToolCallShapeNonStream(unit);
-          break;
-        default:
-          throw new Error(`Unknown checker: ${fp.checker}`);
-      }
-
-      expect(result.verdict).toBe(fp.expected_verdict);
+      const unit = unitOf(fp);
+      if (fp.checker === "all") return expectAllClean(unit);
+      expect(runChecker(fp.checker, unit).verdict).toBe(fp.expected_verdict);
     });
   }
 });
+
+/** checker fixture 的形状（来自 tests/fixtures 的 fps 数组）。 */
+interface CheckerFixture {
+  readonly id: string;
+  readonly description: string;
+  readonly checker: string;
+  readonly expected_verdict: string;
+  readonly unit: {
+    readonly direction: "request" | "response";
+    readonly transport: "stream" | "non-stream";
+    readonly text: string;
+    readonly meta?: Record<string, unknown>;
+  };
+}
+
+/** 从 fixture 造扫描单元（meta 缺省为空对象）。 */
+function unitOf(fp: CheckerFixture): ScanUnit {
+  return {
+    direction: fp.unit.direction,
+    transport: fp.unit.transport,
+    text: fp.unit.text,
+    meta: fp.unit.meta || {},
+  };
+}
+
+/** `checker: "all"` 表示每个 checker 都必须 clean（任何一条命中即失败）。 */
+function expectAllClean(unit: ScanUnit): void {
+  const results = ALL_CHECKERS.map((run) => run(unit));
+  expect(results.every((r) => r.verdict === "clean")).toBe(true);
+}
+
+/** 全部 checker 的调用表——新增 checker 时此处一键补齐，"all" 用例自动覆盖。 */
+const ALL_CHECKERS: readonly ((u: ScanUnit) => CheckerResult)[] = [
+  egressSecretScan,
+  invisibleUnicodeScanNonStream,
+  modelLabelConsistency,
+  checkThinkingSignaturePresence,
+  checkToolCallShapeNonStream,
+];
+
+/** 按 id 取单个 checker；未知 id 直接失败而不是静默跳过。 */
+function runChecker(id: string, unit: ScanUnit): CheckerResult {
+  const run = CHECKER_BY_ID[id];
+  if (run === undefined) throw new Error(`Unknown checker: ${id}`);
+  return run(unit);
+}
+
+const CHECKER_BY_ID: Readonly<Record<string, (u: ScanUnit) => CheckerResult>> = {
+  "egress-secret-scan": egressSecretScan,
+  "invisible-unicode-scan": invisibleUnicodeScanNonStream,
+  "model-label-consistency": modelLabelConsistency,
+  "thinking-signature-presence": checkThinkingSignaturePresence,
+  "tool-call-shape": checkToolCallShapeNonStream,
+};

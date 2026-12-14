@@ -110,49 +110,11 @@ function checkerSources(): ReadonlyMap<string, string> {
 describe("scanTexts 契约机械守卫（PWR1-A-M1）", () => {
   it("①+② 所有 text 字段触碰逐字命中豁免，且豁免无死条目", () => {
     const srcs = checkerSources();
-    const touched = new Map<string, string[]>(); // file -> 触碰字面串
-    for (const [name, src] of srcs) {
-      const hits = [...src.matchAll(TEXT_TOUCH)].map((m) => m[0]!);
-      if (hits.length > 0) touched.set(name, hits);
-    }
-
+    const touched = touchesOf(srcs);
     // 正向：每个触碰都必须被同文件的某条豁免完整覆盖
-    for (const [name, hits] of touched) {
-      const exemptions = ALLOWLIST.filter((e) => e.file === name);
-      for (const hit of hits) {
-        const covered = exemptions.some((e) => e.pattern.test(hit));
-        expect(
-          covered,
-          `src/checkers/${name} 触碰扫描面文本 "${hit}" 未在 ALLOWLIST 登记豁免。` +
-            `若这是正当只读长度/meta 用途，请附理由登记；否则改用 scanTexts(unit)。`,
-        ).toBe(true);
-      }
-    }
-
-    // 反向：豁免条目不得陈旧（登记了但对应字面串已不在源码中 = 死条目）
-    for (const e of ALLOWLIST) {
-      const src = srcs.get(e.file);
-      expect(src, `豁免登记指向不存在的文件 src/checkers/${e.file}`).toBeDefined();
-      let found = false;
-      for (const m of src!.matchAll(TEXT_TOUCH)) {
-        if (e.pattern.test(m[0]!)) { found = true; break; }
-      }
-      if (!found) {
-        // meta 类豁免不走 text-touch 口径，直接全文核对
-        found = new RegExp(e.pattern.source).test(src!);
-      }
-      expect(found, `豁免条目（${e.file} / ${e.pattern.source}）已无对应代码，属死登记`).toBe(true);
-    }
-
-    // PWR2-B-m1：touch_free 豁免的"根本不触碰 text"理由必须机械成立——
-    // 否则豁免登记表就只是自我声明，登记一条 meta 豁免即可掩护未来的 text 直读。
-    for (const e of ALLOWLIST.filter((x) => x.touch_free)) {
-      const hits = [...srcs.get(e.file)!.matchAll(TEXT_TOUCH)].map((m) => m[0]!);
-      expect(
-        hits,
-        `src/checkers/${e.file} 登记为 touch_free（理由：${e.reason}），但源码存在 text 触碰：${hits.join(", ")}`,
-      ).toEqual([]);
-    }
+    for (const [name, hits] of touched) assertCovered(name, hits);
+    // 反向：豁免条目不得陈旧；touch_free 的"根本不触碰 text"理由必须机械成立
+    for (const e of ALLOWLIST) assertExemptionLive(e, srcs);
   });
 
   it("③ 读取 unit.text 做内容扫描的 checker 必须导入 scanTexts 函数本体", () => {
@@ -184,3 +146,72 @@ describe("scanTexts 契约机械守卫（PWR1-A-M1）", () => {
     expect([...tfSample.matchAll(TEXT_TOUCH)].map((m) => m[0])).toContain("unit.text.length");
   });
 });
+
+/** file → 该文件里触碰扫描面文本的字面串。 */
+function touchesOf(srcs: ReadonlyMap<string, string>): Map<string, string[]> {
+  const touched = new Map<string, string[]>();
+  for (const [name, src] of srcs) {
+    const hits = [...src.matchAll(TEXT_TOUCH)].map((m) => m[0]!);
+    if (hits.length > 0) touched.set(name, hits);
+  }
+  return touched;
+}
+
+/** 正向：每个触碰都必须被同文件的某条豁免完整覆盖。 */
+function assertCovered(name: string, hits: readonly string[]): void {
+  const exemptions = ALLOWLIST.filter((e) => e.file === name);
+  for (const hit of hits) {
+    const covered = exemptions.some((e) => e.pattern.test(hit));
+    expect(covered, coverageMessage(name, hit)).toBe(true);
+  }
+}
+
+function coverageMessage(name: string, hit: string): string {
+  return (
+    `src/checkers/${name} 触碰扫描面文本 "${hit}" 未在 ALLOWLIST 登记豁免。` +
+    `若这是正当只读长度/meta 用途，请附理由登记；否则改用 scanTexts(unit)。`
+  );
+}
+
+/**
+ * 反向：一条豁免必须仍然对得上代码。
+ *
+ * 两条判据分开是因为口径不同：普通豁免核"该模式仍能命中某个 text 触碰"；
+ * `touch_free` 豁免主张"根本不触碰 text"，那要直接核触碰集合为空。
+ */
+function assertExemptionLive(e: (typeof ALLOWLIST)[number], srcs: ReadonlyMap<string, string>): void {
+  const src = requireSource(e.file, srcs);
+  if (e.touch_free) {
+    assertTouchFree(e, src);
+    return;
+  }
+  expect(hasLiveMatch(e, src), deadEntryMessage(e)).toBe(true);
+}
+
+function requireSource(file: string, srcs: ReadonlyMap<string, string>): string {
+  const src = srcs.get(file);
+  expect(src, `豁免登记指向不存在的文件 src/checkers/${file}`).toBeDefined();
+  return src!;
+}
+
+/** touch_free 主张"根本不触碰 text"——触碰集合必须为空，否则豁免表只是自我声明。 */
+function assertTouchFree(e: (typeof ALLOWLIST)[number], src: string): void {
+  const hits = [...src.matchAll(TEXT_TOUCH)].map((m) => m[0]!);
+  expect(hits, touchFreeMessage(e, hits)).toEqual([]);
+}
+
+function touchFreeMessage(e: (typeof ALLOWLIST)[number], hits: readonly string[]): string {
+  return `src/checkers/${e.file} 登记为 touch_free（理由：${e.reason}），但源码存在 text 触碰：${hits.join(", ")}`;
+}
+
+/** 该模式是否仍能命中代码：先按 text-touch 口径，再退化为全文核对（meta 类豁免走后者）。 */
+function hasLiveMatch(e: (typeof ALLOWLIST)[number], src: string): boolean {
+  for (const m of src.matchAll(TEXT_TOUCH)) {
+    if (e.pattern.test(m[0]!)) return true;
+  }
+  return new RegExp(e.pattern.source).test(src);
+}
+
+function deadEntryMessage(e: (typeof ALLOWLIST)[number]): string {
+  return `豁免条目（${e.file} / ${e.pattern.source}）已无对应代码，属死登记`;
+}

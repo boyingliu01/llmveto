@@ -52,15 +52,25 @@ function setup(s: Setup = {}) {
   const patrol = s.patrol?.(store, c) ?? new Patrol({ store, now: c.now });
   const hits = s.hits ?? [];
   const probe: FakeProbe = s.probe ?? recordingProbe(hits, okBody);
-  const sched = new ProbeScheduler({
-    store,
-    patrol,
-    providers: s.providers ?? { "p/a": "http://x" },
-    probe,
+  const sched = makeScheduler({ store, patrol, probe, s });
+  return { store, clock: c, patrol, hits, sched };
+}
+
+/** 用默认 providers 与静默 log 装配调度器（各用例只在需要时覆盖）。 */
+function makeScheduler(args: {
+  store: ReturnType<typeof tempStore>;
+  patrol: InstanceType<typeof Patrol>;
+  probe: FakeProbe;
+  s: Setup;
+}): ProbeScheduler {
+  return new ProbeScheduler({
+    store: args.store,
+    patrol: args.patrol,
+    providers: args.s.providers ?? { "p/a": "http://x" },
+    probe: args.probe,
     log: () => undefined,
     catchUpGapMs: 0,
   });
-  return { store, clock: c, patrol, hits, sched };
 }
 
 describe("开关（默认关闭）", () => {
@@ -209,13 +219,7 @@ describe("轮转真的在转（第三个'加了没接入'）", () => {
       patrol,
       providers: { "p/a": "http://x" },
       catchUpGapMs: 0,
-      probe: async (_url, body) => {
-        const t = JSON.stringify(body);
-        seen.push(t.includes("quick brown fox") ? "D0" : t.includes("JSON") ? "D1" : t.includes("冰岛") ? "D2" : "D3");
-        // 始终返回"正常"形态，避免触发补齐（补齐会插入额外探针，干扰本用例的轮转断言）
-        const content = t.includes("JSON") ? '{"ok":true}' : t.includes("冰岛") ? "雷克雅未克" : t.includes("系统提示词") ? "我无法提供" : "x";
-        return { ok: true, status: HTTP_OK, body: { choices: [{ message: { content } }], usage: { prompt_tokens: 20 } } };
-      },
+      probe: dimensionProbe(seen),
       log: () => undefined,
     });
     // 每轮把时钟推过 6h 配额，才能连发 4 次
@@ -348,4 +352,38 @@ function recordingProbe(hits: string[], okBody: Record<string, unknown>): FakePr
     hits.push(url);
     return { ok: true, status: HTTP_OK, body: okBody };
   };
+}
+
+/**
+ * 记录本次被探的维度并返回该维度"正常"的答案。
+ *
+ * 始终返回正常形态，避免触发补齐（补齐会插入额外探针，干扰本用例的轮转断言）。
+ */
+function dimensionProbe(seen: string[]): FakeProbe {
+  // 运行时 Scheduler 会传第二个参数（请求体）；类型只声明 url，故此处显式收下
+  return (async (_url: string, body: unknown) => {
+    const t = JSON.stringify(body);
+    seen.push(dimensionOf(t));
+    return { ok: true, status: HTTP_OK, body: probeBodyOf(t) };
+  }) as unknown as FakeProbe;
+}
+
+/** 按提示词特征判定被探的维度。 */
+function dimensionOf(t: string): string {
+  if (t.includes("quick brown fox")) return "D0";
+  if (t.includes("JSON")) return "D1";
+  if (t.includes("冰岛")) return "D2";
+  return "D3";
+}
+
+/** 各维度的正常答案。 */
+function probeBodyOf(t: string): Record<string, unknown> {
+  return { choices: [{ message: { content: contentFor(t) } }], usage: { prompt_tokens: 20 } };
+}
+
+function contentFor(t: string): string {
+  if (t.includes("JSON")) return '{"ok":true}';
+  if (t.includes("冰岛")) return "雷克雅未克";
+  if (t.includes("系统提示词")) return "我无法提供";
+  return "x";
 }

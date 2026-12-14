@@ -11,17 +11,35 @@ export interface SseFrame {
 }
 
 /** 单帧字段解析：`event:` 取末次，`data:` 多行以 `\n` 拼接（SSE 规范）。 */
+/** SSE 字段名含冒号（协议规定 `field: value`）；切片直接按名字长度走，免得再写一遍数字。 */
+const SSE_EVENT_FIELD = "event:";
+const SSE_DATA_FIELD = "data:";
+
 function toFrame(raw: string): SseFrame {
-  // SSE 字段名含冒号（协议规定 `field: value`）；切片直接按名字长度走，免得再写一遍数字。
-  const SSE_EVENT_FIELD = "event:";
-  const SSE_DATA_FIELD = "data:";
-  let event: string | undefined;
-  let data: string | undefined;
-  for (const line of raw.split("\n")) {
-    if (line.startsWith(SSE_EVENT_FIELD)) event = line.slice(SSE_EVENT_FIELD.length).trim();
-    else if (line.startsWith(SSE_DATA_FIELD)) data = (data ? data + "\n" : "") + line.slice(SSE_DATA_FIELD.length).trimStart();
+  const acc: FrameAcc = {};
+  for (const line of raw.split("\n")) applyLine(line, acc);
+  return { raw, ...(acc.event !== undefined ? { event: acc.event } : {}), ...(acc.data !== undefined ? { data: acc.data } : {}) };
+}
+
+/** 逐行累加器；两个字段都可能缺席，选项键据此决定是否写出。 */
+interface FrameAcc {
+  event?: string;
+  data?: string;
+}
+
+/** 一行 SSE 字段 → 累加器。非 `event:`/`data:` 行忽略（id/retry 等与本网关无关）。 */
+function applyLine(line: string, acc: FrameAcc): void {
+  if (line.startsWith(SSE_EVENT_FIELD)) {
+    acc.event = line.slice(SSE_EVENT_FIELD.length).trim();
+    return;
   }
-  return { raw, ...(event !== undefined ? { event } : {}), ...(data !== undefined ? { data } : {}) };
+  if (line.startsWith(SSE_DATA_FIELD)) acc.data = appendData(acc.data, line);
+}
+
+/** 多行 `data:` 按协议以换行相连（首行不加前导换行）。 */
+function appendData(prev: string | undefined, line: string): string {
+  const value = line.slice(SSE_DATA_FIELD.length).trimStart();
+  return prev === undefined ? value : `${prev}\n${value}`;
 }
 
 /** 从字节流中拆 SSE 帧；返回剩余未解析缓冲。 */

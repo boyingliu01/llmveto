@@ -64,15 +64,25 @@ function consumeZeroByteMarker(store: CanaryStore, sentinelPath: string, io: Sen
 export function consumeRotateSentinel(store: CanaryStore, sentinelPath: string, io: SentinelIo = SENTINEL_STD_IO): CanarySentinelOutcome {
   const size = sentinelSize(sentinelPath);
   if (size === null) return "absent";
-
-  if (size > 0) {
-    io.log(`[llmveto] canary rotate sentinel ignored: ${sentinelPath} is corrupt (expected zero-byte marker, got ${size} bytes)\n`);
-    // 非零字节 = 损坏标记：删掉它是清理，不是轮换，所以结果码要区分"忽略/删除失败"。
-    return deleteSentinel(io, sentinelPath) ? "corrupt_ignored" : "corrupt_delete_failed";
-  }
-
+  if (size > 0) return consumeCorruptMarker(sentinelPath, size, io);
   const skipped = consumeZeroByteMarker(store, sentinelPath, io);
-  if (skipped !== null) return skipped;
-  // 重试耗尽：放弃（哨兵留存，下次启动重放）
-  return deleteSentinel(io, sentinelPath) ? "rotated" : "rotated_delete_failed";
+  // 重试耗尽 → skipped 非空；否则删除成功与否决定结果码（删除失败时哨兵留存，下次启动重放）
+  return skipped ?? rotatedCode(deleteSentinel(io, sentinelPath));
+}
+
+/** 轮换完成后的结果码：删除失败要区分——哨兵还在，下会有可能重放。 */
+function rotatedCode(deleted: boolean): CanarySentinelOutcome {
+  return deleted ? "rotated" : "rotated_delete_failed";
+}
+
+/**
+ * 非零字节 = 损坏标记：删掉它是清理，不是轮换，所以结果码要区分"忽略/删除失败"。
+ *
+ * 删除失败与忽略都意味着"没有发生轮换"，但前者需要用户去看磁盘，不能混成一个码。
+ */
+function consumeCorruptMarker(sentinelPath: string, size: number, io: SentinelIo): CanarySentinelOutcome {
+  io.log(
+    `[llmveto] canary rotate sentinel ignored: ${sentinelPath} is corrupt (expected zero-byte marker, got ${size} bytes)\n`,
+  );
+  return deleteSentinel(io, sentinelPath) ? "corrupt_ignored" : "corrupt_delete_failed";
 }

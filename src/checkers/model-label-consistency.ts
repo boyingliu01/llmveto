@@ -30,25 +30,34 @@ function readString(meta: Readonly<Record<string, unknown>>, key: string): strin
 export const modelLabelConsistency: NonStreamChecker = (unit: ScanUnit): CheckerResult => {
   const requested = readString(unit.meta, "model_requested");
   const responded = readString(unit.meta, "model_responded");
-
   // 双侧都缺失 → 无从判定，视为 clean（不产生噪声）
-  if (requested === undefined && responded === undefined) {
-    return { verdict: "clean", evidence: [] };
-  }
+  if (requested === undefined && responded === undefined) return CLEAN;
   // 任一侧缺失或两侧不等 → finding（AC-VETO-005-01 + edge_case：响应字段缺失→finding）
-  if (requested === undefined || responded === undefined || requested !== responded) {
-    return {
-      verdict: "finding",
-      evidence: [{
-        checker: CHECKER_ID,
-        threat: "T3a",
-        verdict: "finding",
-        severity: "low",
-        rule_id: "model-label-mismatch",
-      }],
-    };
-  }
-  return { verdict: "clean", evidence: [] };
+  return labelsAgree(requested, responded) ? CLEAN : MISMATCH_FINDING;
+};
+
+/**
+ * 两侧是否一致。
+ *
+ * 缺失算不一致而不是"无从判定"：只有一侧有值说明上游没回报另一侧，
+ * 那恰恰是模型标签可能被替换的场景，不能当作干净。
+ */
+function labelsAgree(requested: string | undefined, responded: string | undefined): boolean {
+  if (requested === undefined || responded === undefined) return false;
+  return requested === responded;
+}
+
+const CLEAN: CheckerResult = { verdict: "clean", evidence: [] };
+
+const MISMATCH_FINDING: CheckerResult = {
+  verdict: "finding",
+  evidence: [{
+    checker: CHECKER_ID,
+    threat: "T3a",
+    verdict: "finding",
+    severity: "low",
+    rule_id: "model-label-mismatch",
+  }],
 };
 
 export const MODEL_LABEL_CONSISTENCY_SPEC = {

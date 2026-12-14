@@ -4,6 +4,38 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.18] - 2026-12-14
+
+### Fixed
+
+**A branch disappeared in a refactor, and the orphan-export check caught it — not the tests.**
+
+Splitting `fingerprint/baseline.ts`'s `deviates` into one function per feature kind, I moved `numeric`
+and `boolean` and left the trailing `else` — the **text** branch — behind. Text features silently
+became "never deviates".
+
+The fingerprint tests did not notice: they cover numeric and boolean. What noticed was
+`check-orphan-exports`, because `jaccard` and `TEXT_SIMILARITY_FLOOR` suddenly had no call site. A
+gate designed for dead code ended up guarding behaviour.
+
+Restored, plus `tests/fingerprint-baseline-kinds.test.ts` which pins one case per feature kind, so
+losing a whole class is a red test rather than a green suite with a quiet hole.
+
+### Changed
+
+**Six more functions under CCN 5** (47 → 41). `sse-tee.ts`'s `toFrame` uses a small accumulator with
+a name/field dispatcher instead of an if/else chain; `archiveEvidence` separates "can this be
+archived" from "archive it"; `consumeRotateSentinel` returns the deferred marker's result code
+through a null-coalesce rather than a trailing ternary; `usage-reconcile` and
+`model-label-consistency` extract their verdicts into named constants, which also makes each return
+path state *which* verdict it produces instead of constructing one inline.
+
+`labelsAgree` in `model-label-consistency` states an asymmetric rule explicitly: a missing side
+counts as disagreement, not as "cannot judge", because only one side reporting is exactly the case
+where a model label may have been substituted.
+
+1435 tests pass.
+
 ## [0.17.17] - 2026-12-14
 
 ### Changed

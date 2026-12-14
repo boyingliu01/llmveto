@@ -38,29 +38,38 @@ export function archiveEvidence(
   evidencePath: string,
   opts: { readonly now?: Date } = {},
 ): ArchiveResult {
-  if (!existsSync(evidencePath)) {
-    return { ok: false, reason: `evidence file not found: ${evidencePath}` };
-  }
-  // 先校验：不可校验的链不进归档
-  const verdict = verifyEvidenceFile(evidencePath);
-  if (!verdict.ok) {
-    return { ok: false, reason: `chain is not verifiable (${verdict.kind}); refusing to archive` };
-  }
+  const gate = archiveGate(evidencePath);
+  if ("reason" in gate) return { ok: false, reason: gate.reason };
   const raw = readOrThrow(evidencePath);
-  const now = opts.now ?? new Date();
-  const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
-  const archivePath = join(dirname(evidencePath), `evidence-archive-${stamp}_${pad5(verdict.records)}.jsonl.gz`);
+  const archivePath = archivePathFor(evidencePath, opts.now ?? new Date(), gate.records);
   // 已存在同名归档时不覆盖：证据文件不可被悄悄替换
-  if (existsSync(archivePath)) {
-    return { ok: false, reason: `archive already exists: ${archivePath}` };
-  }
+  if (existsSync(archivePath)) return { ok: false, reason: `archive already exists: ${archivePath}` };
+  writeArchive(archivePath, raw);
+  return { ok: true, archivePath, records: gate.records, bytes: raw.length };
+}
+
+/** 归档前置条件：文件存在且链可校验。先校验——不可校验的链不进归档。 */
+function archiveGate(evidencePath: string): { records: number } | { reason: string } {
+  if (!existsSync(evidencePath)) return { reason: `evidence file not found: ${evidencePath}` };
+  const verdict = verifyEvidenceFile(evidencePath);
+  return verdict.ok
+    ? { records: verdict.records }
+    : { reason: `chain is not verifiable (${verdict.kind}); refusing to archive` };
+}
+
+/** 归档文件名含时间与记录数，便于按时间检索、也便于核对条数。 */
+function archivePathFor(evidencePath: string, now: Date, records: number): string {
+  const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
+  return join(dirname(evidencePath), `evidence-archive-${stamp}_${pad5(records)}.jsonl.gz`);
+}
+
+/** 写归档；失败必须明确抛出，静默会让人以为证据已安全留存。 */
+function writeArchive(archivePath: string, raw: Buffer): void {
   try {
     writeFileSync(archivePath, gzipSync(raw));
   } catch (err) {
-    // 归档写不出来必须明确失败：静默成功会让用户以为证据已安全留存。
     throw new Error(`archiveEvidence: cannot write ${archivePath}`, { cause: err });
   }
-  return { ok: true, archivePath, records: verdict.records, bytes: raw.length };
 }
 
 /**

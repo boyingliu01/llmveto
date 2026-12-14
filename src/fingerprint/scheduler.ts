@@ -78,15 +78,12 @@ export class ProbeScheduler {
     let sent = 0;
     for (const [providerId, baseUrl] of Object.entries(this.opts.providers)) {
       if (!this.opts.patrol.shouldProbe(providerId)) continue;
-      // 每个 provider 独立 try：一个挂了不该影响其它
-      try {
-        if (await this.probeOne(providerId, baseUrl)) sent += 1;
-      } catch (err) {
-        this.log(`[fingerprint] probe ${providerId} threw: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      if (await probeSafely(providerId, baseUrl, (id, url) => this.probeOne(id, url), this.log)) sent += 1;
     }
     return sent;
   }
+
+
 
   /** 探一个 provider；返回是否真的发出了请求。 */
   private async probeOne(providerId: string, baseUrl: string): Promise<boolean> {
@@ -98,10 +95,30 @@ export class ProbeScheduler {
 
     const send = this.opts.probe ?? sendProbe;
     const res = await send(baseUrl, buildProbeBody(dim, this.modelFor(providerId)));
+    return await this.consumeProbe(providerId, baseUrl, dim, res);
+  }
+
+  /**
+   * 处理探针结果：失败只记失败，成功则提特征、落链、判定，退化时触发补齐。
+   *
+   * 两条路径都返回 true——探针**确实发出去了**，无论上游是否正常响应。
+   */
+  /**
+   * 处理探针结果：失败只记失败，成功则提特征、落链、判定，退化时触发补齐。
+   *
+   * 两条路径都返回 true——探针**确实发出去了**，无论上游是否正常响应。
+   */
+  private async consumeProbe(
+    providerId: string,
+    baseUrl: string,
+    dim: ReturnType<typeof dimensionFor>,
+    res: Awaited<ReturnType<typeof sendProbe>>,
+  ): Promise<boolean> {
     if (!res.ok || res.body === undefined) {
       this.opts.patrol.recordFailure(providerId, dim, res.errorClass ?? "decode_error");
       return true;
     }
+    // 提特征 → 落链 → 判定；成功采样同时登记到 patrol
     const feature = extractFeature(dim, res.body);
     const verdict = this.recordFeature(providerId, dim, feature, this.modelChanged(providerId, res.body));
     this.opts.patrol.recordSuccess(providerId);
@@ -109,6 +126,9 @@ export class ProbeScheduler {
     if (verdict === "finding") await this.catchUp(providerId, baseUrl, dim);
     return true;
   }
+
+
+
 
   /**
    * 把一次特征提取落链——**并在这里真正调用判定**。
@@ -290,4 +310,24 @@ function sampleOf(value: number | boolean | string): Sample {
   if (typeof value === "number") return { kind: "numeric", value };
   if (typeof value === "boolean") return { kind: "boolean", value };
   return { kind: "text", value };
+}
+
+/**
+ * 单个 provider 的探针；**独立 try**——一个 provider 挂了不该影响其它。
+ *
+ * 写成模块级函数而不是类方法：`ProbeScheduler` 的方法数已到上限，
+ * 而"隔离失败的探针"本来就不需要类的任何状态。
+ */
+async function probeSafely(
+  providerId: string,
+  baseUrl: string,
+  probe: (id: string, url: string) => Promise<boolean>,
+  log: (msg: string) => void,
+): Promise<boolean> {
+  try {
+    return await probe(providerId, baseUrl);
+  } catch (err) {
+    log(`[fingerprint] probe ${providerId} threw: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
 }

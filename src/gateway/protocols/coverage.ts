@@ -84,11 +84,20 @@ function hasPathThroughArray(child: unknown, rest: readonly PathSegment[]): bool
 function hasPath(value: unknown, segs: readonly PathSegment[]): boolean {
   if (segs.length === 0) return value !== undefined;
   if (Array.isArray(value)) return hasPathInArray(value, segs);
-  if (!value || typeof value !== "object") return false;
+  if (!isObject(value)) return false;
+  return descend(value, segs);
+}
 
+/** 沿一段路径下探：`key[]` 段走数组分支，普通段直接取键。 */
+function descend(value: Record<string, unknown>, segs: readonly PathSegment[]): boolean {
   const [head, ...rest] = segs as [PathSegment, ...PathSegment[]];
-  const child = (value as Record<string, unknown>)[head.key];
+  const child = value[head.key];
   return head.array ? hasPathThroughArray(child, rest) : hasPath(child, rest);
+}
+
+/** 非对象（null、标量）都不可能有子路径。 */
+function isObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object";
 }
 
 /** Anthropic content 块的类型名集合（这些词在路径里表示"该 type 的块"，不是普通键）。 */

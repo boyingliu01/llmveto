@@ -93,35 +93,44 @@ function applyEntryKey(current: { apiBaseUrl?: string; apiHost?: string }, line:
  * 状态机三个状态（是否在 providers 段内、当前条目、行内容）分开表达。
  */
 function scanProviders(text: string): ProviderEntry[] {
-  const lines = text.split(/\r?\n/);
   const out: ProviderEntry[] = [];
   let inProviders = false;
-  let current: { id: string; apiBaseUrl?: string; apiHost?: string; line: number } | null = null;
+  let current: ProviderEntry | null = null;
 
   const flush = (): void => {
     if (current !== null) out.push(current);
     current = null;
   };
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
+  for (const [i, line] of text.split(/\r?\n/).entries()) {
     // 顶层键：离开 providers 段就要收尾，否则后续段的 `- id:` 会被误认成 provider
-    if (/^[A-Za-z_]+:/.test(line)) {
+    if (isTopLevelKey(line)) {
       flush();
       inProviders = line.startsWith("providers:");
       continue;
     }
     if (!inProviders) continue;
-    const idMatch = /^\s*-\s+(?:id:\s*)?(\S+)\s*$/.exec(line);
-    if (idMatch !== null) {
+    const id = listItemId(line);
+    if (id !== null) {
       flush();
-      current = { id: unquote(idMatch[1]!), line: i };
+      current = { id, line: i };
       continue;
     }
     if (current !== null) applyEntryKey(current, line);
   }
   flush();
   return out;
+}
+
+/** 顶层键行（`key:` 从第 0 列开始）——用来判定是否仍在 providers 段内。 */
+function isTopLevelKey(line: string): boolean {
+  return /^[A-Za-z_]+:/.test(line);
+}
+
+/** `- id: xxx` / `- xxx` 两种列表项形态；不是列表项返回 null。 */
+function listItemId(line: string): string | null {
+  const m = /^\s*-\s+(?:id:\s*)?(\S+)\s*$/.exec(line);
+  return m === null ? null : unquote(m[1]!);
 }
 function asConfig(current: Record<string, unknown>): readonly ProviderEntry[] {
   const providers = current.providers;

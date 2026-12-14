@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.22] - 2026-12-14
+
+### Changed
+
+**Five more functions under CCN 5** (20 → 15), none of them in `src/` any more — what is left is
+`scripts/` and `bench/`.
+
+`ProbeScheduler` is a class, so it has two ceilings rather than one: 15 methods and CCN 5. Splitting
+`runOnce` naively pushed it to 17 methods while fixing the complexity, and `gate-principles` flagged
+`god-class` and `srp`. The resolution was to make `probeSafely` a **module-level function** — it
+isolates one provider's failure and needs nothing from the instance beyond a callback and a logger,
+so it never belonged on the class. Both ceilings are now satisfied, and the constraint is worth
+knowing: in a class-heavy file, "extract a method" is not always an available move.
+
+`promptfoo.ts`'s `scanProviders` — the function that made me chase a phantom lizard bug two days ago
+— now separates "is this line a top-level key" and "is this a list item, and what is its id" from
+the loop that maintains the parse state.
+
+1460 tests pass.
+
 ## [0.17.21] - 2026-12-14
 
 ### Changed

@@ -52,15 +52,13 @@ function hasVerbatimMarkers(b: Record<string, unknown>): boolean {
 const ENV_FIELDS = Object.freeze(["os", "arch", "ci"] as const);
 
 export function environmentMatches(baselineEnv: unknown, current: BenchEnvironment): EnvGateResult {
-  if (baselineEnv === null || typeof baselineEnv !== "object" || Array.isArray(baselineEnv)) {
-    return { comparable: false, reason: "baseline has no _environment marker (schema < 3) — re-record required" };
-  }
-  const b = baselineEnv as Record<string, unknown>;
-  // R10R1-A-N1/B-2/C-m4：与 samplingMatches 施加同一套畸形判据（R6-C2 的分类口径此前只覆盖 _estimator，
-  // os/arch 却把 `" linux "` 当成一种环境报 mismatch，同一提交内两套标准）。
-  if (!hasVerbatimMarkers(b)) {
-    return { comparable: false, reason: "baseline _environment marker is missing or malformed — re-record required" };
-  }
+  const problem = environmentMarkerProblem(baselineEnv);
+  if (problem !== null) return { comparable: false, reason: problem };
+  return compareEnvironment(baselineEnv as Record<string, unknown>, current);
+}
+
+/** 标记合法后逐字段比对 os/arch/ci。 */
+function compareEnvironment(b: Record<string, unknown>, current: BenchEnvironment): EnvGateResult {
   const base = { os: b.os, arch: b.arch, ci: b.ci };
   const diffs = ENV_FIELDS.filter((k) => base[k] !== current[k]);
   if (diffs.length > 0) {
@@ -68,6 +66,19 @@ export function environmentMatches(baselineEnv: unknown, current: BenchEnvironme
   }
   return { comparable: true, reason: "" };
 }
+
+/** 形状检查：非对象或缺标记都归为"需要重录"。 */
+function environmentMarkerProblem(baselineEnv: unknown): string | null {
+  if (baselineEnv === null || typeof baselineEnv !== "object" || Array.isArray(baselineEnv)) {
+    return "baseline has no _environment marker (schema < 3) — re-record required";
+  }
+  // R10R1-A-N1/B-2/C-m4：与 samplingMatches 施加同一套畸形判据（R6-C2 的分类口径此前只覆盖
+  // _estimator，os/arch 却把 `" linux "` 当成一种环境报 mismatch，同一提交内两套标准）。
+  return hasVerbatimMarkers(baselineEnv as Record<string, unknown>)
+    ? null
+    : "baseline _environment marker is missing or malformed — re-record required";
+}
+
 
 /**
  * 基准是否标注为 CI 录制。只用于 SKIP 提示选择措辞（"待录权威基线" vs "权威判定在同构 CI 运行"），
@@ -89,21 +100,38 @@ export function samplingMatches(
   baselineEstimator: unknown,
   expected: SamplingSpec,
 ): EnvGateResult {
-  if (typeof baselineRepeats !== "number" || !Number.isInteger(baselineRepeats) || baselineRepeats < 1) {
-    return { comparable: false, reason: "baseline has no _repeats marker or it is malformed (schema < 4) — re-record required" };
-  }
-  // R6-C2：畸形判据与"确有口径差异"判据分开——判据与 _environment 侧共用 isVerbatimMarker（R10R1-A-N1
-  // 的同一标准），严格逐字比对（R6-A2 从严裁决）不因分类放宽。
-  if (!isVerbatimMarker(baselineEstimator)) {
-    return { comparable: false, reason: "baseline has no _estimator marker or it is malformed (schema < 4) — re-record required" };
-  }
-  if (baselineRepeats !== expected.repeats || baselineEstimator !== expected.estimator) {
-    return {
-      comparable: false,
-      reason:
-        `sampling procedure mismatch: baseline=${baselineEstimator} of ${baselineRepeats} vs ` +
-        `gate=${expected.estimator} of ${expected.repeats}`,
-    };
-  }
-  return { comparable: true, reason: "" };
+  const repeatsProblem = repeatsMarkerProblem(baselineRepeats);
+  if (repeatsProblem !== null) return { comparable: false, reason: repeatsProblem };
+  // R6-C2：畸形判据与"确有口径差异"判据分开——判据与 _environment 侧共用 isVerbatimMarker
+  // （R10R1-A-N1 的同一标准），严格逐字比对（R6-A2 从严裁决）不因分类放宽。
+  const estimatorProblem = estimatorMarkerProblem(baselineEstimator);
+  if (estimatorProblem !== null) return { comparable: false, reason: estimatorProblem };
+  return compareSampling(baselineRepeats as number, baselineEstimator, expected);
 }
+
+/** 标记都合法后比较口径：重复次数与估计器都要与本次一致。 */
+function compareSampling(baselineRepeats: number, baselineEstimator: unknown, expected: SamplingSpec): EnvGateResult {
+  if (baselineRepeats === expected.repeats && baselineEstimator === expected.estimator) {
+    return { comparable: true, reason: "" };
+  }
+  return {
+    comparable: false,
+    reason:
+      `sampling procedure mismatch: baseline=${baselineEstimator} of ${baselineRepeats} vs ` +
+      `gate=${expected.estimator} of ${expected.repeats}`,
+  };
+}
+
+/** `_repeats` 必须是正整数。 */
+function repeatsMarkerProblem(v: unknown): string | null {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1) {
+    return "baseline has no _repeats marker or it is malformed (schema < 4) — re-record required";
+  }
+  return null;
+}
+
+/** `_estimator` 必须逐字匹配（与 _environment 侧同一套判据）。 */
+function estimatorMarkerProblem(v: unknown): string | null {
+  return isVerbatimMarker(v) ? null : "baseline has no _estimator marker or it is malformed (schema < 4) — re-record required";
+}
+

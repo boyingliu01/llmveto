@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.31] - 2026-12-15
+
+### Fixed
+
+**The response side re-litigated a decision the request side had already made, without the context
+that produced it.**
+
+With 0.17.30 in place, case A moved from `blocked_before_forward` to `blocked_before_deliver` —
+progress, but still a 502. `handleNonStreamResponse` re-decides with
+`[...requestInputs, ...responseInputs]` and was not passing `instructionSpans`, so a hit the request
+side had just downgraded to `warn` was promptly promoted back to `block` in the second opinion.
+
+The fix is to carry the span with the request: `NonStreamResponseParams` now holds it and the
+response-side `decide` uses it. The general form of the mistake is worth keeping: **anything that
+re-judges request inputs has to carry the same context they were judged with**, otherwise it silently
+overrides a decision it appears to agree with.
+
+1473 tests pass.
+
 ## [0.17.30] - 2026-12-15
 
 ### Fixed

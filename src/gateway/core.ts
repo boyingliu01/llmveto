@@ -5,7 +5,7 @@ import { HTTP_STATUS } from "../shared/http-status.ts";
 import { G1_PER_CHUNK, g3BudgetForBodyBytes, runStreamWithBudget, runWithBudget } from "./budget.ts";
 import { initialWindow, isWindowStore, recombineWindow, type WindowStore } from "./window-store.ts";
 import {
-  buildRequestScanUnit, buildResponseScanUnit, declaredToolsMeta,
+  buildRequestScanUnit, buildResponseScanUnit, declaredToolsMeta, instructionSpansOf,
 } from "./scan-unit.ts";
 import { judgeRequest } from "./request-verdict.ts";
 import { tryParseJson } from "./sse-tee.ts";
@@ -728,12 +728,24 @@ function resolveStreamScanContext(
   return { advance, ledger, effectiveUnit };
 }
 
+/** 区间缺席时让键整体不出现（exactOptionalPropertyTypes 下不能用 undefined 赋值）。 */
+function spansProp(
+  spans: readonly { readonly start: number; readonly end: number }[] | undefined,
+): { instructionSpans?: readonly { readonly start: number; readonly end: number }[] } {
+  return spans === undefined ? {} : { instructionSpans: spans };
+}
+
 interface NonStreamResponseParams {
   readonly core: GatewayCore;
   readonly text: string;
   readonly requestedModel: string | null;
   readonly responseMeta: Record<string, unknown>;
   readonly requestInputs: readonly PolicyInput[];
+  /**
+   * 请求侧"当前指令"区间。响应侧判定会重新合并请求侧输入，若这里不传，
+   * 请求侧已降为 warn 的命中会在响应侧被再次升成 block —— 位置分级就成了摆设。
+   */
+  readonly instructionSpans?: readonly { readonly start: number; readonly end: number }[];
   readonly reqFindings: EvidenceFinding[];
   readonly forwardedBody: string;
   readonly canaryMeta: CanaryRequestMeta | null;
@@ -763,7 +775,10 @@ function responseShapeReason(p: NonStreamResponseParams): string | undefined {
 function handleNonStreamResponse(p: NonStreamResponseParams): ChatOutcome {
   const combinedResp = scanResponseBothWays(p);
   const shapeReason = responseShapeReason(p);
-  const decision = decide([...p.requestInputs, ...combinedResp], { acceptedRules: p.core.acceptedRules() });
+  const decision = decide([...p.requestInputs, ...combinedResp], {
+    acceptedRules: p.core.acceptedRules(),
+    ...(p.instructionSpans === undefined ? {} : { instructionSpans: p.instructionSpans }),
+  });
   const findings = [...p.reqFindings, ...flattenFindings(combinedResp)];
   return decision.action === "block" || shapeReason !== undefined
     ? nonStreamBlockedOutcome(p, decision, findings, shapeReason)
@@ -908,6 +923,7 @@ export async function handleChatCompletions(
     // canary meta 随声明面并入全部响应侧扫描单元（SL-08 return-scan 判定面）；判定域外保持 declaredMeta 原样。
     responseMeta: responseMetaFor(canaryStep.meta, reqVerdict.declaredMeta),
     requestInputs: reqScan.inputs,
+    ...spansProp(instructionSpansOf(reqScan.scanUnit.meta)),
     cmdDedup,
     degraded: reqVerdict.degraded,
     reqFindings: reqVerdict.reqFindings,

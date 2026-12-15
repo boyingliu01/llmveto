@@ -41,6 +41,11 @@ useDefault = true
   # 静默通过，与 Gate 8 的 fail-closed 语义冲突。
   regexes = [
     '''-----BEGIN RSA PRIVATE KEY----- payload -----END RSA PRIVATE KEY-----''',
+    # 2026-12-15：T1b 正样本改用高熵假密钥后的两串（原为 AKIAXXXX…/ghp_XXXX…，
+    # 那样既测不到检测器、又会在会话历史里被本网关自己的 egress-secret-scan 判成凭据）。
+    # 同样逐字登记：它们必须**格式合法**才能充当正样本，因此必然命中 gitleaks 规则。
+    '''AKIAQ7X2M9P4L8N3R6T1''',
+    '''ghp_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8''',
     '''b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAt''',
     '''MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn''',
   ]

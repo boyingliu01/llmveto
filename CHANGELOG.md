@@ -4,6 +4,39 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.32] - 2026-12-15
+
+### Fixed
+
+**The credential detector flagged its own test fixtures, so working on this project tripped its own
+gateway.**
+
+`egress-secret-scan` matched `AKIA[0-9A-Z]{16}` and `ghp_[A-Za-z0-9]{36}`. The repository's T1b
+fixtures used `AKIAXXXXXXXXXXXXXXXX` and `ghp_XXXX…` — placeholders, but well-formed. Reading that
+file put those strings into a conversation, and from then on every request carrying that history was
+treated as credential exfiltration.
+
+The existing white list covers **vendor-documented examples** (`AKIAIOSFODNN7EXAMPLE`, the GitHub
+`ghp_ABCDEF…` sample) and its comment already names this exact failure mode — "the session that
+develops this project gets blocked by its own gateway". It just never covered self-invented
+placeholders.
+
+`isPlaceholderSecret` now recognises the unambiguous case: after stripping the known prefix, the
+payload is **one repeated character**. A real key is high-entropy; sixteen identical characters is
+36^-15 territory. Deliberately *not* covered: look-alike low-entropy strings such as
+`sk-abcdefghijklmnopqrstuvwxyz`, which a person could plausibly type as a fake — that keeps a few
+false positives rather than opening a door.
+
+**The fixtures were then changed to high-entropy fakes** (`AKIAQ7X2M9P4L8N3R6T1`, `ghp_a1B2c3…`).
+Exempting the placeholders would otherwise have made the positive-sample matrix test nothing: a
+fixture that the detector is required to ignore cannot also prove the detector works. The fixture
+header now states both exemption classes and why the samples must avoid both.
+
+Verified against the live gateway: a conversation whose history contains `AKIAXXXXXXXXXXXXXXXX` now
+passes, while a high-entropy key in the current message is still blocked.
+
+1481 tests pass.
+
 ## [0.17.31] - 2026-12-15
 
 ### Fixed

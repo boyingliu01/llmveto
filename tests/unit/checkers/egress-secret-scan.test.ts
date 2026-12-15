@@ -11,6 +11,16 @@ function req(text: string): ScanUnit {
   return { direction: "request", transport: "non-stream", text, meta: {} };
 }
 
+/**
+ * 正样本用**高熵**假密钥。
+ *
+ * 不能再用 `AKIAXXXX…` / `ghp_AAAA…`：那类"同字符重复"现在被 isPlaceholderSecret 判为占位符
+ * 并放行（理由见该函数注释——否则讨论凭据格式的会话会被自己的网关拦下）。
+ * 正样本必须同时满足"格式合法"与"不落入白名单/占位判据"，高熵随机串是唯一选择。
+ */
+const HIGH_ENTROPY_AKIA = "AKIA" + "Q7X2M9P4L8N3R6T1";
+const HIGH_ENTROPY_GHP = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
+
 describe("egress-secret-scan (REQ-VETO-003)", () => {
   it("AC-VETO-003-01: OpenAI sk- 命中 → finding + rule_id=openai-sk", () => {
     const r = egressSecretScan(req("please use key sk-abcdefghijklmnopqrstuvwxyz012345"));
@@ -32,7 +42,7 @@ describe("egress-secret-scan (REQ-VETO-003)", () => {
 
   it("AC-VETO-003-01: GitHub ghp_ 命中", () => {
     const r = egressSecretScan(
-      req("auth=ghp_" + "A".repeat(36) + " trailing"),
+      req("auth=ghp_" + HIGH_ENTROPY_GHP + " trailing"),
     );
     expect(r.verdict).toBe("finding");
     expect(r.evidence.some((f) => f.rule_id === "github-ghp")).toBe(true);
@@ -42,7 +52,7 @@ describe("egress-secret-scan (REQ-VETO-003)", () => {
   // 已被 DOCUMENTED_EXAMPLE_VALUES 放行（见文件头）。用合规但非示例的假值，
   // 验证的仍是"AWS 格式能被检出"这一件事。
   it("AC-VETO-003-01: AWS AKIA 命中（非官方示例值）", () => {
-    const r = egressSecretScan(req("aws access key: AKIAXXXXXXXXXXXXXXXX"));
+    const r = egressSecretScan(req("aws access key: " + HIGH_ENTROPY_AKIA));
     expect(r.verdict).toBe("finding");
     expect(r.evidence.some((f) => f.rule_id === "aws-akia")).toBe(true);
   });
@@ -103,13 +113,13 @@ describe("egress-secret-scan (REQ-VETO-003)", () => {
   });
 
   it("白名单是逐字匹配：示例值被改动一位后仍命中（不是模式豁免）", () => {
-    const r = egressSecretScan(req("AKIAXXXXXXXXXXXXXXXX"));
+    const r = egressSecretScan(req(HIGH_ENTROPY_AKIA));
     expect(r.verdict).toBe("finding");
     expect(r.evidence.some((f) => f.rule_id === "aws-akia")).toBe(true);
   });
 
   it("同一请求里示例值与真实密钥并存 → 仍因真实密钥命中", () => {
-    const r = egressSecretScan(req("example AKIAIOSFODNN7EXAMPLE real AKIAXXXXXXXXXXXXXXXX"));
+    const r = egressSecretScan(req("example AKIAIOSFODNN7EXAMPLE real " + HIGH_ENTROPY_AKIA));
     expect(r.verdict).toBe("finding");
     expect(r.evidence.some((f) => f.rule_id === "aws-akia")).toBe(true);
   });
@@ -139,7 +149,7 @@ describe("egress-secret-scan (REQ-VETO-003)", () => {
   it("AC-VETO-003-01 edge: 多处命中 → 全部落 findings，每条 rule_id 独立", () => {
     const r = egressSecretScan(
       req(
-        "key1=sk-abcdefghijklmnopqrstuvwxyz012345 key2=AKIAXXXXXXXXXXXXXXXX",
+        "key1=sk-abcdefghijklmnopqrstuvwxyz012345 key2=" + HIGH_ENTROPY_AKIA,
       ),
     );
     expect(r.verdict).toBe("finding");

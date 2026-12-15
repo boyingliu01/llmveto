@@ -137,10 +137,57 @@ const OFFSET_NOT_APPLICABLE = "\u0000offsets-not-applicable";
  *   - PEM 空壳（hasPemBody）：只有头部的引用是文档/夹具形态，不是私钥块。
  */
 function isReportableHit(rule: Rule, text: string, matchedText: string, matchIndex: number): boolean {
-  if (isDocumentedExample(matchedText)) return false;
+  if (isNonSecretText(matchedText)) return false;
   if (rule.id === "pem-private-key") return hasPemBody(text, matchIndex);
   return true;
 }
+
+/** 已知不是密钥的两种串：厂商文档示例值，与同字符重复的占位符。 */
+function isNonSecretText(matchedText: string): boolean {
+  return isDocumentedExample(matchedText) || isPlaceholderSecret(matchedText);
+}
+
+/**
+ * 命中是否只是**占位符**（`XXXX…` 这类同字符重复），而不是可能的密钥。
+ *
+ * 为什么需要（2026-12-15）：仓库自己的夹具 `tests/fixtures/threats/T1b/secrets.yaml`
+ * 用的是 `AKIAXXXXXXXXXXXXXXXX` / `ghp_XXXX…` —— 格式合法、但不是密钥。夹具这么写是
+ * 有意的（官方示例值在白名单里会被放行，用它做夹具会让"规则有效"的断言假红）。
+ * 结果是：**开发/讨论本项目的会话，会因为读到这个夹具而被自己的网关拦下**，
+ * 这与 DOCUMENTED_EXAMPLE_VALUES 的立节目的完全相同，只是那批白名单没覆盖到自造占位。
+ *
+ * 为什么这个判据不削弱防护：取**前缀之后的整个载荷**，要求它由同一个字符构成。
+ * 真实密钥是一串高熵随机字符，连续 N 位全相同（N≥16）的概率是 36^-(N-1) 量级，
+ * 实际为零。反过来，任何"占位"写法几乎必然是重复字符——这是占位符的定义特征。
+ *
+ * 刻意**不**收 `sk-abcdefghijklmnopqrstuvwxyz` 这类"连续字母"：它看起来像占位，
+ * 但也是真人可能手写的假串，无法与低熵真实密钥区分。宁可保留少数误报也不开这个口子。
+ */
+function isPlaceholderSecret(matchedText: string): boolean {
+  const body = payloadOf(matchedText);
+  if (body.length < PLACEHOLDER_MIN_RUN) return false;
+  return new Set(body.toUpperCase()).size === 1;
+}
+
+/**
+ * 去掉规则前缀后的载荷部分。
+ *
+ * 先按已知前缀剥（`AKIA` / `ghp_` / `sk-` / `sk-ant-`）：这些前缀本身就是固定词，
+ * 留着会让"整串同字符"永远不成立。没有已知前缀时退回按最后一个 `-` 切。
+ */
+function payloadOf(matchedText: string): string {
+  for (const prefix of KNOWN_PREFIXES) {
+    if (matchedText.startsWith(prefix)) return matchedText.slice(prefix.length);
+  }
+  const sep = matchedText.lastIndexOf("-");
+  return sep === -1 ? matchedText : matchedText.slice(sep + 1);
+}
+
+/** 各规则的前缀（与 RULES 的正则前缀保持一致）。 */
+const KNOWN_PREFIXES: readonly string[] = Object.freeze(["AKIA", "sk-ant-", "ghp_", "sk-"]);
+
+/** 连续同字符的最短长度：低于此不视为占位。 */
+const PLACEHOLDER_MIN_RUN = 16;
 
 /**
  * 单份文本内的全部命中偏移。`keepOffsets=false` 时只判存在性

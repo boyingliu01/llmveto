@@ -90,7 +90,7 @@ describe("长会话：历史 vs 当前指令（事故回归）", () => {
 describe("safetyClass 检测器（如凭据出境）同样受位置分级约束", () => {
   // 这是 2026-12-15 事故的真实成因：block 的 reason 写的是 remote-pipe-exec，
   // 但真正 block 的是同一请求里 safetyClass=true 的 egress-secret-scan 命中 aws-akia。
-  const KEY = "AKIA" + "Q".repeat(16);
+  const KEY = "AKIA" + "Q7X2M9P4L8N3R6T1";
 
   it("凭据样例只在历史里 → 不 block（finding 仍在）", () => {
     const messages = [

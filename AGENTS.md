@@ -207,6 +207,25 @@ Gate 5c 会用 `specification.yaml` 校验测试里引用的每个 REQ ID，未�
 
 **`detect-secrets` 基线要跟着新文件更新。** 否则提交时 Gate 8 报"发现未登记密钥"。
 
+**`.bashrc` 有一个非交互提前 `return`，它之后的配置对 `bash -c` 完全无效。**
+那段 `case $- in *i*) ;; *) ... return ;;` 只设 PATH 与 env-guard 就退出。要看它当前在
+第几行就 `grep -n '^        return$' ~/.bashrc` —— 别记行号，它会漂。
+
+更关键的是：**DSH 的 bash 工具是 `bash -c`，根本不读任何启动文件**（`BASH_ENV` 为空），
+所以 `.bashrc` 的前半段和后半段它都读不到。要影响 DSH 的工具调用，只能让变量出现在
+DSH 进程自己的环境里——即从登录 shell 启动 DSH。2026-11-25 的 API key 与 2026-12-15 的
+`NO_PROXY` 都是这个坑。
+
+**判据**：改完 `.bashrc` 后分别用 `bash -ic`（交互）、`bash -lc`（登录）、`bash -c`（非交互）
+各验一次。前两个会生效，第三个不会——这不是配置错了，是环境模型如此。
+
+**代理到 GitHub 的连接会坏，而症状像 GitHub 挂了。** 本机代理
+`http://10.10.192.97:7891` 对 `api.github.com` 返回 `000`，直连正常（token 有效、
+限流余量充足）。`gh` / `git push` 走代理就间歇失败，报
+`Post "https://api.github.com/graphql": EOF`。判据：`curl -4` 直连返回 403（无 token 的
+正常响应）而走代理返回 000，就是代理的问题，不是 GitHub 的。
+`.bashrc` 已把 GitHub 域名加入 `NO_PROXY`。
+
 **中英 README 必须同批改。** `check-readme-parity` 逐对比较标题与表格行数，
 单改一侧立即红。新增标题还要在脚本的 `HEADING_PAIRS` 里登记。
 

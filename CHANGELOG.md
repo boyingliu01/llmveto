@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.34] - 2026-12-15
+
+### Changed
+
+**Tooling note: the GitHub failures this session were the local proxy, not GitHub.**
+
+`gh` kept failing with `Post "https://api.github.com/graphql": EOF` while `curl -4` to the same
+endpoint returned 403 (the normal response without a token). Through the proxy the same request
+returned 000. So: the proxy's route to GitHub was broken, the token was valid, and the rate limit had
+4988/5000 remaining. I had earlier read the 403 as throttling and spent a while working around a
+problem that did not exist.
+
+`.bashrc` now exempts the GitHub hosts from `NO_PROXY`. Verified across the three shell shapes that
+matter, because they genuinely differ: `bash -ic` and `bash -lc` both pick it up, `bash -c` does not
+— it reads no startup file at all when `BASH_ENV` is empty, which is how DSH invokes its tools. The
+variable has to be in the DSH process's own environment, meaning DSH must be started from a login
+shell.
+
+Both facts are recorded in AGENTS.md under the gate-behaviour section, since the second one already
+bit this project once (the `WHALECLOUD_API_KEY` that lived only in `.bashrc`).
+
+No source changes; version bumped because the repository tracks its own documentation as release
+content.
+
 ## [0.17.33] - 2026-12-15
 
 ### Fixed

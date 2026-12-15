@@ -79,9 +79,17 @@ function reportFailure(err) {
   return 1;
 }
 
+/**
+ * 泄漏报告打印的输出行数。
+ *
+ * 取 25 是因为 gitleaks 对每处泄漏给出多行上下文（规则名、文件、行号、片段），
+ * 少于这个数会把最近一处截断一半；多于这个数则前面全是与排障无关的统计行。
+ */
+const LEAK_REPORT_LINES = 25;
+
 function reportLeaks(out) {
   console.error("[secrets] FAIL — 检出未登记的密钥：");
-  console.error(tailLines(out, 25));
+  console.error(tailLines(out, LEAK_REPORT_LINES));
   console.error("\n处置：确为密钥则删除并轮换；误报则在 .gitleaks.toml 的 allowlist 里登记理由。");
   return 1;
 }

@@ -4,6 +4,35 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.33] - 2026-12-15
+
+### Fixed
+
+**`capture-proxy.ts` was missing three functions it calls** — including the one that writes recordings
+to disk. `finishOnce` invoked `recordOf` and `writeRecord`; neither was defined. The tool would have
+failed on its first captured request, and the recording file would never have been written.
+
+Introduced in `733467f` when I refactored `finalize` by truncating and appending rather than by
+editing in place. Nothing caught it: `var/` has no tests, and TypeScript only flagged it as an unused
+import at the top of the file — which is exactly the kind of signal that reads as cosmetic. **A
+file-level "unused import" warning can be the only visible trace of a deleted function.** The three
+functions are restored with their original field set (the split script reads those keys).
+
+### Changed
+
+**Gate 4 back to zero: `✓ No violations found`.** Ten warnings had accumulated in `scripts/` and
+`tests/utils/` during the CCN work — missing IO error handling in `check-orphan-exports` and
+`release-gate`, a magic number in `check-secrets`, `AcpClient` at 21 methods (limit 15), and
+`markdown-tables.ts` exporting 26 symbols (limit 10) where only 9 are used.
+
+The class needed real thought rather than mechanical extraction: `AcpClient` went 21 → 17 by moving
+state-free helpers (`firstOptionId`, `emptyTextError`, `resultOf`, `recordUpdate`) to module level,
+then 17 → 15 by *merging* rather than extracting — `reply`/`replyError` became one `answer` that takes
+a result or an error, and `replyPermission` folded into the `switch` that dispatched to it. When a
+class hits a method ceiling, the fix is often fewer, more general methods rather than more files.
+
+1481 tests pass.
+
 ## [0.17.32] - 2026-12-15
 
 ### Fixed

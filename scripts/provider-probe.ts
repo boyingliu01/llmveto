@@ -335,46 +335,26 @@ class AcpClient {
   }
 
   /** 从权限选项里取第一个可用的 `optionId`；没有则 undefined（应答为 cancelled）。 */
-  private static firstOptionId(params: unknown): string | undefined {
-    if (params === null || typeof params !== "object") return undefined;
-    const options = (params as Record<string, unknown>)["options"];
-    if (!Array.isArray(options)) return undefined;
-    return options.map(optionIdOf).find((id) => id !== undefined);
-  }
-
   /** 应答 `session/request_permission`：能选就选第一个，否则明确取消（不静默卡住）。 */
-  private replyPermission(id: number, params: unknown): void {
-    const optionId = AcpClient.firstOptionId(params);
-    this.reply(id, optionId === undefined ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId } });
-  }
-
   private handleServerRequest(msg: Record<string, unknown>): void {
     const method = msg["method"];
     if (method === "session/update") {
-      this.recordUpdate(msg["params"]);
+      recordUpdate(this.updates, msg["params"]);
       return;
     }
     const id = msg["id"];
     if (typeof id !== "number") return;
     if (method === "session/request_permission") {
-      this.replyPermission(id, msg["params"]);
+      // 能选就选第一个选项，否则明确取消（不静默卡住对端）
+      this.answer(id, { result: permissionOutcome(firstOptionId(msg["params"])) });
       return;
     }
-    this.replyError(id);
+    this.answer(id, { error: unsupportedMethodError() });
   }
 
-  /** 通知类消息：只累积 params，不回复。 */
-  private recordUpdate(params: unknown): void {
-    if (params !== null && typeof params === "object") this.updates.push(params as Record<string, unknown>);
-  }
-
-  /** 未实现的方法：按 JSON-RPC 约定回 -32601，而不是让对端一直等。 */
-  private replyError(id: number): void {
-    this.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32601, message: "not supported by probe" } }) + "\n");
-  }
-
-  private reply(id: number, result: unknown): void {
-    this.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\n");
+  /** 回一条 JSON-RPC 应答（成功带 result，失败带 error）。 */
+  private answer(id: number, payload: { readonly result: unknown } | { readonly error: JsonRpcError }): void {
+    writeMessage(this.stdin, { id, ...payload });
   }
 
   request(method: string, params: unknown, timeoutMs: number): Promise<unknown> {
@@ -382,7 +362,7 @@ class AcpClient {
     return new Promise((res, rej) => {
       const timer = setTimeout(() => { this.pending.delete(id); rej(new Error(`timeout ${method}`)); }, timeoutMs);
       this.pending.set(id, { resolve: res, reject: rej, timer });
-      this.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      writeMessage(this.stdin, { id, method, params });
     });
   }
 
@@ -418,11 +398,6 @@ class AcpClient {
   }
 
   /** 空应答的错误串：带上 stopReason 与 stderr 尾巴，否则排障时无从下手。 */
-  private emptyTextError(stop: unknown): string {
-    const stderr = clip(this.stderrTail.join("").replace(/\s+/g, " "), 200);
-    return `empty agent text (stopReason=${String(stop)}); stderr=${stderr}`;
-  }
-
   async promptOnce(p: PromptSpec, timeoutMs: number): Promise<ProbeResult> {
     const t0 = Date.now();
     try {
@@ -455,21 +430,9 @@ class AcpClient {
       timeoutMs,
     );
     const text = textOf(this.updates.slice(mark));
-    return { ok: true, result: this.resultOf(p, text, stopReasonOf(r), t0) };
+    return { ok: true, result: resultOf(this.t.name, p, text, stopReasonOf(r), t0, this.stderrTail) };
   }
 
-  /** 组装结果：空应答附 stopReason 与 stderr 尾巴（否则排障无从下手）。 */
-  private resultOf(p: PromptSpec, text: string, stop: unknown, t0: number): ProbeResult {
-    return {
-      target: this.t.name,
-      prompt: p.id,
-      ok: text.length > 0,
-      ms: Date.now() - t0,
-      text: clip(text, 400),
-      ...optional("pass", judge(p, text)),
-      ...(text.length > 0 ? {} : { error: this.emptyTextError(stop) }),
-    };
-  }
 
 
   close(): void { this.child.kill("SIGKILL"); }
@@ -486,6 +449,72 @@ function failureOf(target: string, prompt: string, t0: number, error: string): P
 /** 响应里的 stopReason；非对象时为 undefined。 */
 function stopReasonOf(r: unknown): unknown {
   return r !== null && typeof r === "object" ? (r as Record<string, unknown>)["stopReason"] : undefined;
+}
+
+/**
+ * 空应答的错误串：带上 stopReason 与 stderr 尾巴，否则排障时无从下手。
+ *
+ * @param stderrTail 子进程 stderr 的累积行（由调用方持有）
+ */
+function emptyTextError(stop: unknown, stderrTail: readonly string[]): string {
+  const stderr = clip(stderrTail.join("").replace(/\s+/g, " "), 200);
+  return `empty agent text (stopReason=${String(stop)}); stderr=${stderr}`;
+}
+
+/** 累积 `session/update` 的通知参数（不回复）。 */
+function recordUpdate(updates: Record<string, unknown>[], params: unknown): void {
+  if (params !== null && typeof params === "object") updates.push(params as Record<string, unknown>);
+}
+
+/** 组装一次提问的结果；空应答附 stopReason 与 stderr 尾巴（否则排障无从下手）。 */
+function resultOf(
+  target: string,
+  p: PromptSpec,
+  text: string,
+  stop: unknown,
+  t0: number,
+  stderrTail: readonly string[],
+): ProbeResult {
+  return {
+    target,
+    prompt: p.id,
+    ok: text.length > 0,
+    ms: Date.now() - t0,
+    text: clip(text, 400),
+    ...optional("pass", judge(p, text)),
+    ...(text.length > 0 ? {} : { error: emptyTextError(stop, stderrTail) }),
+  };
+}
+
+/** 写一条 JSON-RPC 消息到子进程的 stdin（自动补 `jsonrpc` 字段与换行）。 */
+function writeMessage(stdin: { write(s: string): unknown }, payload: Record<string, unknown>): void {
+  stdin.write(JSON.stringify({ jsonrpc: "2.0", ...payload }) + "\n");
+}
+
+/** JSON-RPC 错误对象。 */
+interface JsonRpcError {
+  readonly code: number;
+  readonly message: string;
+}
+
+/** 未实现的方法：按 JSON-RPC 约定回 -32601，而不是让对端一直等。 */
+function unsupportedMethodError(): JsonRpcError {
+  return { code: -32601, message: "not supported by probe" };
+}
+
+/** 权限应答：能选就选第一个，否则明确取消（不静默卡住）。 */
+function permissionOutcome(optionId: string | undefined): Record<string, unknown> {
+  return optionId === undefined
+    ? { outcome: { outcome: "cancelled" } }
+    : { outcome: { outcome: "selected", optionId } };
+}
+
+/** `request_permission` 参数里的第一个可选项 id；没有则 undefined。 */
+function firstOptionId(params: unknown): string | undefined {
+  if (params === null || typeof params !== "object") return undefined;
+  const options = (params as Record<string, unknown>)["options"];
+  if (!Array.isArray(options)) return undefined;
+  return options.map(optionIdOf).find((id) => id !== undefined);
 }
 
 /** 选项的 `optionId`；不是字符串时为 undefined。 */

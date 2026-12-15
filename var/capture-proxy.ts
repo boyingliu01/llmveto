@@ -187,3 +187,45 @@ function onUpstreamError(res: ServerResponse, err: unknown): void {
     console.error("[capture] 错误响应写出失败（客户端已断）:", writeErr);
   }
 }
+
+/** 一条录制记录（字段与原实现一致：切分脚本按这些键读）。 */
+function recordOf(
+  req: IncomingMessage,
+  reqBody: Buffer,
+  upRes: IncomingMessage,
+  respBody: Buffer,
+  truncated: boolean,
+): Record<string, unknown> {
+  const record: Record<string, unknown> = {
+    capture_seq: ++seq,
+    ts: new Date().toISOString(),
+    method: req.method,
+    path: req.url,
+    request_headers: filterHeaders(req.headers),
+    request_body: reqBody.toString("utf8"),
+    response_status: upRes.statusCode ?? 0,
+    content_type: upRes.headers["content-type"] ?? null,
+    response_body: respBody.toString("utf8"),
+  };
+  if (truncated) record.truncated = true;
+  return record;
+}
+
+/** 落盘并打印一行摘要。落盘失败只告警——录制工具不该影响被录的流量。 */
+function writeRecord(record: Record<string, unknown>): void {
+  try {
+    appendFileSync(OUT, JSON.stringify(record) + "\n", "utf8");
+  } catch (err) {
+    console.error("[capture] 落盘失败（不影响转发）:", err);
+  }
+  console.log(summaryOf(record));
+}
+
+/** 控制台摘要（只给人工扫一眼用，不参与切分）。 */
+function summaryOf(record: Record<string, unknown>): string {
+  const mark = record.truncated === true ? " [TRUNCATED]" : "";
+  return (
+    `[capture #${String(record.capture_seq)}] ${String(record.ts)} ` +
+    `${String(record.method)} ${String(record.path)} -> ${String(record.response_status)}${mark}`
+  );
+}

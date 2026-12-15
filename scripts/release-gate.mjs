@@ -386,17 +386,31 @@ function packStep(ctx) {
  * 收尾时按版本装回去；本来没有就照旧删干净。这样 CI 与工作站两种语义各自正确，
  * 且不需要可信标记文件（标记会被上一次失败的运行污染）。
  */
+/**
+ * `npm ls -g` 的结果。
+ *
+ * spawnSync 不抛异常（失败信息在返回值里），但 `shell: IS_WIN` 下偶尔会抛
+ * ENOENT——那种情况按"拿不到输出"返回，由调用方归为 unknown。
+ */
+function npmListGlobal() {
+  try {
+    return spawnSync("npm", ["ls", "-g", "--depth=0", "--json", "llmveto"], {
+      encoding: "utf8",
+      cwd: ROOT,
+      timeout: 60_000,
+      windowsHide: true,
+      shell: IS_WIN,
+    });
+  } catch (err) {
+    return { stdout: "", stderr: err instanceof Error ? err.message : String(err), status: null };
+  }
+}
+
 function captureGlobalInstall() {
   // 用 `npm` 命令而非拼 npm-cli.js 路径：本机 node 装在 /usr/bin，npm 的
   // cli 实际在 /usr/lib/node_modules/npm/bin（/usr/bin/npm 是符号链接），
   // 因此 `dirname(process.execPath) + node_modules/npm` 这类推导会指向不存在的路径。
-  const r = spawnSync("npm", ["ls", "-g", "--depth=0", "--json", "llmveto"], {
-    encoding: "utf8",
-    cwd: ROOT,
-    timeout: 60_000,
-    windowsHide: true,
-    shell: IS_WIN,
-  });
+  const r = npmListGlobal();
   // npm ls 在"包不存在"时返回非 0，这是正常状态而非失败：按"原本没有"处理。
   // 只有拿不到任何 JSON 时才当作未知——未知不能当作"没有"，否则又会误删。
   const raw = String(r.stdout ?? "").trim();

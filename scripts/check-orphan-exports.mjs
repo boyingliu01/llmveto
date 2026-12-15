@@ -44,10 +44,24 @@ const ORPHAN_ALLOW = new Map([
 function walk(dir, out = []) {
   for (const name of readdirOrEmpty(dir)) {
     const full = join(dir, name);
-    if (statSync(full).isDirectory()) walk(full, out);
+    if (isDirectory(full)) walk(full, out);
     else if (isTs(full)) out.push(full);
   }
   return out;
+}
+
+/**
+ * 该路径是否是目录。
+ *
+ * 读不到（遍历中途被删、权限不足）按"不是目录"处理：这时它是文件还是目录已无从判断，
+ * 而把它当文件放进结果会让后续读源码失败。宁可漏一个刚被删的文件。
+ */
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** 读目录；读不到（权限/不存在）当作空目录——遍历不该因此中断。 */

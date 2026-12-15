@@ -84,21 +84,21 @@ export interface MarkdownTable {
  * 断言（数量维）拦，三条互不冗余、共同残余见各自 `it` 内注释。
  */
 /** 去掉首尾的表格竖线；末尾若是转义竖线（`\|`）则保留。 */
-export function stripOuterPipes(trimmed: string): string {
+function stripOuterPipes(trimmed: string): string {
   return trimTrailingPipe(startsWithPipeRemoved(trimmed));
 }
 
-export function startsWithPipeRemoved(s: string): string {
+function startsWithPipeRemoved(s: string): string {
   return s.startsWith("|") ? s.slice(1) : s;
 }
 
 /** 去掉末尾竖线；末尾是转义竖线（`\|`）时保留——那是单元格内容，不是表格边界。 */
-export function trimTrailingPipe(s: string): string {
+function trimTrailingPipe(s: string): string {
   if (!s.endsWith("|") || s.endsWith("\\|")) return s;
   return s.slice(0, -1);
 }
-export type Fence = { readonly ch: string; readonly len: number } | null;
-export type FenceStep = { readonly kind: "consumed"; readonly fence: Fence } | { readonly kind: "code" };
+type Fence = { readonly ch: string; readonly len: number } | null;
+type FenceStep = { readonly kind: "consumed"; readonly fence: Fence } | { readonly kind: "code" };
 
 /**
  * 围栏状态机的一次推进。
@@ -106,27 +106,27 @@ export type FenceStep = { readonly kind: "consumed"; readonly fence: Fence } | {
  * `consumed` 表示这一行属于围栏（开启/闭合/围栏内内容），调用方跳过它；
  * `code` 表示这是普通 Markdown 正文，应照常检查。
  */
-export function advanceFence(fence: Fence, line: string): FenceStep {
+function advanceFence(fence: Fence, line: string): FenceStep {
   if (fence === null) return openOrCode(fenceMarker(line, "open"));
   return { kind: "consumed", fence: closeIfMatched(fence, line) };
 }
 
 /** 闭合成功返回 null（离开围栏），否则保持原围栏。 */
-export function closeIfMatched(fence: NonNullable<Fence>, line: string): Fence {
+function closeIfMatched(fence: NonNullable<Fence>, line: string): Fence {
   return closesFence(fence, fenceMarker(line, "close")) ? null : fence;
 }
 
 /** 不在围栏内时：看到标记就开启，否则是普通正文。 */
-export function openOrCode(marker: string | null): FenceStep {
+function openOrCode(marker: string | null): FenceStep {
   if (marker === null) return { kind: "code" };
   return { kind: "consumed", fence: fenceOf(marker) };
 }
 
-export function fenceOf(marker: string): NonNullable<Fence> {
+function fenceOf(marker: string): NonNullable<Fence> {
   return { ch: marker[0] ?? "`", len: marker.length };
 }
 /** 闭合围栏要求同字符且长度不短于开启标记（GFM 规则）。 */
-export function closesFence(fence: Fence, marker: string | null): boolean {
+function closesFence(fence: Fence, marker: string | null): boolean {
   if (fence === null || marker === null) return false;
   return marker[0] === fence.ch && marker.length >= fence.len;
 }
@@ -178,18 +178,18 @@ function mayClose(raw: string, role: "open" | "close", marker: string): string |
 }
 
 /** 缩进合规且以 3+ 个反引号/波浪号开头时取出 marker。 */
-export function parseMarker(raw: string): string | null {
+function parseMarker(raw: string): string | null {
   if (!hasFenceIndent(raw)) return null;
   const m = /^(`{3,}|~{3,})/.exec(raw.trim());
   return m === null ? null : m[0];
 }/** 缩进 >3 空格（tab 记 4）的行是缩进代码内容，不开启也不闭合围栏。 */
-export function hasFenceIndent(raw: string): boolean {
+function hasFenceIndent(raw: string): boolean {
   const lead = /^[ \t]*/.exec(raw)?.[0] ?? "";
   return lead.replace(/\t/g, "    ").length <= 3;
 }
 
 /** 整行必须全为同一字符（带 info string 或混合字符都不算闭合行）。 */
-export function isUniform(trimmed: string): boolean {
+function isUniform(trimmed: string): boolean {
   return new Set(trimmed).size === 1;
 }
 /**
@@ -278,7 +278,7 @@ export function idColumn(md: string): Set<string> {
 function collectFromTables(tables: readonly MarkdownTable[], out: Set<string>): void {
   for (const t of tables) collectIdsFromRows(t.rows, out);
 }/** 收集一张表里所有行首格声明的 ID。 */
-export function collectIdsFromRows(rows: readonly (readonly string[])[], out: Set<string>): void {
+function collectIdsFromRows(rows: readonly (readonly string[])[], out: Set<string>): void {
   for (const row of rows) collectIds(cellOrEmpty(row), out);
 }
 
@@ -287,12 +287,12 @@ function cellOrEmpty(row: readonly string[]): string {
   const cell = row[0];
   return cell === undefined ? "" : cell;
 }/** 首列可能写 `1/2/3` 形式的多 id，逐个清洗后收进集合。 */
-export function collectIds(cell: string, out: Set<string>): void {
+function collectIds(cell: string, out: Set<string>): void {
   const parts = cell.split("/").map(cleanIdToken);
   for (const q of parts) if (ID_TOKEN.test(q)) out.add(q);
 }
 /** 去掉反引号与空白，得到裸 id。 */
-export function cleanIdToken(part: string): string {
+function cleanIdToken(part: string): string {
   return part.replace(/`/g, "").trim();
 }
 

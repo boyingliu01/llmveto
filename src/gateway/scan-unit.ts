@@ -460,7 +460,9 @@ function markProjectedInstructionSpans(
   if (at < 0) return;
   // 区间从末条 user 起，但**同时**把 system / 配置面算作当前请求：它们不是"历史"，
   // 而是本次调用要发给上游的一部分。只圈 user 会让 `system` 里的凭据直接出境。
-  meta.instruction_spans = [spanFrom({ start: at, end: projectedText.length }, configFaceSpans(parsed, projectedText))];
+  // spanFrom 已返回数组——不要再包一层，否则是 [[{...}]]，isSpan 会把内层数组当对象过滤掉，
+  // 结果是"有 spans 但过滤后为空 → 退回全文判定"，位置分级静默失效（2026-12-15 实测）。
+  meta.instruction_spans = spanFrom({ start: at, end: projectedText.length }, configFaceSpans(parsed, projectedText));
 }
 
 /** 配置面（system / instructions）在投影文本里的区间；找不到则为空。 */

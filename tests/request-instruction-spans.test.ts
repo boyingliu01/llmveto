@@ -69,3 +69,44 @@ describe("请求侧：当前指令 vs 历史", () => {
     expect(spans.some((s) => idx >= s.start && idx < s.end)).toBe(true);
   });
 });
+
+describe("协议投影路径：spans 必须是扁平的区间数组", () => {
+  // 2026-12-15 实测缺陷：投影路径曾写成 `meta.instruction_spans = [spanFrom(...)]`，
+  // spanFrom 本身已返回数组，于是得到 `[[{...}]]`。isSpan 把内层数组当对象（没有 start/end）
+  // 过滤掉，spans 变空 → instructionSpansOf 返回 undefined → 退回全文判定。
+  // **表现是位置分级静默失效**：不报错、不告警，只是每一轮都照旧全文阻断。
+  //
+  // 扁平化路径没有这个问题（它直接写 `[spanInText(...)]`），所以只测扁平路径的用例
+  // 发现不了它 —— 这也说明"两条路径产生同一种数据形状"必须分别断言。
+
+  function projectedUnit(messages: readonly { role: string; content: string }[]) {
+    const body = JSON.stringify({ model: "m", messages });
+    return buildRequestScanUnit(body, JSON.parse(body), {}, "non-stream", { format: "chat" });
+  }
+
+  it("投影路径的每个元素都是 {start,end} 对象，不是嵌套数组", () => {
+    const u = projectedUnit([
+      { role: "user", content: "历史消息" },
+      { role: "assistant", content: "好的。" },
+      { role: "user", content: "当前指令" },
+    ]);
+    const spans = u.meta.instruction_spans as unknown[];
+    expect(Array.isArray(spans)).toBe(true);
+    for (const s of spans) {
+      expect(Array.isArray(s), "元素不应是数组（嵌套会让 isSpan 过滤掉它）").toBe(false);
+      expect(typeof (s as { start: unknown }).start).toBe("number");
+      expect(typeof (s as { end: unknown }).end).toBe("number");
+    }
+  });
+
+  it("投影路径的 spans 在末条 user 处开始", () => {
+    const u = projectedUnit([
+      { role: "user", content: "历史消息" },
+      { role: "assistant", content: "好的。" },
+      { role: "user", content: "当前指令" },
+    ]);
+    const spans = u.meta.instruction_spans as { start: number; end: number }[];
+    const at = u.text.indexOf("当前指令");
+    expect(spans.some((s) => at >= s.start && at < s.end)).toBe(true);
+  });
+});

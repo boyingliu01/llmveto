@@ -4,6 +4,33 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.30] - 2026-12-15
+
+### Fixed
+
+**The projection path wrote `instruction_spans` double-nested, so the spans were silently discarded.**
+
+`markProjectedInstructionSpans` assigned `meta.instruction_spans = [spanFrom(...)]`, but `spanFrom`
+already returns an array — the result was `[[{start, end}]]`. `instructionSpansOf` filters elements
+through `isSpan`, which rejects the inner array (no `start`/`end` properties), so the span list came
+back empty, `instructionSpansOf` returned `undefined`, and policy fell back to whole-body grading.
+
+**Nothing reported an error.** No warning, no failed test, no degraded field. The only symptom was
+that 0.17.28 and 0.17.29 both still blocked the request they claimed to fix.
+
+Found by instrumenting the running gateway rather than by reading code: a trace showed
+`SCAN-DONE spans=[[{"start":27,"end":35}]]` — the extra bracket is the whole bug. Getting that trace
+took three attempts because the first diagnostics used `require("fs")` inside an ESM module, and the
+surrounding `try/catch` swallowed the `ReferenceError` — a diagnostic that silently does nothing looks
+exactly like a code path that never runs.
+
+The flatten path writes `[spanInText(...)]` directly and never had this problem, which is why only
+testing that path missed it. There is now a test asserting the **shape** of the spans on the
+projection path — that each element is `{start, end}` and not an array — because two paths producing
+the same kind of value have to be asserted separately.
+
+1473 tests pass.
+
 ## [0.17.29] - 2026-12-15
 
 ### Fixed

@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.35] - 2026-12-15
+
+### Changed
+
+**The `.bashrc` proxy exemption now explains how to undo it**, which was the one thing missing.
+
+The block grew from a four-line note to a full header covering the four questions someone will
+actually have later: why it exists (with the measured 000-vs-403 distinction), how to tell whether
+the symptom is this or genuinely GitHub (two `curl` commands, plus the note that 403 without a token
+is the *normal* response and not throttling), what to delete to revert it, and why the three shell
+shapes behave differently.
+
+The rollback instruction was wrong when first written — it said "delete the four lines" for a
+three-line block. Corrected and verified by actually removing those three lines from a copy:
+zero remaining references to the helper variable, valid syntax, and `NO_PROXY` no longer mentions
+GitHub.
+
 ## [0.17.34] - 2026-12-15
 
 ### Changed

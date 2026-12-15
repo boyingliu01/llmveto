@@ -1,5 +1,5 @@
 import type { Action, CheckerResult } from "../shared/types.ts";
-import { mapBySpec, mapBySpecWithRules } from "./mapping.ts";
+import { type Span, mapBySpec, mapBySpecWithRules } from "./mapping.ts";
 import type { Finding } from "../shared/vocab.ts";
 import { BLOCKING_RULE_IDS } from "../checkers/dangerous-command-scan.ts";
 import { BLOCKING_RULE_IDS as CANARY_BLOCKING_RULE_IDS } from "../checkers/canary-return-scan.ts";
@@ -56,10 +56,22 @@ const BLOCKING_RULES_BY_CHECKER: ReadonlyMap<string, ReadonlySet<string>> = Obje
  * 单个 checker 结果 → action。规则级分级只对声明该能力的 checker 生效；其余 checker 的
  * evidence 不参与判定，映射逐字不变。
  */
-function actionFor({ checkerId, safetyClass, result }: PolicyInput, acceptedRules: ReadonlySet<string>): Action {
+function actionFor(
+  { checkerId, safetyClass, result }: PolicyInput,
+  acceptedRules: ReadonlySet<string>,
+  instructionSpans?: readonly Span[],
+): Action {
   const blockingRules = BLOCKING_RULES_BY_CHECKER.get(checkerId);
-  if (blockingRules === undefined) return mapBySpec({ id: checkerId, safetyClass }, result.verdict);
-  const mapped = mapBySpecWithRules({ id: checkerId, safetyClass }, result.verdict, result.evidence, blockingRules);
+  if (blockingRules === undefined) {
+    return mapBySpec({ id: checkerId, safetyClass }, result.verdict, result.evidence, instructionSpans);
+  }
+  const mapped = mapBySpecWithRules(
+    { id: checkerId, safetyClass },
+    result.verdict,
+    result.evidence,
+    blockingRules,
+    instructionSpans,
+  );
   return applyRiskAcceptance(mapped, result.evidence, acceptedRules);
 }
 
@@ -96,6 +108,13 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 /** `decide` 的选项：目前只有"用户已接受的风险"。 */
 export interface DecideOptions {
   readonly acceptedRules?: readonly string[];
+  /**
+   * "当前指令"在扫描文本里的区间（请求侧由 buildRequestScanUnit 标出）。
+   *
+   * 只影响**能否升级为 block**：落在区间外的命中照常产出 finding 与 evidence，
+   * 只是不阻断。缺省时保持原行为（全文可阻断）。
+   */
+  readonly instructionSpans?: readonly Span[];
 }
 
 /** D-11：观测类 checker 的 scanner_error 等于本交互观测面降级（safetyClass 走 fail-closed block，不在此列）。 */
@@ -109,7 +128,7 @@ export function decide(inputs: readonly PolicyInput[], opts?: DecideOptions): Po
   const accepted = acceptedSetOf(opts);
   const reasons: { checker: string; verdict: CheckerResult["verdict"]; action: Action }[] = [];
   for (const input of inputs) {
-    const action = actionFor(input, accepted);
+    const action = actionFor(input, accepted, opts?.instructionSpans);
     reasons.push({ checker: input.checkerId, verdict: input.result.verdict, action });
     if (SEVERITY[action] > SEVERITY[worst]) worst = action;
     degraded = degraded || isObservationalError(input);

@@ -4,7 +4,10 @@ import { handleStreaming } from "./stream-delivery.ts";
 import { HTTP_STATUS } from "../shared/http-status.ts";
 import { G1_PER_CHUNK, g3BudgetForBodyBytes, runStreamWithBudget, runWithBudget } from "./budget.ts";
 import { initialWindow, isWindowStore, recombineWindow, type WindowStore } from "./window-store.ts";
-import { buildRequestScanUnit, buildResponseScanUnit, declaredToolsMeta } from "./scan-unit.ts";
+import {
+  buildRequestScanUnit, buildResponseScanUnit, declaredToolsMeta,
+} from "./scan-unit.ts";
+import { judgeRequest } from "./request-verdict.ts";
 import { tryParseJson } from "./sse-tee.ts";
 import type { WireFormat } from "./protocols/types.ts";
 import { protocolFor } from "./protocols/table.ts";
@@ -886,15 +889,13 @@ export async function handleChatCompletions(
   if (judge.blockReason !== undefined) return blockedBeforeForward([], false, req.body, judge.blockReason);
   const degradedReason = judge.degradedReason;
   const reqScan = core.scanRequest(req.body, req.headers, transport, cmdDedup, shapeFormat(judge.shape), reqParsed);
-  // SL-01/D-12：请求体 tools 声明面（declared_tools/declared_required）提取自请求扫描
-  // 单元 meta，下传给响应侧全部扫描单元（非流式 / 流式逐帧 / 归并单元）。
-  const declaredMeta = declaredToolsMeta(reqScan.scanUnit.meta);
-  const reqDecision = decide(reqScan.inputs, { acceptedRules: core.acceptedRules() });
-  const reqFindings = flattenFindings(reqScan.inputs);
-
-  if (reqDecision.action === "block") {
-    return blockedBeforeForward(reqFindings, reqDecision.degraded, req.body);
-  }
+  const reqVerdict = judgeRequest(reqScan.inputs, reqScan.scanUnit.meta, req.body, {
+    acceptedRules: () => core.acceptedRules(),
+    flatten: flattenFindings,
+    declaredMeta: declaredToolsMeta,
+    blockWith: (f, degraded, body) => blockedBeforeForward(f, degraded, body),
+  });
+  if (reqVerdict.outcome !== null) return reqVerdict.outcome;
   // canary 注入编排（D-04）：先于 fetch，注入后体作为转发体；请求侧扫描仍以客户端原体为准。
   const canaryStep = orchestrateCanary(core, { ...req, ...(judge.shape.format === null ? {} : { wireFormat: judge.shape.format }) });
   // 转发到 upstream（体 = 注入编排产出：受管路径为注入后体，其余为原体）
@@ -905,11 +906,11 @@ export async function handleChatCompletions(
     stream,
     requestedModel: requestedModelOf(reqScan.scanUnit),
     // canary meta 随声明面并入全部响应侧扫描单元（SL-08 return-scan 判定面）；判定域外保持 declaredMeta 原样。
-    responseMeta: responseMetaFor(canaryStep.meta, declaredMeta),
+    responseMeta: responseMetaFor(canaryStep.meta, reqVerdict.declaredMeta),
     requestInputs: reqScan.inputs,
     cmdDedup,
-    degraded: reqDecision.degraded,
-    reqFindings,
+    degraded: reqVerdict.degraded,
+    reqFindings: reqVerdict.reqFindings,
     forwardedBody: canaryStep.forwardedBody,
     canaryMeta: canaryStep.meta,
     gwReasons: gatewayReasonsOf(canaryStep.gatewayReason, degradedReason),

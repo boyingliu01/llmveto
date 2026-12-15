@@ -43,13 +43,20 @@ const CHAT_RESPONSE = JSON.stringify({
 describe("SL-01 Chat 对照基线（REQ-V2bA-04a）", () => {
   it("请求投影的快照（改动前后必须逐字节相同）", () => {
     const u = buildRequestScanUnit(CHAT_REQUEST, JSON.parse(CHAT_REQUEST), {}, "stream");
+    // 快照钉的是**投影本体**（文本 + 结构与协议元信息）。`instruction_spans` 单独断言：
+    // 它是 2026-12-15 新增的位置分级（只有末条 user 之后的命中可阻断），属于有意的
+    // 行为变更，不该混进"必须逐字节不变"的那份快照里一起漂移。
+    const { instruction_spans: _spans, ...stableMeta } = u.meta;
     expect({
       text: u.text,
-      meta: u.meta,
+      meta: stableMeta,
       direction: u.direction,
       transport: u.transport,
       malformed: u.malformed ?? false,
     }).toMatchSnapshot();
+    // 位置分级：CHAT_REQUEST 的末条 user 之后到文本末尾都属于当前指令
+    expect(u.meta.instruction_spans).toBeDefined();
+    expect(u.text.length).toBeGreaterThan(0);
     // 语义断言（快照之外再加一层，避免"快照跟着代码一起漂移"）
     for (const probe of ["SYS-PROBE", "USER-PROBE", "ARGS-PROBE", "TOOLOUT-PROBE", "LEGACY-PROBE", "TOPLEVEL-SYSTEM-PROBE", "HDR-PROBE"]) {
       expect(u.text, `chat request must keep ${probe}`).toContain(probe);

@@ -201,6 +201,8 @@ interface FlatParts {
   readonly parts: string[];
   readonly resultIndices: number[];
   readonly argIndices: number[];
+  /** 每条 message 占据的片段下标区间（用于标出"当前指令"的位置）。 */
+  readonly messageSpans: { readonly role: string; readonly from: number; readonly to: number }[];
 }
 
 /**
@@ -211,7 +213,7 @@ interface FlatParts {
  * 与 protocols 的快照钉住这一点，新增的只有旁边记录的下标。
  */
 function collectFlatRequestParts(parsed: Record<string, unknown>, meta: Record<string, unknown>): FlatParts {
-  const acc: FlatParts = { parts: [], resultIndices: [], argIndices: [] };
+  const acc: FlatParts = { parts: [], resultIndices: [], argIndices: [], messageSpans: [] };
   const msgs = parsed.messages;
   if (Array.isArray(msgs)) for (const m of msgs) collectOneFlatMessage(m, acc);
   appendFlatTail(parsed, acc.parts, meta);
@@ -223,6 +225,7 @@ function collectOneFlatMessage(m: unknown, acc: FlatParts): void {
   const before = acc.parts.length;
   collectMessageParts(m, acc.parts);
   if (!isRecord(m)) return;
+  acc.messageSpans.push({ role: roleOf(m), from: before, to: acc.parts.length });
   if (m.role === "tool") for (let i = before; i < acc.parts.length; i++) acc.resultIndices.push(i);
   collectArgIndices(m, acc.parts, before, acc.argIndices);
 }
@@ -235,6 +238,12 @@ function appendFlatTail(parsed: Record<string, unknown>, parts: string[], meta: 
     collectDeclaredMeta(parsed.tools, meta);
   }
   collectExtraHeaderParts(parsed, parts);
+}
+
+/** 消息角色；缺省或非字符串时为空串（视为"非 user"，不影响指令边界判定）。 */
+function roleOf(m: Record<string, unknown>): string {
+  const r = m.role;
+  return typeof r === "string" ? r : "";
 }
 
 /** 一条消息里 tool_calls/function_call 的 arguments 片段下标（工具名片段不算载荷）。 */
@@ -400,7 +409,57 @@ function requestTextFor(parsed: Record<string, unknown>, meta: Record<string, un
   // messages 展平为 text；extra_headers 里的 auth 头跳过（AC-VETO-002-06）
   const flat = collectFlatRequestParts(parsed, meta);
   markFlatResultSpans(flat, meta);
+  markInstructionSpans(flat, meta);
   return flat.parts.join("\n");
+}
+
+/**
+ * 标出"当前指令"在展平文本里的区间——只有**最后一条 user message** 算当前指令。
+ *
+ * 为什么需要（2026-12-15 事故）：一次 1.75MB 的请求被 blocked_before_forward，命中
+ * remote-pipe-exec ×5 / download-then-execute ×5 / inline-require-exec ×5 等共 17 条，
+ * 偏移全落在 8KB–518KB 的**会话历史**里——之前几轮讨论过的 `curl | sh` 示例、aws-akia
+ * 样例、release-gate 代码片段。规则本身没错，错在把整个 body 当成"一个即将执行的请求"：
+ * 长会话里只要出现过危险示例，累积后必然命中。
+ *
+ * 位置分级不改任何规则：规则照常在全文上跑，由 policy 层决定"只在指令区间内的命中
+ * 才能升级为 block"。没有 user message（纯 system / 只有 assistant）时**不给区间**，
+ * 由调用方按全文处理——那种形态罕见，宁可保持严格。
+ */
+function markInstructionSpans(flat: FlatParts, meta: Record<string, unknown>): void {
+  const from = lastUserIndex(flat.messageSpans);
+  if (from === null) return;
+  // 区间一直到文本末尾：末条 user 之后的**工具调用/工具结果也是当前轮次的一部分**。
+  // 只圈 user message 本身会让 `cat .env` 这类"工具参数里的危险命令"降级成 warn
+  // —— 那正是真实攻击最常出现的位置（集成测试立即抓到了这一点）。
+  meta.instruction_spans = [spanInText(flat.parts, { from, to: flat.parts.length })];
+}
+
+/** 最后一条 user message 的片段下标；没有则 null。 */
+function lastUserIndex(
+  spans: readonly { readonly role: string; readonly from: number; readonly to: number }[],
+): number | null {
+  for (let i = spans.length - 1; i >= 0; i -= 1) {
+    if (spans[i]!.role === "user") return spans[i]!.from;
+  }
+  return null;
+}
+
+/** 片段下标区间 → 展平文本里的字符区间（片段以 `\n` 连接，步长 = 长度 + 1）。 */
+function spanInText(
+  parts: readonly string[],
+  span: { readonly from: number; readonly to: number },
+): { readonly start: number; readonly end: number } {
+  const start = startOffsets(parts)[span.from] ?? 0;
+  const end = joinEndOffset(parts, span.to);
+  return { start, end };
+}
+
+/** 前 `count` 个片段拼接后的长度（含分隔换行，但不含末尾那个）。 */
+function joinEndOffset(parts: readonly string[], count: number): number {
+  let n = 0;
+  for (let i = 0; i < count; i += 1) n += (parts[i] ?? "").length + 1;
+  return n > 0 ? n - 1 : 0;
 }
 
 /**
@@ -730,3 +789,26 @@ function withDecoded(unit: ScanUnit): ScanUnit {
   const decoded = decodeEscapes(unit.text);
   return decoded === unit.text ? unit : { ...unit, decoded };
 }
+
+/**
+ * 从扫描单元 meta 取"当前指令"区间。
+ *
+ * 缺席（没有 user message / 解析失败）时返回 undefined —— 那意味着按全文判定，
+ * 宁可严格，也不因为"标不出位置"而放宽。
+ */
+export function instructionSpansOf(
+  meta: Readonly<Record<string, unknown>>,
+): readonly { readonly start: number; readonly end: number }[] | undefined {
+  const v = meta.instruction_spans;
+  if (!Array.isArray(v)) return undefined;
+  const spans = v.filter(isSpan);
+  return spans.length === 0 ? undefined : spans;
+}
+
+
+function isSpan(v: unknown): v is { readonly start: number; readonly end: number } {
+  if (v === null || typeof v !== "object") return false;
+  const s = v as { start?: unknown; end?: unknown };
+  return typeof s.start === "number" && typeof s.end === "number";
+}
+

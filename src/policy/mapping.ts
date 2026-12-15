@@ -57,13 +57,38 @@ export function mapVerdictToAction(checkerId: string, verdict: Verdict): Action 
 export function mapBySpecWithRules(
   spec: Pick<CheckerSpec, "id" | "safetyClass">,
   verdict: Verdict,
-  evidence: readonly { readonly rule_id?: string }[],
+  evidence: readonly Hit[],
   blockingRuleIds: ReadonlySet<string>,
+  instructionSpans?: readonly Span[],
 ): Action {
-  const base = mapBySpec(spec, verdict);
+  const base = mapBySpec(spec, verdict, evidence, instructionSpans);
   if (verdict !== "finding" || base === "block") return base;
-  const hasBlockingHit = evidence.some((e) => e.rule_id !== undefined && blockingRuleIds.has(e.rule_id));
+  const hasBlockingHit = evidence.some((e) => isBlockingHit(e, blockingRuleIds, instructionSpans));
   return hasBlockingHit ? "block" : base;
+}
+
+/** 参与规则分级的最小子集。 */
+export type Hit = { readonly rule_id?: string; readonly offsets?: readonly number[] };
+
+/** 文本区间 `[start, end)`。 */
+export interface Span {
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * 这条命中是否足以升级为 block。
+ *
+ * 规则在**全文**上跑（历史里的危险示例照样会被检出、照样进 evidence），但只有落在
+ * "当前指令"区间内的命中才升 block —— 否则长会话里只要出现过 `curl | sh` 示例，
+ * 每一轮后续请求都会被拦（2026-12-15 事故：1.75MB 请求命中 17 条，偏移全在会话历史里）。
+ *
+ * 给了区间但命中**没有 offsets** 时按"不能证明在指令内"处理，仍阻断 —— 未知位置
+ * 不该变成放行理由。
+ */
+function isBlockingHit(hit: Hit, blockingRuleIds: ReadonlySet<string>, spans?: readonly Span[]): boolean {
+  if (hit.rule_id === undefined || !blockingRuleIds.has(hit.rule_id)) return false;
+  return locatedInInstruction(hit, spans);
 }
 
 /**
@@ -71,10 +96,79 @@ export function mapBySpecWithRules(
  * 若未登记但 spec 声明 safetyClass=true 者 → finding=block, error=block。
  * safetyClass=false 者 → finding=warn, error=warn。
  */
-export function mapBySpec(spec: Pick<CheckerSpec, "id" | "safetyClass">, verdict: Verdict): Action {
-  if (V1_MAPPING[spec.id]) return mapVerdictToAction(spec.id, verdict);
+export function mapBySpec(
+  spec: Pick<CheckerSpec, "id" | "safetyClass">,
+  verdict: Verdict,
+  evidence?: readonly Hit[],
+  instructionSpans?: readonly Span[],
+): Action {
+  if (V1_MAPPING[spec.id]) return v1Action(spec.id, verdict, evidence, instructionSpans);
   if (verdict === "clean") return "allow";
-  return spec.safetyClass ? "block" : "warn";
+  return safetyClassAction(spec.safetyClass, evidence, instructionSpans);
+}
+
+/** safetyClass 决定 base，再叠加位置分级。 */
+function safetyClassAction(
+  safetyClass: boolean | undefined,
+  evidence: readonly Hit[] | undefined,
+  spans: readonly Span[] | undefined,
+): Action {
+  if (!safetyClass) return "warn";
+  // safetyClass 的直接阻断同样受位置分级约束：命中全在"历史"里时降为 warn。
+  // 否则长会话里只要出现过一次真实格式的凭据样例（讨论、复盘、报错贴图），
+  // 此后每一轮都会被 502 —— 2026-12-15 的事故正是这个形态。
+  return hasAnyHitInside(evidence, spans) ? "block" : "warn";
+}
+
+/**
+ * V1 显式登记表的结果，同样受位置分级约束。
+ *
+ * 这些表项是"该 checker 的 finding 一律 block"的声明（egress-secret-scan 即属此列）。
+ * 位置分级要管住的正是这类：声明本身没错，但"历史里出现过凭据样例"与"这次要发凭据出去"
+ * 是两件事，前者不该让此后每一轮都 502。
+ */
+function v1Action(
+  checkerId: string,
+  verdict: Verdict,
+  evidence: readonly Hit[] | undefined,
+  spans: readonly Span[] | undefined,
+): Action {
+  const action = mapVerdictToAction(checkerId, verdict);
+  if (action !== "block") return action;
+  return hasAnyHitInside(evidence, spans) ? "block" : "warn";
+}
+
+/**
+ * 至少一条命中落在指令区间内（或没有区间/没有 offsets 可判）→ true。
+ *
+ * 没有 offsets 时返回 true：无法证明它在历史里，就不能据此放行。
+ */
+function hasAnyHitInside(evidence: readonly Hit[] | undefined, spans: readonly Span[] | undefined): boolean {
+  if (!hasSpans(spans)) return true;
+  return hitInside(evidence, spans);
+}
+
+/** 至少一条命中在区间内；没有命中可判时返回 true（不知位置 → 不放行）。 */
+function hitInside(evidence: readonly Hit[] | undefined, spans: readonly Span[]): boolean {
+  if (evidence === undefined || evidence.length === 0) return true;
+  return evidence.some((e) => locatedInInstruction(e, spans));
+}
+
+/** 有没有可用于判定的区间；"没有"意味着按全文处理（fail-closed）。 */
+function hasSpans(spans: readonly Span[] | undefined): spans is readonly Span[] {
+  return spans !== undefined && spans.length > 0;
+}
+
+/**
+ * 单条命中是否"可判定在指令内"。
+ *
+ * 没给区间或没有 offsets → true：无法证明它在历史里，就不能据此放行（fail-closed）。
+ */
+function locatedInInstruction(hit: Hit, spans?: readonly Span[]): boolean {
+  if (spans === undefined || spans.length === 0) return true;
+  const offs = hit.offsets;
+  if (offs === undefined || offs.length === 0) return true;
+  return offs.some((off) => spans.some((sp) => off >= sp.start && off < sp.end));
 }
 
 // ── D-11（SL-03/REQ-V2a-13）：action_taken 优先序 ─────────────────────────────

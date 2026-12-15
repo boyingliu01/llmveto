@@ -4,6 +4,42 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.28] - 2026-12-15
+
+### Fixed
+
+**A long session could not pass the gateway once its history contained a credential-shaped string.**
+A 1.75 MB request was blocked before forwarding, with 17 findings whose offsets all sat between 8 KB
+and 518 KB — that is, in the conversation history, not in the request being made.
+
+**Attribution first, because the evidence was misleading**: the block's `reason` read
+`rule_hit:remote-pipe-exec`, and `remote-pipe-exec` is not even on the blocking list. What actually
+blocked was `aws-akia` from `egress-secret-scan` (`safetyClass: true`, which blocks directly). The
+reason field had picked the most severe *rule id*, not the rule that decided the action. Recorded in
+KNOWN-ISSUES rather than quietly fixed, since it sent me down the wrong path for a while.
+
+**The fix is positional, not a loosening of any rule.** `buildRequestScanUnit` now records
+`instruction_spans` — the range from the last `user` message to the end of the projection, because
+tool calls after it are still part of the current turn. Policy consults it before upgrading a hit to
+block: a finding outside that range is still reported and still lands in evidence, it just cannot
+block.
+
+Four properties were kept deliberately, each caught by a test that existed or that this work added:
+
+- **Tool-call arguments count as instruction.** Scoping to the user message alone downgraded
+  `cat .env` inside `tool_calls` to a warning — the integration suite caught it immediately. That is
+  exactly where a real attack would live.
+- **No user message means no span**, so the whole body stays blocking. Being unable to locate the
+  instruction is not a reason to relax.
+- **Hits without offsets stay blocking.** Unknown position is not evidence of history.
+- **`safetyClass` and the v1 explicit table are graded too**, not just rule-level whitelists —
+  `egress-secret-scan` reaches block through both paths.
+
+The projection snapshot test now excludes `instruction_spans` from its byte-identical assertion and
+pins it separately, so an intentional new field does not get bundled into "must never change".
+
+1471 tests pass.
+
 ## [0.17.27] - 2026-12-14
 
 ### Changed

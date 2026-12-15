@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.29] - 2026-12-15
+
+### Fixed
+
+**0.17.28's positional grading never took effect on protocol routes** — which is every DSH request,
+so the original symptom survived the "fix". Two gaps, both found by testing the actual gateway rather
+than the unit:
+
+1. **The protocol projection path returned early.** `requestTextFor` returns the projected text
+   directly when a wire format is recognised (chat-completions, anthropic-messages, …) and never
+   reached `markInstructionSpans`, which lived only in the flatten path. DSH routes always project,
+   so `instruction_spans` was never set and every hit stayed blocking. The projection path now derives
+   its own span by locating the last user message's text inside the projected output — the ranges
+   differ from the flatten path, but the rule ("from the last user message to the end") is the same.
+
+2. **`system` and other config faces are not history.** With spans working, a test that puts a
+   credential in an Anthropic `system` block began failing — correctly, because the last user message
+   was `"hi"` and the span covered only from there. But a credential in `system` is going *out* with
+   this request; treating it as history would have opened a real exfiltration path in order to fix a
+   false positive. Config faces are now included in the instruction span on both paths.
+
+The lesson repeated from the earlier issue in this release: **the unit test and the shipped wiring
+disagreed, and the unit test was the one that was wrong.** A test that calls `buildRequestScanUnit`
+through the flatten path proves nothing about a route that projects.
+
+1471 tests pass, including the Anthropic/Responses blind-field probes that blocked before and must
+keep blocking.
+
 ## [0.17.28] - 2026-12-15
 
 ### Fixed

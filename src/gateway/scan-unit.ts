@@ -404,6 +404,10 @@ function requestTextFor(parsed: Record<string, unknown>, meta: Record<string, un
     markProtocolMeta(meta, direct);
     // 声明面（tools）仍按既有口径收集：tool-call-shape 依赖 declared_tools
     if (Array.isArray(parsed.tools)) collectDeclaredMeta(parsed.tools, meta);
+    // 位置分级两条路径都要标：协议投影与展平产出的文本不同，区间不能互相套用，
+    // 但"末条 user 之后到末尾"这个**规则**相同。漏了这一处，走协议的路由（DSH 默认）
+    // 就完全没有指令区间 —— 位置分级形同未接线。
+    markProjectedInstructionSpans(parsed, direct.text, meta);
     return direct.text;
   }
   // messages 展平为 text；extra_headers 里的 auth 头跳过（AC-VETO-002-06）
@@ -429,10 +433,73 @@ function requestTextFor(parsed: Record<string, unknown>, meta: Record<string, un
 function markInstructionSpans(flat: FlatParts, meta: Record<string, unknown>): void {
   const from = lastUserIndex(flat.messageSpans);
   if (from === null) return;
+  // 注意：`system` 与 tools 声明面在 appendFlatTail 里排在 messages 之后，
+  // 因此"末条 user 到末尾"已经覆盖它们——那是当前请求的一部分，不是历史。
   // 区间一直到文本末尾：末条 user 之后的**工具调用/工具结果也是当前轮次的一部分**。
   // 只圈 user message 本身会让 `cat .env` 这类"工具参数里的危险命令"降级成 warn
   // —— 那正是真实攻击最常出现的位置（集成测试立即抓到了这一点）。
   meta.instruction_spans = [spanInText(flat.parts, { from, to: flat.parts.length })];
+}
+
+/**
+ * 协议投影路径的指令区间。
+ *
+ * 投影文本没有逐片段的对应关系，所以按**文本搜索**定位：取末条 user message 的纯文本内容，
+ * 在投影结果里找它的最后一次出现，从那里到末尾即当前指令。
+ *
+ * 找不到（内容被投影改写过）→ 不写区间，退回全文判定 —— 与"标不出位置就别放宽"一致。
+ */
+function markProjectedInstructionSpans(
+  parsed: Record<string, unknown>,
+  projectedText: string,
+  meta: Record<string, unknown>,
+): void {
+  const lastUser = lastUserContentOf(parsed);
+  if (lastUser === null) return;
+  const at = projectedText.lastIndexOf(lastUser);
+  if (at < 0) return;
+  // 区间从末条 user 起，但**同时**把 system / 配置面算作当前请求：它们不是"历史"，
+  // 而是本次调用要发给上游的一部分。只圈 user 会让 `system` 里的凭据直接出境。
+  meta.instruction_spans = [spanFrom({ start: at, end: projectedText.length }, configFaceSpans(parsed, projectedText))];
+}
+
+/** 配置面（system / instructions）在投影文本里的区间；找不到则为空。 */
+function configFaceSpans(parsed: Record<string, unknown>, text: string): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  for (const v of [parsed.system, parsed.instructions]) {
+    const t = plainTextOf(v);
+    if (t === null) continue;
+    const at = text.indexOf(t);
+    if (at >= 0) out.push({ start: at, end: at + t.length });
+  }
+  return out;
+}
+
+/** 合并主区间与附加区间（区间之间不重叠即可并列）。 */
+function spanFrom(main: { start: number; end: number }, extra: readonly { start: number; end: number }[]): { start: number; end: number }[] {
+  return extra.length === 0 ? [main] : [main, ...extra];
+}
+
+/** 末条 user message 的纯文本内容；取不到返回 null。 */
+function lastUserContentOf(parsed: Record<string, unknown>): string | null {
+  const msgs = parsed.messages;
+  if (!Array.isArray(msgs)) return null;
+  for (let i = msgs.length - 1; i >= 0; i -= 1) {
+    const m = msgs[i];
+    if (!isRecord(m) || m.role !== "user") continue;
+    return plainTextOf(m.content);
+  }
+  return null;
+}
+
+/** content 是字符串就直接用；是 parts 数组则拼出其中的 text。 */
+function plainTextOf(content: unknown): string | null {
+  if (typeof content === "string") return content.length > 0 ? content : null;
+  if (!Array.isArray(content)) return null;
+  const texts = content
+    .map((p) => (isRecord(p) && typeof p.text === "string" ? p.text : ""))
+    .filter((t) => t.length > 0);
+  return texts.length === 0 ? null : texts.join("\n");
 }
 
 /** 最后一条 user message 的片段下标；没有则 null。 */

@@ -46,7 +46,10 @@ It runs on loopback, you point your agent at it instead of at the relay, and it:
 | **Records** | every request and response into an append-only hash chain you can `llmveto verify` |
 
 It is **fail-closed** on the blocked paths: a checker that crashes or times out blocks
-rather than letting the request through.
+rather than letting the request through. When the gateway blocks a request, its error body
+also gives a static category and next step (for example, that a credential rule matched).
+It never echoes the matched text. The explanation is category-level; detailed correlation
+and evidence lookup are not part of this release.
 
 ## What it does not do
 

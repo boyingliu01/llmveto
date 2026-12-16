@@ -663,6 +663,14 @@ text. The coverage guard's job is the *other* half: fields no projection reads.
 
 ---
 
+## Rejection explanations are category-level only
+
+Beginning in v0.18.0, a pre-forward rejection response includes a static type/message explaining the broad reason (for example, a content rule matched or the request shape was not covered). It does **not** include the request ID, seq, field path, rule ID, matched text, or a command to retrieve the corresponding evidence row. This is intentional for this release: the diagnostics are inline and non-correlating; use the existing local evidence file and `llmveto verify` for chain integrity, not the response text as proof of delivery or durability. Request-to-record correlation and a dedicated explain command are deferred to a separately designed feature.
+
+The explanation is a category-level aid, not a guarantee that a credential is valid or that a field is safe. A missing path/message detail means it could not be safely identified, not that the request was clean.
+
+---
+
 ## Client Compatibility
 
 ### Unsupported Clients

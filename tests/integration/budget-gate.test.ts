@@ -231,7 +231,7 @@ describe("SL-04 integration ②: 注入不可满足预算（AC-V2a-27② 裁决�
       body: benignReqBody("x".repeat(1024)), // 实扫文本非空，扫描耗时远超 0.0001ms
     });
     expect(r.status).toBe(502);
-    expect(JSON.parse(await r.text())).toEqual({ error: { code: "llmveto:rejected" } });
+    expect(JSON.parse(await r.text()).error).toMatchObject({ code: "llmveto:rejected", type: "checker_error" });
     expect(mock.requests).toHaveLength(0); // 判定在前，未转发
     const recs = await waitForEvidence(evidencePath);
     expect(recs[0]!.action_taken).toBe("blocked_before_forward");

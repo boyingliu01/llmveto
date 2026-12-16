@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { renderRejectionBody } from "./rejection-diagnostics.ts";
 import { checkersFor, CHECKER_THREAT_BY_ID, REGISTRY } from "./registry.ts";
 import { handleStreaming } from "./stream-delivery.ts";
 import { HTTP_STATUS } from "../shared/http-status.ts";
@@ -638,15 +639,14 @@ function blockedBeforeForward(reqFindings: EvidenceFinding[], degraded: boolean,
   return blockedOutcome({ findings: reqFindings, actionTaken: resolveActionTaken(blockActions(degraded)), reason: blockReasonOf(reqFindings, overrideReason), body });
 }
 
-/** 阻断响应的冻结形状（`status` + body 单点声明，避免两处字面量各写一遍）。 */
+/** 阻断状态码保持兼容；body 由诊断表构造。 */
 const REJECT_STATUS = HTTP_STATUS.BAD_GATEWAY;
-const REJECT_BODY = JSON.stringify({ error: { code: "llmveto:rejected" } });
 
 /** 阻断 outcome 的组装（纯数据拼装，无分支）。 */
 function blockedOutcome(p: { readonly findings: EvidenceFinding[]; readonly actionTaken: ActionTaken; readonly reason: string | undefined; readonly body: string }): ChatOutcome {
   return {
     status: REJECT_STATUS,
-    body: REJECT_BODY,
+    body: renderRejectionBody(p.reason),
     actionTaken: p.actionTaken,
     findings: p.findings,
     reason: p.reason,

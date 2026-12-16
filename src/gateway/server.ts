@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { GatewayCore, handleChatCompletions, sha256Hex } from "./core.ts";
+import { renderRejectionBody } from "./rejection-diagnostics.ts";
 import { HTTP_STATUS } from "../shared/http-status.ts";
 
 /**
@@ -509,7 +510,7 @@ async function blockedBeforeForwardUrl(
   p: { bodyText: string; endpointHost: string; t0: number },
   reason: string,
 ): Promise<void> {
-  const body = JSON.stringify({ error: { code: "llmveto:rejected" } });
+  const body = renderRejectionBody(reason);
   finishFailureResponse(res, body);
   writeEvidence(cfg, { ...id, endpointHost: p.endpointHost, bodyText: p.bodyText, respText: body, modelResponded: null, stream: false, findings: [],
     actionTaken: "blocked_before_forward", deliveredChunks: 0, partial: false, reason, t0: p.t0 });

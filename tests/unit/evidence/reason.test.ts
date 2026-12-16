@@ -570,7 +570,7 @@ describe("SL-03 真路径双层 fixture：顶层 reason + findings[] error 条�
     }
 
     expect(outcome.status).toBe(502);
-    expect(JSON.parse(outcome.body)).toEqual({ error: { code: "llmveto:rejected" } });
+    expect(JSON.parse(outcome.body).error).toMatchObject({ code: "llmveto:rejected", type: "checker_error" });
     expect(outcome.actionTaken).toBe("blocked_before_forward"); // 安全类 error：fail-closed 不降级
     expect(outcome.reason).toBe("scanner_error");
     expect(outcome.findings).toContainEqual({

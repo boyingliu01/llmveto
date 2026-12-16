@@ -4,7 +4,12 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
-## [0.17.36] - 2026-12-16
+## [0.18.0] - 2026-12-17
+
+### Changed
+
+Blocked pre-forward requests now explain the broad reason without changing enforcement: the response keeps the existing status and `llmveto:rejected` code and adds a static diagnostic type/message. No matched content, request text, rule identifier, or exception text is echoed. Evidence ordering and hash semantics remain unchanged; detailed correlation and CLI lookup are deferred to a future design.
+
 
 ### Fixed
 

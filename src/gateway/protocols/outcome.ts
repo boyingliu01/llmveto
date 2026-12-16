@@ -93,7 +93,11 @@ function coverageShape(direction: Direction, body: Record<string, unknown>, prot
   // 兜底**必须先于**豁免判定（R3 C1）：豁免的判据是"present 为空或容器为空"，
   // 而"凭据藏在未登记字段、恰好没有任何载荷字段"正是 present 为空的情形——
   // 把兜底放在豁免之后就等于给它留了一道门。
-  if (unseenSecret(body, rawText, projection.parts.join("\n"))) {
+  // 判据命中时先落一条诊断再返回：`shape_partial_coverage` 配 `findings[]` 为空时，
+  // 单看 evidence 无法区分"凭据真的藏在未投影字段"与"判据本身的坐标系缺陷"。
+  // 2026-12-15 那 12 条（两次各 6 条，`findings=[]`、无 body 快照）正是后者：
+  // 命中串在原始 JSON 里带转义（`\uXXXX`/`%XX`），而投影里是解码后的字符，字面比对必然失配。
+  if (unseenSecret(body, rawText, projection.parts.join("\n"), { direction, rawText })) {
     return "shape_partial_coverage";
   }
   return reasonFor(direction, body, present, coverage);
@@ -123,9 +127,68 @@ function coverageShape(direction: Direction, body: Record<string, unknown>, prot
  */
 const CREDENTIAL_PREFIX = /sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|AKIA|ASIA|xox[abps]-|sk-ant-|-----BEGIN|AIza|glpat-|npm_|pypi-|SG\./;
 
-function unseenSecret(body: Record<string, unknown>, rawText: string, scannedText: string): boolean {
+function unseenSecret(
+  body: Record<string, unknown>,
+  rawText: string,
+  scannedText: string,
+  ctx: { readonly direction: Direction; readonly rawText: string },
+): boolean {
   if (!mayContainSecret(body, rawText)) return false;
-  return candidateTexts(body, rawText).some((text) => hasUnseenSecret(text, scannedText));
+  const texts = candidateTexts(body, rawText);
+  for (const [index, text] of texts.entries()) {
+    const finding = firstUnseenFinding(text, scannedText);
+    if (finding === undefined) continue;
+    // 先落诊断：`shape_partial_coverage` 与 `findings=[]` 同时出现时，
+    // 这一行就是唯一的线索（哪一趟扫描、命中串、投影里为什么不算「看过」）。
+    diagnostic(ctx.direction, finding, { index, scannedText });
+    return true;
+  }
+  return false;
+}
+
+/** 该形态里第一个"命中但不在投影内"的凭据；没有则 undefined。 */
+function firstUnseenFinding(text: string, scannedText: string): UnseenFinding | undefined {
+  const scan = egressSecretScan({ direction: "request", transport: "non-stream", text, meta: {} });
+  if (scan.verdict !== "finding") return undefined;
+  for (const finding of scan.evidence) {
+    const unseen = unseenDetail(text, finding, scannedText);
+    if (unseen !== null) return unseen;
+  }
+  return undefined;
+}
+
+/**
+ * 判据命中后的诊断行。
+ *
+ * 为什么必须落：`shape_partial_coverage` 一旦触发就是 502，用户拿到的唯一证据是 evidence 里
+ * 一个 reason。此前它**不带任何字段**，于是"凭据真在未投影字段"与"判据自己比错了"
+ * 在证据上完全同形——2026-11-25、2026-12-15 各 6 条被当成前者处理，排查只能靠推测。
+ * 这里只落坐标与**截断后**的命中串，不落整段 body；命中串截断到前缀，
+ * 足以分辨"哪种凭据"，不足以还原凭据本体。
+ */
+function diagnostic(direction: Direction, unseen: UnseenFinding, ctx: { index: number; scannedText: string }): void {
+  const where = `${direction}/scan#${ctx.index}@${unseen.offset}`;
+  const snippet = `hit=${clip(unseen.hit)} projection=${unseen.found}`;
+  console.error(`[llmveto] shape_partial_coverage ${where} ${snippet} projectionChars=${ctx.scannedText.length}`);
+}
+
+/** 诊断行里的文本截断：足够看清是哪种凭据前缀，又不会把凭据本体整串落进日志。 */
+function clip(value: string): string {
+  return value.length <= DIAGNOSTIC_CLIP ? value : `${value.slice(0, DIAGNOSTIC_CLIP)}…`;
+}
+
+const DIAGNOSTIC_CLIP = 12;
+
+/**
+ * 判据命中的详情：偏移、命中串、以及"在投影里为什么不算看过"。
+ *
+ * `found` 的取值是诊断用语——`literal` / `escaped` 两个值只出现在诊断行里，
+ * 与投影对不上的一律是 `no`（覆盖缺口）。
+ */
+interface UnseenFinding {
+  readonly offset: number;
+  readonly hit: string;
+  readonly found: "no" | "literal" | "escaped" | "stripped";
 }
 
 /**
@@ -155,25 +218,37 @@ function mayContainSecret(body: Record<string, unknown>, rawText: string): boole
 function candidateTexts(body: Record<string, unknown>, rawText: string): string[] {
   const mayHideInEscapes = rawText.includes("\\u") || rawText.includes("%");
   const decoded = mayHideInEscapes ? decodeVariants(body) : rawText;
-  return [rawText, rawText.replace(/\\n/g, "\n").replace(/\\r/g, "\r"), decoded];
+  return [rawText, rawText.replace(/\\n/g, "\n").replace(/\\r/g, "\r"), decoded, decodedJsonText(rawText)];
 }
 
-/** 该形态里是否存在"命中但不在投影内"的凭据。 */
-function hasUnseenSecret(text: string, scannedText: string): boolean {
-  const scan = egressSecretScan({ direction: "request", transport: "non-stream", text, meta: {} });
-  if (scan.verdict !== "finding") return false;
-  return scan.evidence.some((finding) => isUnseenHit(text, finding, scannedText));
+/**
+ * 解码后的 **JSON 文本**（第 ④ 趟）。
+ *
+ * 为什么需要（2026-12-16 实测）：投影器给的是**解码后的消息正文**，而原始 body 里
+ * 同一串凭据可能写作 `\u0073k-ant-…`。前三趟里 ① ② 都带转义、③ 是 `key: value` 行式拼接
+ * 且不含 JSON 结构——命中串带 `\u` 转义时，谁也匹配不上解码后的投影。
+ * 本趟把整份原文按 JSON 解一次转义再扫：它与原始 body 只差转义层，结构与分隔符一一对应，
+ * 因此"原文里被转义"与"原文里是字面"两种写法在这里得到同一个串。
+ */
+function decodedJsonText(rawText: string): string {
+  return rawText.replace(UNICODE_ESCAPE, (_m, h: string) => String.fromCharCode(Number.parseInt(h, 16)));
 }
 
-function isUnseenHit(
+/** JSON 的 `\uXXXX` 转义形态（`decodedJsonText` 的还原目标）。 */
+const UNICODE_ESCAPE = /\\u([0-9a-fA-F]{4})/g;
+
+/** 该形态里是否存在"命中但不在投影内"的凭据，以及它在投影里的实际形态。 */
+function unseenDetail(
   text: string,
   finding: { readonly offsets?: readonly number[] },
   scannedText: string,
-): boolean {
+): UnseenFinding | null {
   const start = finding.offsets?.[0];
   // 设计上排除在扫描单元之外的认证头：出现在投影之外是**预期**，不是覆盖缺口。
-  if (start !== undefined && isExcludedHeaderHit(text, start)) return false;
-  return !visibleInProjection(tokenedAt(text, finding.offsets), scannedText);
+  if (start !== undefined && isExcludedHeaderHit(text, start)) return null;
+  const hit = tokenedAt(text, finding.offsets);
+  const found = projectionMatch(hit, scannedText);
+  return found === "no" ? { offset: start ?? 0, hit, found } : null;
 }
 
 /**
@@ -283,9 +358,37 @@ function nextToken(rest: string): string {
   return token === null ? "" : token[0];
 }
 
-/** 该命中是否已在投影里被看过（或属于设计排除的头）。 */
+/**
+ * 命中串在投影文本里的形态（GLM 席第 6 轮的转义盲区，2026-12-15 由误报证实其反面）：
+ *
+ *   - `literal`：投影里就是同一串字符 → 这个凭据确实被看过；
+ *   - `escaped`：投影里是**解码后的字面值**（原始 JSON 写的是 `\u0073k-…`），
+ *     差集只在转义层——上游拿到的仍是同一串凭据，属于"看过"；
+ *   - `stripped`：与解码形态比较通过（`%XX` 这类原始文本保留、投影解码的情形）；
+ *   - `no`：三种比较都找不到 → 覆盖缺口。
+ *
+ * 为什么这不是放宽判据：任何一种命中都要求整串凭据出现在**投影**里。
+ * 放宽掉的只是"原始文本里带转义表示"这个坐标系差异——判据此前把它当成了覆盖缺口。
+ */
+function projectionMatch(hit: string, scannedText: string): UnseenFinding["found"] {
+  if (visibleInProjection(hit, scannedText)) return "literal";
+  if (hit.length === 0) return "stripped";
+  const decoded = decodedFor(hit);
+  if (decoded !== hit && visibleInProjection(decoded, scannedText)) return "escaped";
+  return "no";
+}
+
+/** 该命中是否已在投影里被看过（原样出现）。 */
 function visibleInProjection(hit: string, scannedText: string): boolean {
   return hit.length === 0 || scannedText.includes(hit);
+}
+
+/** 本趟文本里该串凭据的**解码后**形态（无转义时等于原串）。 */
+function decodedFor(hit: string): string {
+  const decoded = decodeVariants({ hit });
+  if (decoded === hit) return hit;
+  // `decodeVariants` 按 `key: value` 拼行，单值情形会带一段前缀，剥掉它再比。
+  return decoded.endsWith(hit) ? decoded.slice(decoded.length - hit.length) : decoded;
 }
 
 /**

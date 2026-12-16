@@ -4,6 +4,39 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.17.36] - 2026-12-16
+
+### Fixed
+
+**`shape_partial_coverage` no longer refuses requests over an escaping difference it was not meant
+to judge, and it now says where it fired.**
+
+The guard asks one question: is every credential the scanner finds in the raw body also present in
+the text the projection actually read? It compared the two by exact substring. A credential written
+with a JSON escape (`\u0073k-ant-…`) is found by the scanner in its **escaped** form, while the
+projection holds the **decoded** characters — so the substring never matched and the request was
+refused with `reason = shape_partial_coverage` and an empty `findings[]`, six times in a row on both
+2026-11-25 and 2026-12-15, with no body snapshot to diagnose it after the fact.
+
+What changed, in three parts:
+
+- **The comparison is now escaping-aware.** A hit counts as seen when the projection contains the
+  hit itself *or* its decoded form. This does not relax the guarantee — either way the whole
+  credential must be present in the projection; only the representation difference is exempted.
+- **A fourth scan shape joins the guard.** The projection reads decoded message values, while the
+  raw body may hold escapes. The guard now also scans the raw text with `\uXXXX` decoded, so a
+  credential written escaped and a credential written literally land on the same string.
+- **The guard emits a diagnostic before refusing.** One line on stderr: which scan shape, the
+  character offset, the matched credential truncated to 12 characters, and why it did not count as
+  seen. Without it the two cases were indistinguishable in evidence, because the reason code is
+  identical and the findings array is empty by construction. Registered in KNOWN-ISSUES, including
+  the residual (it goes to stderr, not into `evidence.jsonl`).
+
+Regression tests pin both directions at the judgement level: escaped credentials inside projected
+fields no longer report a gap, while escaped and literal credentials in unprojected fields still do.
+They deliberately bypass HTTP, because a credential quoted in message content is blocked by
+`egress-secret-scan` by design and never reaches this guard.
+
 ## [0.17.35] - 2026-12-15
 
 ### Changed

@@ -620,6 +620,40 @@ finding carries no rule id). This prefix is deliberately **separate** from the �
 whose values mean "the gateway could not cover this traffic" — a content hit is the opposite:
 it covered it and judged it dangerous.
 
+### `shape_partial_coverage` now states where it fired
+
+`shape_partial_coverage` is the coverage guard: a credential the scanner finds in the raw body must
+also appear in what the projection actually read, otherwise the request is refused. When it fires it
+returns 502 with `reason = shape_partial_coverage` and **no findings** — by construction, since it is
+not a rule hit.
+
+That made the two very different situations indistinguishable in evidence: *a credential really did
+sit in a field no projection covers* (intended block) versus *the guard compared the wrong strings*
+(false positive). 2026-11-25 and 2026-12-15 each produced six consecutive refusals of this shape
+(`findings = []`, `body_capture = metadata_only`) and, with no body snapshot kept, they could only be
+worked around by starting a new session.
+
+Since 2026-12-16 the guard emits a one-line diagnostic on the gateway's stderr before returning:
+
+```
+[llmveto] shape_partial_coverage request/scan#2@58 hit=sk-ant-api03… projection=no projectionChars=2
+```
+
+- `scan#N` is which of the four scan shapes fired (raw text, newline-restored, decoded values,
+  decoded JSON text); `@58` is the character offset in that text
+- `hit=` is the matched credential **truncated to 12 characters** — enough to tell which prefix and
+  rule matched, not enough to reconstruct a key
+- `projection=` says why it did not count as "seen"
+
+**Residual**: the diagnostic goes to stderr, not to `evidence.jsonl`. Consumers that only read the
+evidence chain still see `reason` alone. The evidence schema has no field for it, and adding one is a
+separate change (it would alter every record's shape for a case that is rare by design).
+
+**Not the same thing**: a credential *quoted inside message content* is not this guard at all — it is
+`egress-secret-scan` (`reason = rule_hit:<rule_id>`), which blocks by design. Escaping the prefix
+(`\u0073k-…`) does not evade it, because the scan unit carries a decoded projection beside the raw
+text. The coverage guard's job is the *other* half: fields no projection reads.
+
 ---
 
 ## Client Compatibility

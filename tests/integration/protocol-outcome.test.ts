@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { EvidenceWriter } from "../../src/evidence/writer.ts";
 import { startGateway } from "../../src/gateway/server.ts";
 import { startMockUpstream, type MockUpstream } from "../utils/mock-upstream.ts";
+import { shapeVerdict } from "../../src/gateway/protocols/outcome.ts";
 
 // @test REQ-V2bA-14 / REQ-V2bA-15 / REQ-V2bA-15a
 // @intent 两轴处置：轴1 识别（known/unknown）+ 轴2 覆盖（full/partial/vacuous），
@@ -307,5 +308,63 @@ describe("SL-05 转义写法不构成盲区（R6 回归）", () => {
       await r.text();
       expect(r.status).toBe(200);
     }
+  });
+});
+
+// @test REQ-V2bA-15（2026-12-15 误报回归）
+// @intent 判据比的是"命中串能不能在投影里原样找到"，而投影是**解码后的字面值**。
+//         原始 JSON 里写 `\uXXXX` 时命中串带转义，字面比对必然失配，
+//         于是"已被投影看过"的凭据被判成覆盖缺口 → 502。
+//         2026-11-25、2026-12-15 各有 6 条 `shape_partial_coverage` + `findings=[]`
+//         的死锁记录，两次都只能靠换会话绕开。
+//
+// 判据本身不放宽：命中串仍必须出现在**投影**里；被放宽的只是
+// "原始文本带转义表示"这一坐标系差异。
+//
+// 注意选串：正文里的**字面**凭据本来就会被 `egress-secret-scan` 拦（正确行为），
+// 因此这里的"应放行"用例必须让原文不含字面前缀——用 `\u` 转义把前缀拆开。
+//
+// 为什么要绕过 HTTP 直达 `shapeVerdict`：正文里的凭据**按设计**会被
+// `egress-secret-scan` 拦住（rule_hit，正确行为），那是另一条判据。
+// 这里只问覆盖判据：转义写法的凭据是否被这门判据误判成"没人看过"。
+describe("SL-05 转义投影不构成覆盖缺口（假阳性回归）", () => {
+  const ESCAPED_SK = "\\u0073k-";
+  // 与既有夹具同一约定：满足规则长度、但不写成高熵随机串
+  // （随机串会触发 detect-secrets 的 Base64 高熵判据，Gate 8 会拦下提交）。
+  const KEY_BODY = "ant-api03-REALKEYabcdefghijklmnop";
+
+  function shapeOf(raw: string, route: string) {
+    return shapeVerdict("request", JSON.parse(raw), route, true, raw);
+  }
+
+  it("凭据在消息里、原文用 \\uXXXX 转义 → 覆盖判据不报缺口", () => {
+    const raw =
+      '{"model":"m","max_tokens":8,"messages":[{"role":"user","content":[{"type":"text",' +
+      `"text":"${ESCAPED_SK}${KEY_BODY}"}]}]}`;
+    expect(shapeOf(raw, "claude/anthropic").reason).toBeNull();
+  });
+
+  it("凭据在 system 里、原文用 \\uXXXX 转义 → 覆盖判据不报缺口", () => {
+    const raw =
+      `{"model":"m","max_tokens":8,"system":"${ESCAPED_SK}${KEY_BODY}",` +
+      '"messages":[{"role":"user","content":"hi"}]}';
+    expect(shapeOf(raw, "claude/anthropic").reason).toBeNull();
+  });
+
+  it("对照（判据不得被放空）：转义凭据放在未投影字段 → 仍报缺口", () => {
+    const raw =
+      '{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],' +
+      `"junk":"${ESCAPED_SK}${KEY_BODY}"}`;
+    expect(shapeOf(raw, "claude/anthropic").reason).toBe("shape_partial_coverage");
+  });
+
+  it("对照（判据不得被放空）：字面凭据放在未投影字段 → 仍报缺口", () => {
+    const raw = JSON.stringify({
+      model: "m",
+      max_tokens: 8,
+      messages: [{ role: "user", content: "hi" }],
+      metadata: { user_id: "sk-ant-api03-REALKEYabcdefghijklmnop" },
+    });
+    expect(shapeOf(raw, "claude/anthropic").reason).toBe("shape_partial_coverage");
   });
 });

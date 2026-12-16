@@ -649,6 +649,13 @@ Since 2026-12-16 the guard emits a one-line diagnostic on the gateway's stderr b
 evidence chain still see `reason` alone. The evidence schema has no field for it, and adding one is a
 separate change (it would alter every record's shape for a case that is rare by design).
 
+**Operational trap, found the same day**: fixing this in `src/` is not enough when the running
+gateway was started from an installed build. On 2026-12-16 the live process was still executing a
+`dist/` built the previous evening, so a third round of six refusals (2,902,581 bytes, again
+`findings = []`) hit a binary that did not contain the fix. Restarting the daemon is what makes any
+`src/` change take effect — the evidence chain's `reason` will not change until the process that
+writes it is the one that was rebuilt.
+
 **Not the same thing**: a credential *quoted inside message content* is not this guard at all — it is
 `egress-secret-scan` (`reason = rule_hit:<rule_id>`), which blocks by design. Escaping the prefix
 (`\u0073k-…`) does not evade it, because the scan unit carries a decoded projection beside the raw

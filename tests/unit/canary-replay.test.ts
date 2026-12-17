@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // @test P1-1
@@ -21,6 +22,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const ROOT = join(import.meta.dirname, "..", "..");
 const SCRIPT = join(ROOT, "scripts", "canary-replay.mjs");
 const OUT_DIR = join(ROOT, "dist");
+/**
+ * 重写后 import 说明符必须仍是**合法 URL**：Windows 上 `C:\...` 不是可用说明符
+ * （`ERR_UNSUPPORTED_ESM_URL_SCHEME: Received protocol 'd:'`），`pathToFileURL` 才是
+ * Node 的标准做法。Linux 上它同样产出 `file:///...`，两侧行为一致。
+ */
+const OUT_DIR_URL = pathToFileURL(OUT_DIR).href;
 
 let corpusDir: string;
 
@@ -103,7 +110,7 @@ describe("canary 注入回放（P1-1）", () => {
     ].join("\n");
     const src = readFileSync(SCRIPT, "utf8")
       // 正则吃掉原有的引号，替换串自带引号（用 JSON.stringify 会多出一对，实测出过 SyntaxError）
-      .replace(/from "\.\.\/dist\//g, `from "${OUT_DIR}/`)
+      .replace(/from "\.\.\/dist\//g, `from "${OUT_DIR_URL}/`)
       .replace("import { inject } from ", "import { inject as realInject } from ")
       .replace("\nfunction loadRecordings(dir) {", TAMPER_FN);
     const broken = join(dir, "replay-broken.mjs");

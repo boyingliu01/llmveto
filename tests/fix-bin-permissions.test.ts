@@ -14,7 +14,12 @@ import { fixBinPermissions } from "../scripts/fix-bin-permissions.mjs";
 // `node <path>` 启动，不经 shell）。用来确认部署的工具恰恰是坏掉的那个。
 
 describe("fixBinPermissions", () => {
-  it("给 0644 的入口补上可执行位", () => {
+  /**
+   * Windows 上 chmod 是 no-op（`statSync().mode` 无 POSIX 语义），这条断言在该平台
+   * 测不到东西——`fixBinPermissions(p, "win32")` 本身就走跳过分支（下一条用例）。
+   * 跳过的是不可测量的平台，linux 上照常执行。
+   */
+  it.skipIf(process.platform === "win32")("给 0644 的入口补上可执行位", () => {
     const dir = mkdtempSync(join(tmpdir(), "llmveto-binperm-"));
     const p = join(dir, "index.js");
     writeFileSync(p, "#!/usr/bin/env node\n", "utf8");

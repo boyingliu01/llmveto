@@ -1,7 +1,7 @@
 // @no-test-required: 测试在 tests/unit/tls/ca.test.ts（Gate 5a 仅识别同目录/根 tests/ 六种路径）
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 /**
  * 本地 CA 的生成与校验。
@@ -160,17 +160,19 @@ function generateCa(dir: string, bin: string): CaInfo {
  * 这些层都是真目录。
  */
 function hasSymlinkAncestor(path: string): boolean {
-  const parts = path.split("/").filter((s) => s !== "");
-  let current = path.startsWith("/") ? "" : ".";
-  for (const part of parts) {
-    current = `${current}/${part}`;
+  // 用 path.dirname 向上走，而不是 `split("/")`：Windows 的 `C:\Users\...` 用 `/`
+  // 切不开（整串变成一个 part），循环就白跑了 —— 检查"看起来在跑"但没有检查任何一层。
+  let cur = resolve(path);
+  while (true) {
     try {
-      if (lstatSync(current).isSymbolicLink()) return true;
+      if (lstatSync(cur).isSymbolicLink()) return true;
     } catch {
       // 不存在的层跳过：它会在 mkdirSync 时被创建为真目录
     }
+    const parent = dirname(cur);
+    if (parent === cur) return false;
+    cur = parent;
   }
-  return false;
 }
 
 /** 私钥文件是否是符号链接（防 TOCTOU 替换）。 */
@@ -198,9 +200,24 @@ function isPemCertificate(path: string): boolean {
  * 因为指向的目标可以被换掉。
  */
 /** 文件层面的检查（存在/符号链接/权限/PEM）；全部通过返回 null。 */
-/** 权限检查；通过返回 null。符号链接优先于权限——一个 0600 的链接仍然危险。 */
+/**
+ * 权限检查；通过返回 null。符号链接优先于权限——一个 0600 的链接仍然危险。
+ *
+ * Windows 上没有 POSIX 权限位：`lstat().mode` 恒为 0666 左右，与 ACL 无关，
+ * 所以 `mode !== 0600` 在那边是**必然**成立、也**必然**不代表真实权限。
+ * 该平台的等价检查要靠 ACL API，Node 不内置；在没做到之前不能假装检查过
+ * （PASS 与 SKIP 不能混），所以直接跳过并如实说明。
+ */
 function checkPerms(keyPath: string): CaInfo | null {
-  const keyMode = lstatSync(keyPath).mode & 0o777;
+  return permsProblem(keyPath, lstatSync(keyPath).mode & 0o777);
+}
+
+/** mode 位是否被这个平台强制执行：Windows 没有 POSIX 权限位（ACL 才是它的权限模型）。 */
+const PERMS_ENFORCED = process.platform !== "win32";
+
+/** 把"mode 位不对"翻译成 bad_perms；平台不执行该检查时如实返回 null（不是 PASS）。 */
+function permsProblem(keyPath: string, keyMode: number): CaInfo | null {
+  if (!PERMS_ENFORCED) return null;
   if (keyMode !== KEY_MODE) {
     return { status: "bad_perms", detail: `${keyPath} 权限为 ${keyMode.toString(8)}，应为 ${KEY_MODE.toString(8)}` };
   }

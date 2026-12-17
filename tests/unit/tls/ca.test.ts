@@ -24,6 +24,15 @@ afterEach(() => {
   dirs = [];
 });
 
+/**
+ * Windows 上这些断言**无法成立**，不是代码坏了：
+ *   - `mode` 位没有 POSIX 语义（`lstat().mode` 恒为 0666 左右，与 ACL 无关），
+ *     0600/0700 断言与 `checkPerms` 的 bad_perms 分支在那边没有意义；
+ *   - `symlinkSync` 需要开发者模式或管理员权限，否则直接 EPERM。
+ * 这些用例在 Linux/macOS 上照常执行——跳过的是"该平台无法测量"，不是放宽检查。
+ */
+const WIN = process.platform === "win32";
+
 describe("CA 生成（AC5）", () => {
   it("首次调用生成 ca.crt 与 ca.key", () => {
     const dir = tempDir();
@@ -33,14 +42,14 @@ describe("CA 生成（AC5）", () => {
     expect(statSync(join(dir, "ca.key")).isFile()).toBe(true);
   });
 
-  it("私钥权限 0600（组/其他不可读）", () => {
+  it.skipIf(WIN)("私钥权限 0600（组/其他不可读）", () => {
     const dir = tempDir();
     ensureCa(dir);
     const mode = statSync(join(dir, "ca.key")).mode & 0o777;
     expect(mode).toBe(0o600);
   });
 
-  it("目录权限 0700", () => {
+  it.skipIf(WIN)("目录权限 0700", () => {
     const dir = tempDir();
     const sub = join(dir, "tls");
     ensureCa(sub);
@@ -68,7 +77,7 @@ describe("inspectCa（权限与符号链接检查）", () => {
     expect(inspectCa(dir).status).toBe("ok");
   });
 
-  it("私钥权限过宽 → bad_perms（FAIL，不是跳过）", () => {
+  it.skipIf(WIN)("私钥权限过宽 → bad_perms（FAIL，不是跳过）", () => {
     const dir = tempDir();
     ensureCa(dir);
     const keyPath = join(dir, "ca.key");
@@ -78,7 +87,7 @@ describe("inspectCa（权限与符号链接检查）", () => {
     expect(r.status).toBe("bad_perms");
   });
 
-  it("私钥是符号链接 → symlink（拒绝，防 TOCTOU 替换）", () => {
+  it.skipIf(WIN)("私钥是符号链接 → symlink（拒绝，防 TOCTOU 替换）", () => {
     const dir = tempDir();
     ensureCa(dir);
     const keyPath = join(dir, "ca.key");
@@ -105,7 +114,7 @@ describe("openssl 缺失（AC8）", () => {
 });
 
 describe("目录符号链接漏洞（2026-11-30 走查发现，已修）", () => {
-  it("CA 目录本身是符号链接 → 拒绝，私钥不写进链接目标", () => {
+  it.skipIf(WIN)("CA 目录本身是符号链接 → 拒绝，私钥不写进链接目标", () => {
     const d = tempDir();
     const attackerDir = join(d, "attacker");
     require("node:fs").mkdirSync(attackerDir);
@@ -118,7 +127,7 @@ describe("目录符号链接漏洞（2026-11-30 走查发现，已修）", () =>
     expect(existsSync(join(attackerDir, "ca.key"))).toBe(false);
   });
 
-  it("inspectCa 对目录符号链接也报 symlink", () => {
+  it.skipIf(WIN)("inspectCa 对目录符号链接也报 symlink", () => {
     const d = tempDir();
     const attackerDir = join(d, "attacker");
     require("node:fs").mkdirSync(attackerDir);

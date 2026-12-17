@@ -45,3 +45,25 @@ jobs:
           name: coverage-summary
           path: coverage/coverage-summary.json
           if-no-files-found: warn
+
+  # Windows 是公开承诺（README / FAQ），但在本 job 之前 CI 只在 ubuntu 上跑过：
+  # 21 个用例依赖 POSIX 语义（mode 位、符号链接特权、`/` 分隔路径、`file://` URL），
+  # 在 Windows 上必红，所以"跨平台"是没被验证过的说法（issue #8）。
+  # 这里只跑测试——覆盖率门与 80% 阈值仍由 ubuntu job 执行（唯一执行面），
+  # 避免两台机器同一门禁造成"红在哪台机器"的归因噪声。
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: latest }
+      - uses: actions/setup-node@v4
+        with: { node-version: "lts/*" }
+      - run: bun install --frozen-lockfile
+      - name: Full suite on Windows
+        run: npx vitest run
+      - name: Typecheck (source + build surface)
+        run: bun run typecheck && bun run typecheck:dist
+      - name: Lint
+        run: bunx biome check . --no-errors-on-unmatched

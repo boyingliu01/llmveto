@@ -27,6 +27,13 @@ afterEach(() => {
 
 const base = { allowlist: ["api.example.com"] as readonly string[] };
 
+/**
+ * Windows 没有 POSIX 权限位：`lstat().mode` 恒为 0666 左右，与 ACL 无关。
+ * `checkPerms` 在那边如实跳过（见 src/tls/ca.ts），所以"权限过宽 → ca_bad_perms"
+ * 这条断言在 Windows 上**测不到**——跳过的是不可测量的平台，不是放宽结论。
+ */
+const WIN = process.platform === "win32";
+
 describe("未启用（SKIP）", () => {
   it("开关关闭 → not_enabled", () => {
     const r = probeTlsState({ ...base, enabled: false, caDir: setup(), env: {} });
@@ -63,7 +70,7 @@ describe("未启用（SKIP）", () => {
 });
 
 describe("CA 有问题（FAIL）", () => {
-  it("权限过宽 → ca_bad_perms FAIL（安全风险，不是跳过）", () => {
+  it.skipIf(WIN)("权限过宽 → ca_bad_perms FAIL（安全风险，不是跳过）", () => {
     const d = setup();
     ensureCa(d);
     chmodSync(join(d, "ca.key"), 0o644);

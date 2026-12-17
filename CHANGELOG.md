@@ -26,6 +26,20 @@ Tests (`tests/integration/instruction-spans-response.test.ts`): history hit + be
 allowed; a hit in the current instruction still blocks; a response that itself contains the pattern
 is still vetoed.
 
+**Windows is now covered by CI, and the CA symlink-ancestor check actually runs there (#8).**
+
+CI ran `ubuntu-latest` only, so "cross-platform" was an untested claim: 21 cases failed on Windows
+(POSIX mode bits asserted, `symlinkSync` needs a privilege there, `/`-split paths, `file://` URLs).
+A `test-windows` job now runs the full suite on `windows-latest`.
+
+Disarming those assertions surfaced a real defect they had been hiding:
+`hasSymlinkAncestor` split the path on `/`, which on Windows leaves the whole `C:\Users\...` as one
+segment — the loop checked nothing and returned "no symlink" for every path. It now walks with
+`dirname`/`resolve`. The mode-bit assertions are `skipIf(win32)` rather than weakened: Windows has no
+POSIX mode (its ACL is what governs, and Node has no built-in API for it), so `checkPerms` skips there
+and says so — measured-on-Linux stays asserted, unmeasurable-on-Windows is skipped, and the two are
+not confused.
+
 ### Changed
 
 **Docs that state a version now follow VERSION, and the release gate checks them (#9).**

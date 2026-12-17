@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { archiveEvidence, evidenceRotateWarning } from "../src/evidence/archive.ts";
@@ -100,7 +100,7 @@ describe("archiveEvidence", () => {
       const p = makeChain(dir, 2);
       const r = archiveEvidence(p, { now: new Date("2026-12-11T00:00:00Z") });
       if (!r.ok) throw new Error("expected ok");
-      const name = r.archivePath.split("/").pop()!;
+      const name = basename(r.archivePath);
       expect(name).toMatch(/^evidence-archive-.+_\d{5}\.jsonl\.gz$/);
     } finally {
       rmSync(dir, { recursive: true, force: true });

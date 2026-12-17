@@ -13,7 +13,7 @@ import { tryParseJson } from "./sse-tee.ts";
 import type { WireFormat } from "./protocols/types.ts";
 import { protocolFor } from "./protocols/table.ts";
 import { shapeVerdict } from "./protocols/outcome.ts";
-import { type PolicyDecision, decide, pickTopReasonFromErrorFindings, type BehaviorScenario } from "../policy/engine.ts";
+import { type PolicyDecision, decideRequestAndResponse, pickTopReasonFromErrorFindings, type BehaviorScenario } from "../policy/engine.ts";
 import type { PolicyInput } from "../policy/engine.ts";
 import { resolveActionTaken } from "../policy/mapping.ts";
 import { directionsOf } from "../shared/types.ts";
@@ -781,9 +781,10 @@ function responseShapeReason(p: NonStreamResponseParams): string | undefined {
 function handleNonStreamResponse(p: NonStreamResponseParams): ChatOutcome {
   const combinedResp = scanResponseBothWays(p);
   const shapeReason = responseShapeReason(p);
-  const decision = decide([...p.requestInputs, ...combinedResp], {
+  // 分组判定（#15）：请求输入带指令区间，响应输入不带——两者的 offset 不在同一坐标系。
+  const decision = decideRequestAndResponse(p.requestInputs, combinedResp, {
     acceptedRules: p.core.acceptedRules(),
-    ...(p.instructionSpans === undefined ? {} : { instructionSpans: p.instructionSpans }),
+    ...spansProp(p.instructionSpans),
   });
   const findings = [...p.reqFindings, ...flattenFindings(combinedResp)];
   return decision.action === "block" || shapeReason !== undefined
@@ -963,6 +964,12 @@ interface UpstreamDelivery {
   readonly requestedModel: string | null;
   readonly responseMeta: Record<string, unknown>;
   readonly requestInputs: readonly PolicyInput[];
+  /**
+   * 请求侧「当前指令」区间（#15）。`handleChatCompletions` 已经用 `spansProp(...)`
+   * 把它带进了这个对象，但类型与两个下游分支此前都没接——spread 不触发多余属性检查，
+   * 所以属性在运行时存在却从未被读取。现在显式声明并透传。
+   */
+  readonly instructionSpans?: readonly { readonly start: number; readonly end: number }[];
   readonly degraded: boolean;
   readonly reqFindings: EvidenceFinding[];
   readonly forwardedBody: string;
@@ -993,6 +1000,7 @@ async function deliverUpstream(d: UpstreamDelivery): Promise<ChatOutcome> {
       requestedModel: d.requestedModel,
       responseMeta: d.responseMeta,
       requestInputs: d.requestInputs,
+      ...spansProp(d.instructionSpans),
       reqFindings: d.reqFindings,
       forwardedBody: d.forwardedBody,
       canaryMeta: d.canaryMeta,
@@ -1013,6 +1021,7 @@ async function deliverUpstream(d: UpstreamDelivery): Promise<ChatOutcome> {
     requested: d.requestedModel,
     responseMeta: d.responseMeta,
     requestInputs: d.requestInputs,
+    ...spansProp(d.instructionSpans),
     degraded: d.degraded,
     reqFindings: d.reqFindings,
     forwardedBody: d.forwardedBody,

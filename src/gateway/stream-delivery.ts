@@ -17,7 +17,7 @@ import type { PolicyInput } from "../policy/engine.ts";
 import type { CanaryRequestMeta } from "./core.ts";
 import type { createDangerousCommandDedup } from "../checkers/dangerous-command-scan.ts";
 import type { BehaviorScenario } from "../policy/engine.ts";
-import { decide, pickScenario } from "../policy/engine.ts";
+import { decideRequestAndResponse, pickScenario } from "../policy/engine.ts";
 import { resolveActionTaken } from "../policy/mapping.ts";
 import { buildMergedToolCallScanUnit, createToolCallArgsMerger } from "./scan-unit.ts";
 import { STREAM_BUDGET } from "./budget-tiers.ts";
@@ -79,6 +79,16 @@ export interface StreamHelpers {
 /** 逐请求留痕去重账本：checkerId → 已记过的 rule_id。 */
 export type FindingLedger = Map<string, Set<string>>;
 
+/**
+ * 区间缺席时让键整体不出现（exactOptionalPropertyTypes 下不能用 undefined 赋值）。
+ * 抽成函数是为了不把那一个三元分支算进调用方的 CCN（复杂度棘轮不放宽）。
+ */
+function spansProp(
+  spans: readonly { readonly start: number; readonly end: number }[] | undefined,
+): { instructionSpans?: readonly { readonly start: number; readonly end: number }[] } {
+  return spans === undefined ? {} : { instructionSpans: spans };
+}
+
 /** handleStreaming 入参：请求侧扫描结果 + 已注入的转发体 + 上游响应体流。 */
 export interface StreamParams {
   readonly core: StreamScanCore;
@@ -87,6 +97,12 @@ export interface StreamParams {
   readonly requested: string | null;
   readonly responseMeta: Record<string, unknown>;
   readonly requestInputs: readonly PolicyInput[];
+  /**
+   * 请求侧「当前指令」区间（#15）。响应侧重判会重新合并请求输入，必须带上它，
+   * 否则请求侧已按位置分级降为 warn 的历史命中会在响应第一帧被重新升成 block
+   * （表现为 veto-mid-stream / delivered_chunks=0）。响应输入本身不参与区间判定。
+   */
+  readonly instructionSpans?: readonly { readonly start: number; readonly end: number }[];
   readonly degraded: boolean;
   readonly reqFindings: readonly EvidenceFinding[];
   readonly forwardedBody: string;
@@ -103,6 +119,8 @@ interface StreamState {
   readonly requested: string | null;
   readonly responseMeta: Record<string, unknown>;
   readonly requestInputs: readonly PolicyInput[];
+  /** 请求侧指令区间（#15）：只作用于请求输入那一组判定，见 `decideRequestAndResponse`。 */
+  readonly instructionSpans?: readonly { readonly start: number; readonly end: number }[];
   readonly argsMerger: ReturnType<typeof createToolCallArgsMerger>;
   /** 危险命令去重（0.6.0）：与请求侧共持一份，响应里复述请求中的同一命令不再二次告警。 */
   readonly cmdDedup: ReturnType<typeof createDangerousCommandDedup>;
@@ -169,7 +187,10 @@ function scanDelivered(st: StreamState, text: string): ScanVerdict {
   // 流式语义），用逐帧原文另做一遍去重扫描会丢跨帧命中（2026-11-24 实测回归）。
   const inputs = scan.inputs;
   st.allFindings.push(...st.helpers.flatten(inputs, st.findingLedger));
-  const d = decide([...st.requestInputs, ...inputs], { acceptedRules: st.core.acceptedRules() });
+  const d = decideRequestAndResponse(st.requestInputs, inputs, {
+    acceptedRules: st.core.acceptedRules(),
+    ...spansProp(st.instructionSpans),
+  });
   if (d.degraded) st.degradedSeen = true;
   return d.action === "block" ? "block" : "continue";
 }
@@ -201,7 +222,10 @@ function scanMergedArgs(st: StreamState, threatOf: (id: string) => string | unde
   const dedupInputs = st.core.scanWithDangerousCommandDedup(mergedUnit, st.cmdDedup);
   const inputs = st.helpers.withDedupScan(st.responseMeta, scan.inputs, dedupInputs);
   st.allFindings.push(...st.helpers.flatten(inputs, st.findingLedger));
-  const d = decide([...st.requestInputs, ...inputs], { acceptedRules: st.core.acceptedRules() });
+  const d = decideRequestAndResponse(st.requestInputs, inputs, {
+    acceptedRules: st.core.acceptedRules(),
+    ...spansProp(st.instructionSpans),
+  });
   if (d.degraded) st.degradedSeen = true;
   return d.action === "block";
 }
@@ -348,6 +372,7 @@ function initialState(p: StreamParams, reqFindings: readonly EvidenceFinding[]):
     requested: p.requested,
     responseMeta: p.responseMeta,
     requestInputs: p.requestInputs,
+    ...spansProp(p.instructionSpans),
     argsMerger: createToolCallArgsMerger(),
     cmdDedup: p.cmdDedup,
     allFindings: [...reqFindings],

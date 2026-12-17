@@ -122,6 +122,54 @@ function isObservationalError({ safetyClass, result }: PolicyInput): boolean {
   return !safetyClass && result.verdict === "error";
 }
 
+/**
+ * 响应侧重判的分组判定（#15，2026-12-17）。
+ *
+ * 响应侧会重新判定「请求输入 + 响应输入」的合并集合，但两类输入的 offset 不在同一
+ * 坐标系：`instructionSpans` 是**请求体**里的区间，响应输入的 offset 在响应文本里。
+ * 把同一个 spans 传给整个合并集合，两个方向都会错：
+ *
+ *  - 传 spans 给响应输入：响应里的真实阻断（如 `cat .env`）offset 几乎必然落在
+ *    请求区间之外 → `locatedInInstruction` 为 false → 降为 warn（安全回归）。
+ *  - 不传 spans 给请求输入：请求历史里的命中（请求侧已按位置分级降为 warn）会被
+ *    重新升成 block（fail-closed 方向误报：整轮流式 veto，delivered_chunks=0）。
+ *
+ * 所以分两组各判一次再合并：请求组带 spans（与请求侧判定同一契约），响应组不带
+ * （响应坐标系没有「指令区间」可言，按全文判定，与修复前一致）。
+ */
+export function decideRequestAndResponse(
+  requestInputs: readonly PolicyInput[],
+  responseInputs: readonly PolicyInput[],
+  opts?: Pick<DecideOptions, "acceptedRules"> & { readonly instructionSpans?: readonly Span[] },
+): PolicyDecision {
+  const requestDecision = decide(requestInputs, {
+    ...(opts?.acceptedRules === undefined ? {} : { acceptedRules: opts.acceptedRules }),
+    ...(opts?.instructionSpans === undefined ? {} : { instructionSpans: opts.instructionSpans }),
+  });
+  const responseDecision = decide(
+    responseInputs,
+    opts?.acceptedRules === undefined ? undefined : { acceptedRules: opts.acceptedRules },
+  );
+  const [worst] =
+    SEVERITY[requestDecision.action] >= SEVERITY[responseDecision.action]
+      ? [requestDecision.action, responseDecision.action]
+      : [responseDecision.action, requestDecision.action];
+  return mergeDecisions(worst, requestDecision, responseDecision);
+}
+
+/** 两组判定的合并：action 取更严，degraded 取或，reasons 保序拼接。 */
+function mergeDecisions(
+  worst: Action,
+  a: PolicyDecision,
+  b: PolicyDecision,
+): PolicyDecision {
+  return {
+    action: worst,
+    degraded: a.degraded || b.degraded,
+    reasons: [...a.reasons, ...b.reasons],
+  };
+}
+
 export function decide(inputs: readonly PolicyInput[], opts?: DecideOptions): PolicyDecision {
   let worst: Action = "allow";
   let degraded = false;

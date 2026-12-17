@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.18.3] - 2026-12-17
+
+### Fixed
+
+**Response re-judgement now grades request history against the instruction window (#15).**
+
+A streaming response was vetoed on its first frame (`veto-mid-stream`, `delivered_chunks=0`) because a
+`credential-file-read` hit in the **conversation history** was re-judged without the instruction spans:
+the request side had correctly downgraded it to warn, and the response side re-evaluated the merged
+request+response inputs without the spans and promoted it to block.
+
+The two inputs do not share a coordinate system: `instruction_spans` are offsets into the **request**
+body, while response hits have offsets in the response text. Passing the same spans to both is wrong
+in one direction or the other — with spans, a real response-side block would be downgraded to warn;
+without them, history is promoted to block. `decideRequestAndResponse` judges the two groups
+separately (request inputs with spans, response inputs without) and merges, and the spans are now
+wired through `UpstreamDelivery` → `handleNonStreamResponse` / `handleStreaming`.
+
+Tests (`tests/integration/instruction-spans-response.test.ts`): history hit + benign response is
+allowed; a hit in the current instruction still blocks; a response that itself contains the pattern
+is still vetoed.
+
 ## [0.18.2] - 2026-12-17
 
 ### Fixed
@@ -18,6 +40,7 @@ Daemon startup now redirects child stderr to `<state-dir>/gateway.stderr.log`, s
 `shape_partial_coverage` blocks a request. The switch is off by default and does not alter blocking
 decisions, response bodies, or evidence records; the diagnostic includes scan coordinates, a short
 matched-token prefix, and projection status, but never the full request body or full credential.
+
 
 ## [0.18.0] - 2026-12-17
 

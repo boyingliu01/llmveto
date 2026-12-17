@@ -633,7 +633,9 @@ sit in a field no projection covers* (intended block) versus *the guard compared
 (`findings = []`, `body_capture = metadata_only`) and, with no body snapshot kept, they could only be
 worked around by starting a new session.
 
-Since 2026-12-16 the guard emits a one-line diagnostic on the gateway's stderr before returning:
+Since 2026-12-16 the guard can emit a one-line diagnostic on the gateway's stderr before returning.
+This local diagnostic is opt-in since 2026-12-17: start the gateway with
+`LLMVETO_COVERAGE_DIAGNOSTICS=1` (or `true`) to enable it; it is off by default. The line is:
 
 ```
 [llmveto] shape_partial_coverage request/scan#2@58 hit=sk-ant-api03… projection=no projectionChars=2
@@ -645,9 +647,11 @@ Since 2026-12-16 the guard emits a one-line diagnostic on the gateway's stderr b
   rule matched, not enough to reconstruct a key
 - `projection=` says why it did not count as "seen"
 
-**Residual**: the diagnostic goes to stderr, not to `evidence.jsonl`. Consumers that only read the
-evidence chain still see `reason` alone. The evidence schema has no field for it, and adding one is a
-separate change (it would alter every record's shape for a case that is rare by design).
+**Residual**: when enabled, the diagnostic goes to stderr, not to `evidence.jsonl`. Consumers that
+only read the evidence chain still see `reason` alone. The evidence schema has no field for it, and
+adding one is a separate change (it would alter every record's shape for a case that is rare by
+design). The switch does not change blocking decisions or response bodies; turning it off returns
+to silent behavior.
 
 **Operational trap, found the same day**: fixing this in `src/` is not enough when the running
 gateway was started from an installed build. On 2026-12-16 the live process was still executing a

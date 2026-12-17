@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.18.1] - 2026-12-17
+
+### Added
+
+`LLMVETO_COVERAGE_DIAGNOSTICS=1` (or `true`) enables bounded, redacted stderr diagnostics when
+`shape_partial_coverage` blocks a request. The switch is off by default and does not alter blocking
+decisions, response bodies, or evidence records; the diagnostic includes scan coordinates, a short
+matched-token prefix, and projection status, but never the full request body or full credential.
+
 ## [0.18.0] - 2026-12-17
 
 ### Changed

@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EvidenceWriter } from "../../src/evidence/writer.ts";
 import { sha256Hex } from "../../src/evidence/chain.ts";
 import { startGateway } from "../../src/gateway/server.ts";
@@ -85,4 +85,33 @@ it("explains a content block without exposing matched text", async () => {
   expect(record.action_taken).toBe("blocked_before_forward");
   expect(record.reason).toBe("rule_hit:openai-sk");
   expect(upstream.requests).toHaveLength(0);
+});
+
+
+it("does not print coverage diagnostics by default", async () => {
+  const lines: string[] = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => lines.push(args.join(" ")));
+  try {
+    const url = await gatewayUrl();
+    const marker = ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+    const r = await fetch(`${url}/claude/anthropic/v1/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }], metadata: { note: marker } }) });
+    await r.text();
+    expect(r.status).toBe(502);
+    expect(lines.some((line) => line.includes("shape_partial_coverage"))).toBe(false);
+  } finally { spy.mockRestore(); }
+});
+
+it("prints bounded coverage diagnostics only when the switch is enabled", async () => {
+  const lines: string[] = [];
+  const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => lines.push(args.join(" ")));
+  try {
+    const gateway = await startGateway({ config: { upstreamBaseUrl: upstream.url, evidenceWriter: new EvidenceWriter(path), coverageDiagnostics: true } });
+    cleanup.push(() => gateway.close());
+    const marker = ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+    const r = await fetch(`${gateway.url}/claude/anthropic/v1/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }], metadata: { note: marker } }) });
+    await r.text();
+    expect(r.status).toBe(502);
+    expect(lines.some((line) => line.includes("shape_partial_coverage") && line.includes("hit=sk-ant-api03…") && line.includes("projection=no"))).toBe(true);
+    expect(lines.join("\n")).not.toContain(marker);
+  } finally { spy.mockRestore(); }
 });

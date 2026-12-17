@@ -4,6 +4,7 @@ import { egressSecretScan } from "../../checkers/egress-secret-scan.ts";
 import { isAuthHeader } from "../scan-unit.ts";
 import { protocolFor, recognize } from "./registry.ts";
 import type { CoverageReason, Direction, RecognizedFormat, WireFormat, WireProtocol } from "./types.ts";
+import { renderCoverageDiagnostic } from "../coverage-diagnostics.ts";
 
 type ShapeReason = CoverageReason;
 
@@ -45,12 +46,13 @@ export function shapeVerdict(
   routePrefix: string | null | undefined,
   consoleManaged: boolean,
   rawBodyText?: string,
+  coverageDiagnostics = false,
 ): ShapeVerdict {
   const body = asBody(parsed);
   if (body === null) return NOTHING;
   const recognized = recognize(direction, body, routePrefix);
   if (isUnrecognizable(direction, body, recognized)) return unrecognized(recognized, consoleManaged);
-  return recognized.kind === "known" ? judged(recognized.format, direction, body, consoleManaged, rawBodyText ?? JSON.stringify(body)) : NOTHING;
+  return judgedShape(recognized, direction, body, consoleManaged, rawBodyText ?? JSON.stringify(body), coverageDiagnostics);
 }
 
 /**
@@ -72,10 +74,15 @@ function asBody(parsed: unknown): Record<string, unknown> | null {
 }
 
 /** 识别成功后的处置：有投影器 → 覆盖轴；无投影器 → 覆盖缺失。 */
-function judged(format: WireFormat, direction: Direction, body: Record<string, unknown>, consoleManaged: boolean, rawText: string): ShapeVerdict {
+function judgedShape(recognized: RecognizedFormat, direction: Direction, body: Record<string, unknown>, consoleManaged: boolean, rawText: string, coverageDiagnostics: boolean): ShapeVerdict {
+  if (recognized.kind !== "known") return NOTHING;
+  return judged(recognized.format, direction, body, consoleManaged, rawText, coverageDiagnostics);
+}
+
+function judged(format: WireFormat, direction: Direction, body: Record<string, unknown>, consoleManaged: boolean, rawText: string, coverageDiagnostics: boolean): ShapeVerdict {
   const proto = protocolFor(format);
   // 已识别但本网关没有该格式的投影器：与"认不出来"同属覆盖缺失（原因不同，处置相同）。
-  const reason = proto === undefined ? "shape_unrecognized" : coverageShape(direction, body, proto, rawText);
+  const reason = proto === undefined ? "shape_unrecognized" : coverageShape(direction, body, proto, rawText, coverageDiagnostics);
   return { format, reason, block: consoleManaged && reason !== null };
 }
 
@@ -86,7 +93,7 @@ function isUnrecognizable(direction: Direction, body: Record<string, unknown>, r
 }
 
 /** 覆盖轴：由 present 与投影器上报的 handled 求差集。 */
-function coverageShape(direction: Direction, body: Record<string, unknown>, proto: WireProtocol, rawText: string): ShapeReason | null {
+function coverageShape(direction: Direction, body: Record<string, unknown>, proto: WireProtocol, rawText: string, coverageDiagnostics: boolean): ShapeReason | null {
   const present = presentFor(direction, body, proto);
   const projection = projectionFor(direction, body, proto);
   const coverage = coverageReason(present, projection.handled);
@@ -97,7 +104,7 @@ function coverageShape(direction: Direction, body: Record<string, unknown>, prot
   // 单看 evidence 无法区分"凭据真的藏在未投影字段"与"判据本身的坐标系缺陷"。
   // 2026-12-15 那 12 条（两次各 6 条，`findings=[]`、无 body 快照）正是后者：
   // 命中串在原始 JSON 里带转义（`\uXXXX`/`%XX`），而投影里是解码后的字符，字面比对必然失配。
-  if (unseenSecret(body, rawText, projection.parts.join("\n"), { direction, rawText })) {
+  if (unseenSecret(body, rawText, projection.parts.join("\n"), { direction, rawText, coverageDiagnostics })) {
     return "shape_partial_coverage";
   }
   return reasonFor(direction, body, present, coverage);
@@ -131,7 +138,7 @@ function unseenSecret(
   body: Record<string, unknown>,
   rawText: string,
   scannedText: string,
-  ctx: { readonly direction: Direction; readonly rawText: string },
+  ctx: { readonly direction: Direction; readonly rawText: string; readonly coverageDiagnostics: boolean },
 ): boolean {
   if (!mayContainSecret(body, rawText)) return false;
   const texts = candidateTexts(body, rawText);
@@ -140,7 +147,7 @@ function unseenSecret(
     if (finding === undefined) continue;
     // 先落诊断：`shape_partial_coverage` 与 `findings=[]` 同时出现时，
     // 这一行就是唯一的线索（哪一趟扫描、命中串、投影里为什么不算「看过」）。
-    diagnostic(ctx.direction, finding, { index, scannedText });
+    if (ctx.coverageDiagnostics) diagnostic(ctx.direction, finding, { index, scannedText });
     return true;
   }
   return false;
@@ -167,17 +174,8 @@ function firstUnseenFinding(text: string, scannedText: string): UnseenFinding | 
  * 足以分辨"哪种凭据"，不足以还原凭据本体。
  */
 function diagnostic(direction: Direction, unseen: UnseenFinding, ctx: { index: number; scannedText: string }): void {
-  const where = `${direction}/scan#${ctx.index}@${unseen.offset}`;
-  const snippet = `hit=${clip(unseen.hit)} projection=${unseen.found}`;
-  console.error(`[llmveto] shape_partial_coverage ${where} ${snippet} projectionChars=${ctx.scannedText.length}`);
+  console.error(renderCoverageDiagnostic({ direction, scanIndex: ctx.index, offset: unseen.offset, hit: unseen.hit, found: unseen.found, projectionChars: ctx.scannedText.length }));
 }
-
-/** 诊断行里的文本截断：足够看清是哪种凭据前缀，又不会把凭据本体整串落进日志。 */
-function clip(value: string): string {
-  return value.length <= DIAGNOSTIC_CLIP ? value : `${value.slice(0, DIAGNOSTIC_CLIP)}…`;
-}
-
-const DIAGNOSTIC_CLIP = 12;
 
 /**
  * 判据命中的详情：偏移、命中串、以及"在投影里为什么不算看过"。

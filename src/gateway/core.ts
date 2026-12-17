@@ -124,6 +124,8 @@ export interface GatewayConfig {
    * core 不发环境变量，配置经参数进入，测试可显式构造。
    */
   readonly canaryRoutes?: readonly string[];
+  /** Opt-in bounded local diagnostics for the shape coverage guard. */
+  readonly coverageDiagnostics?: boolean;
 }
 
 /** SL-01/D-07：归并重投影单元的 meta 标记（advance:false 时由 core 统一打标，单一真相源）。 */
@@ -219,6 +221,10 @@ export class GatewayCore {
    */
   acceptedRules(): readonly string[] {
     return this.cfg.acceptedRules ?? [];
+  }
+
+  coverageDiagnosticsEnabled(): boolean {
+    return this.cfg.coverageDiagnostics === true;
   }
 
   /**
@@ -871,7 +877,7 @@ async function postToUpstream(url: string, forwardedBody: string, authorization:
  * 1.8ms → 4.5ms，超相对门）。
  */
 function judgeShape(
-  req: { readonly body: string; readonly routePrefix?: string | null; readonly managedRoute?: boolean },
+  req: { readonly body: string; readonly routePrefix?: string | null; readonly managedRoute?: boolean; readonly coverageDiagnostics?: boolean },
   reqParsed: Record<string, unknown> | null,
 ): {
   readonly shape: ReturnType<typeof shapeVerdict>;
@@ -879,7 +885,7 @@ function judgeShape(
   readonly degradedReason?: string;
 } {
   if (req.managedRoute !== true) return { shape: NOTHING_SHAPE };
-  const shape = shapeVerdict("request", reqParsed, req.routePrefix ?? null, true, req.body);
+  const shape = shapeVerdict("request", reqParsed, req.routePrefix ?? null, true, req.body, req.coverageDiagnostics === true);
   if (shape.reason === null) return { shape };
   if (shape.block) return { shape, blockReason: shape.reason };
   // 非受管路径的覆盖降级：不阻断，但必须可查——挂到 outcome.reason 上落链。
@@ -900,7 +906,7 @@ export async function handleChatCompletions(
   // 解析结果直接交给 scanRequest 复用，避免同一份 body 被 JSON.parse 两遍。
   // CI 的 G2 512KB 档实测：多解析一次就是 0.44ms，足以把这一档推过门槛。
   const reqParsed = tryParseJson(req.body);
-  const judge = judgeShape(req, reqParsed);
+  const judge = judgeShape({ ...req, coverageDiagnostics: core.coverageDiagnosticsEnabled() }, reqParsed);
   if (judge.blockReason !== undefined) return blockedBeforeForward([], false, req.body, judge.blockReason);
   const degradedReason = judge.degradedReason;
   const reqScan = core.scanRequest(req.body, req.headers, transport, cmdDedup, shapeFormat(judge.shape), reqParsed);

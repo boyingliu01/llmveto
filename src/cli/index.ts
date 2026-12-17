@@ -20,6 +20,7 @@ import { clientCoverageChecks } from "./client-coverage.ts";
 import type { Adapter, Env } from "../adapters/index.ts";
 import { EvidenceWriter } from "../evidence/writer.ts";
 import { startGateway } from "../gateway/server.ts";
+import { coverageDiagnosticsEnabledFromEnv } from "../gateway/coverage-diagnostics.ts";
 import { validateRegistryFile } from "../shared/registry-file-schema.ts";
 import { FingerprintStore } from "../fingerprint/store.ts";
 import { doctorFingerprintCheck, trustReport } from "../fingerprint/trust.ts";
@@ -351,6 +352,7 @@ function buildGatewayConfig(
     // 不能把具体 provider 名写进 core.ts 的常量——那是随软件分发的，而 provider 名是
     // 部署相关的；写死会让其他用户的 provider 静默不注入。
     ...canaryRoutesFrom(env),
+    coverageDiagnostics: coverageDiagnosticsEnabledFromEnv(env),
   };
 }
 

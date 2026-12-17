@@ -26,6 +26,16 @@ Tests (`tests/integration/instruction-spans-response.test.ts`): history hit + be
 allowed; a hit in the current instruction still blocks; a response that itself contains the pattern
 is still vetoed.
 
+### Changed
+
+**Docs that state a version now follow VERSION, and the release gate checks them (#9).**
+
+`SECURITY.md` said the supported line was `0.2.x`, `CONTRIBUTING.md` pointed at a tool (`oxlint`)
+that does not exist, `docs/KNOWN-ISSUES.md` was stamped `v0.13.x`, and both READMEs stated `Version
+0.3.0` as current — while VERSION was 0.17.35. `release-gate.mjs` grew a `docs-freshness` step
+(four fail-loud assertions, same shape as the existing `changelog` step) so these cannot silently
+rot again; the version claims in the docs now point at `VERSION` / npm instead of a literal.
+
 ## [0.18.2] - 2026-12-17
 
 ### Fixed

@@ -98,7 +98,8 @@ function resolveShim(cmd, args) {
  */
 function spawnOrError(file, finalArgs, options) {
   try {
-    return { result: spawnSync(file, finalArgs, options) };
+    // file 来自 resolveShim()（上面 run() 的固定调用名），不是外部输入；与 provider-probe.ts 同一形态。
+    return { result: spawnSync(file, finalArgs, options) }; // nosemgrep: javascript.lang.security.detect-child-process.detect-child-process
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
@@ -629,6 +630,62 @@ function changelogStep() {
   }
 }
 
+/**
+ * 文档自检（issue #9）：会随版本过期的自述必须跟着 VERSION 走，否则用户读到的
+ * 「支持哪一版 / 该报不该报」是几十个版本之前的答案。
+ *
+ * 判据是「文档里不应出现的过期事实串」而不是措辞——润色文案不会误伤。
+ */
+function docsFreshnessStep() {
+  const { version } = readPkg();
+  checkSecurityTable(version);
+  checkContributingLint();
+  checkKnownIssuesStamp(version);
+  checkReadmeVersion(version);
+}
+
+/** SECURITY.md 的支持版本表不得写死某个小版本（写死了会让报告者以为当前线不受支持）。 */
+function checkSecurityTable(version) {
+  const text = readOrThrow(join(ROOT, "SECURITY.md"), "release-gate: SECURITY.md");
+  const staleMinor = /^\|\s*\d+\.\d+\.x\s*\|\s*yes\s*\|$/m.exec(text);
+  if (staleMinor === null) return;
+  fail(`SECURITY.md 的支持版本表写死了过期小版本: ${staleMinor[0].trim()}`, [
+    `  当前 package.json version = ${version}；写死的小版本会让安全报告者以为当前线不受支持。`,
+    "  改成跟随 npm latest 的表述，不要写死具体小版本。",
+  ]);
+}
+
+/** CONTRIBUTING.md 的 lint 行必须指向 package.json 里真实存在的 biome。 */
+function checkContributingLint() {
+  const text = readOrThrow(join(ROOT, "CONTRIBUTING.md"), "release-gate: CONTRIBUTING.md");
+  const lint = /^\|\s*`bun run lint`\s*\|([^|]*)\|$/m.exec(text);
+  if (lint?.[1].includes("biome")) return;
+  fail(`CONTRIBUTING.md 的 bun run lint 行未指向 biome: ${lint === null ? "(缺该行)" : lint[0].trim()}`, [
+    "  package.json 的 lint 是 biome；文档指一个不存在的工具会让新贡献者找不到。",
+  ]);
+}
+
+/** KNOWN-ISSUES.md 头部的"管到哪个版本"必须等于当前 VERSION。 */
+function checkKnownIssuesStamp(version) {
+  const text = readOrThrow(join(ROOT, "docs/KNOWN-ISSUES.md"), "release-gate: KNOWN-ISSUES.md");
+  const stamp = /^> Last updated: (\d{4}-\d{2}-\d{2}) \(v([0-9.]+)\)$/m.exec(text);
+  if (stamp !== null && stamp[2] === version) return;
+  fail(`docs/KNOWN-ISSUES.md 头部版本戳与 package.json 不一致: ${stamp === null ? "(缺该行)" : stamp[0]}`, [
+    `  当前 package.json version = ${version}；读者靠它判断边界文档是否覆盖当前版本。`,
+  ]);
+}
+
+/** 中英 README 不得写死当前版本串（应当指向 VERSION / npm，否则每一版都过期）。 */
+function checkReadmeVersion(version) {
+  for (const doc of ["README.md", "README.zh-CN.md"]) {
+    const text = readOrThrow(join(ROOT, doc), `release-gate: ${doc}`);
+    if (!/Version\s+`?\d+\.\d+\.\d+`?\./.test(text)) continue;
+    fail(`${doc} 里写死了当前版本串（应当指向 VERSION / npm；当前 ${version}）`, [
+      "  写死的版本号每一版都过期，且会与「现状」措辞一起误导读者。",
+    ]);
+  }
+}
+
 async function main() {
   if (process.env.RELEASE_GATE_RUNNING === "1") {
     // 兜底层：主防线是 publishDryRunStep 的 --ignore-scripts（prepublishOnly 不触发）；
@@ -657,6 +714,7 @@ async function main() {
     // 放在 pack 之前：这是纯文件检查且是"改了代码却忘了写 CHANGELOG"的唯一拦截点，
     // 越早红越省时间。CI 侧同一判据在 GitHub Release 步，失败时 tag 已不可变。
     ["changelog", changelogStep],
+    ["docs-freshness", docsFreshnessStep],
     ["pack", () => packStep(ctx)],
     ["install-tarball", () => installTarballStep(ctx)],
     ["smoke", () => smokeStep(ctx)],

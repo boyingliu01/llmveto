@@ -1,0 +1,7 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/boyingliu01/llmveto/security/advisories/new
+    about: >-
+      Security defects (detection bypass, fail-closed violation, evidence-chain integrity, daemon
+      compromise) must NOT be filed as public issues. See SECURITY.md for scope and what to include.

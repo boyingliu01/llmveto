@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { V1_MAPPING } from "../../src/policy/mapping.ts";
@@ -344,5 +344,40 @@ describe("README 能力表与 V1_MAPPING 一致（issue #7 防再漂移）", () 
   it("两份 README 都写了「8 个里 3 个能阻断」", () => {
     expect(readRel("README.md")).toMatch(/3 of the 8 checkers can block/);
     expect(readRel("README.zh-CN.md")).toMatch(/8 个 checker 里有 3 个/);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// issue #13：docs/FEEDBACK.md 让用户"选一个模板"，但 .github/ 下没有 ISSUE_TEMPLATE/。
+// 指引指向不存在的模板 —— 与 #9 的 SECURITY.md 0.2.x 同型。这里把两者钉在一起。
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("FEEDBACK.md 提到的 issue 模板真的存在（issue #13）", () => {
+  const REPO = fileURLToPath(new URL("../../", import.meta.url));
+  const exists = (rel: string): boolean => existsSync(`${REPO}${rel}`);
+
+  it("FEEDBACK.md 说的三类模板都有对应文件", () => {
+    const feedback = readFileSync(`${REPO}docs/FEEDBACK.md`, "utf8");
+    expect(feedback).toContain("Select the appropriate template (Bug Report / Feature Request / Question)");
+    for (const file of ["bug_report.md", "feature_request.md", "question.md"]) {
+      expect(exists(`.github/ISSUE_TEMPLATE/${file}`), `缺 .github/ISSUE_TEMPLATE/${file}`).toBe(true);
+    }
+  });
+
+  it("每个模板都有 GitHub 认的 front matter：name 与 about（issue 形式是 name/description）", () => {
+    for (const file of ["bug_report.md", "feature_request.md", "question.md"]) {
+      const text = readFileSync(`${REPO}.github/ISSUE_TEMPLATE/${file}`, "utf8");
+      const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+      expect(fm, `${file} 没有 YAML front matter`).not.toBeNull();
+      expect(fm?.[1]).toMatch(/^name:\s*\S/m);
+      expect(fm?.[1]).toMatch(/^about:\s*\S/m);
+    }
+  });
+
+  it("config.yml 存在且是合法 YAML（安全报告指向私密渠道，不是公开 issue）", () => {
+    const cfg = readFileSync(`${REPO}.github/ISSUE_TEMPLATE/config.yml`, "utf8");
+    expect(cfg).toMatch(/^blank_issues_enabled:\s*(true|false)/m);
+    expect(cfg).toContain("security/advisories/new");
+    expect(cfg).toContain("SECURITY.md");
   });
 });

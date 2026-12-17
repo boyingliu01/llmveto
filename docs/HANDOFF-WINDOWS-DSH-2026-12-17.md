@@ -8,13 +8,13 @@
 
 | 项 | 值 | 怎么查 |
 |---|---|---|
-| 源码版本 | `0.18.2`（本文随该版本提交） | `cat VERSION` |
-| npm latest | `0.18.0`（0.18.1 / 0.18.2 **未发布**） | `npm view llmveto version` |
-| WSL 全局安装 | 0.18.1（本地 tarball，非 npm） | `npm ls -g llmveto` |
+| 源码版本 | `0.18.2` | `cat VERSION` |
+| npm latest | `0.18.2`（2026-12-17 已发布） | `npm view llmveto version` |
+| WSL 全局安装 | 0.18.2（registry 安装） | `npm ls -g llmveto` |
 | WSL 网关 | systemd `llmveto.service`，从全局 dist 启动 | `systemctl --user status llmveto` |
 | 证据链 | `/home/bull/.llmveto/evidence.jsonl`（append-only，勿拼接） | `llmveto verify` |
 
-三个版本号不一致是**有意的**：0.18.1 = 诊断开关（本地验证），0.18.2 = daemon stderr 落盘（本次交接），均未走 npm 发布；发布流程见 `docs/release/publishing.md`。
+0.18.1（诊断开关）与 0.18.2（daemon stderr 落盘）已于 2026-12-17 发布：tag `v0.18.2` + GitHub Release + npm latest，网关已升级重启并验证。发布流程见 `docs/release/publishing.md`。
 
 ## 2. 已完成
 
@@ -42,9 +42,9 @@ journalctl --user -u llmveto -n 50 | grep shape_partial_coverage
 
 拿到 `scan#N@offset` 后按调查文档第 3 节分类定位。
 
-### 3.3 未发布
+### 3.3 发布状态
 
-0.18.1 / 0.18.2 未发 npm。发布前跑 `node scripts/release-gate.mjs`，流程 `docs/release/publishing.md`。
+0.18.2 已于 2026-12-17 发布（本地 `node scripts/release-gate.mjs` 11 步全过 → tag 推送触发 release 工作流 → npm publish + GitHub Release 均成功）。0.18.1 是从未上 npm 的本地 tarball，**无需补发**——已被 0.18.2 取代。下次发版沿用同一流程。
 
 ## 4. Windows 一次性设置
 

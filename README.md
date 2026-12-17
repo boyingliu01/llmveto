@@ -40,10 +40,17 @@ It runs on loopback, you point your agent at it instead of at the relay, and it:
 |---|---|
 | **Blocks** | credentials leaving through tool calls — the one rule with blocking power, because a credential leak is not recoverable afterwards |
 | **Blocks** | invisible-character tracking (zero-width watermarks), on both raw and escape-sequence forms |
+| **Blocks** | malformed tool-call structure — a tool call whose shape the agent could not have produced |
 | **Warns** | model substitution, by response-field consistency and by periodic fingerprint probes |
 | **Warns** | usage misreporting, comparing the relay's token counts against a local estimate |
 | **Warns** | dependency-targeted injection — install hooks forced on, or inline code loading a package you did not ask for |
 | **Records** | every request and response into an append-only hash chain you can `llmveto verify` |
+
+**3 of the 8 checkers can block on a finding**: `egress-secret-scan`, `invisible-unicode-scan`,
+and `tool-call-shape`. The other five only warn. Two rules inside warn-level checkers can still
+escalate to block when they match: `credential-file-read` (in `dangerous-command-scan`) and
+`canary-detected-in-response` (in `canary-return-scan`). See
+[`src/policy/mapping.ts`](src/policy/mapping.ts) for the authoritative map.
 
 It is **fail-closed** on the blocked paths: a checker that crashes or times out blocks
 rather than letting the request through. When the gateway blocks a request, its error body

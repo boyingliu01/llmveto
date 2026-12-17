@@ -36,10 +36,16 @@
 |---|---|
 | **阻断** | 凭据经 tool-call 出境——唯一有阻断权的规则，因为凭据泄露事后无法挽回 |
 | **阻断** | 隐形字符追踪（零宽水印），原始形态与转义形态都扫 |
+| **阻断** | tool-call 结构异常——agent 不可能产出的那种调用形态 |
 | **告警** | 模型偷换：响应字段自洽性 + 周期指纹探针 |
 | **告警** | usage 虚报：用本地估算比对中转站自报的 token 数 |
 | **告警** | 依赖定向注入：强制开启 install hook，或内联代码加载你没要求的包 |
 | **留痕** | 每个请求与响应进一条 append-only 哈希链，可用 `llmveto verify` 校验 |
+
+**8 个 checker 里有 3 个命中即阻断**：`egress-secret-scan`、`invisible-unicode-scan`、
+`tool-call-shape`；其余 5 个只告警。告警级 checker 里有两条规则命中可升为阻断：
+`credential-file-read`（在 `dangerous-command-scan`）与 `canary-detected-in-response`
+（在 `canary-return-scan`）。权威映射见 [`src/policy/mapping.ts`](src/policy/mapping.ts)。
 
 阻断路径上是 **fail-closed**：checker 崩溃或超时一律阻断，不放行。前置拒绝的响应还会给出
 原因类别和静态建议，不回显命中内容。本版仅解释类别，不提供请求关联或证据查询命令。

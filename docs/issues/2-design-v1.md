@@ -82,6 +82,11 @@ v1 只实现 OpenCode 与 Delphi 两个适配器。**每个适配器必须导出
 
 - **安全类 checker**（按 action 属性圈定 = v1 中映射为 `block` 的 checker 集合：`egress-secret-scan`（请求侧）+ `invisible-unicode-scan`（响应侧））：强制同步，**禁止**降级为异步放行；超各自预算 → 判 `verdict=error` → 按 REQ §术语定案映射为 `action=block`（超时=拒绝），evidence `reason="checker_timeout"`。`egress-secret-scan` 走 G3 body 分档预算；`invisible-unicode-scan` 走**每 chunk 门预算**（单 chunk 扫描 p95 计入 G1，不设独立 G3 硬超时——因其作用于响应流，超时语义即"该 chunk 未在 G1 预算内返回"，命中即按 `error→block` 终止流）。
 - **观测类 checker**（v1 = 无；v2 起的 usage 落盘、provider 健康监测等）：超预算可降级为异步记录 + 告警，不阻塞流。
+- **v2a 之后的变更**（本节写于 v1；集合以 `src/policy/mapping.ts` 的 `V1_MAPPING` 为准）：新增
+  `tool-call-shape`（finding → block，安全类）；`canary-return-scan` 的 `finding` 基础档是 warn，
+  只有规则级 `canary-detected-in-response` 升 block；`dangerous-command-scan` 同理，
+  `credential-file-read` 是唯一可升 block 的规则。**8 个 checker 里 finding 即 block 的有 3 个**：
+  `egress-secret-scan`、`invisible-unicode-scan`、`tool-call-shape`。
 - G1/G2 阈值为 v1 冻结承诺值；若 BUILD 期基准实测无法满足，**必须走 ADR 修订并公开记录**，禁止静默放宽。
 - **G2/G3 交叠判定口径（回应"合法慢扫描落在两门之间"）**：G2 是**统计门**（p95，衡量整体回归，超阈=性能回退，进回退阻断合并流程但不阻断单笔请求）；G3 是**单笔硬超时门**（单 checker 单次执行上限，超阈=`verdict=error`→`block`）。一次扫描若耗时落在 [G2 p95, G3) 区间：它是 G2 意义上的回退信号（计入基准、可能触发 PR 回退告警），但**不是** G3 超时，请求仍正常放行——两门口径独立，不互相覆盖。
 - **慢环境已知运行时行为（登记，不粉饰）**：在远慢于 CI 基准的开发机上，接近 G3 上限的大请求可能被超时判定为 `block`。G-BENCH 前置门**必须报告 G3 口径的 p99（非仅 p95）**，且 512KB 档须满足 `p99_scan < G3 × 0.6`，否则按 ADR 同步上调 G3 分档值——把"超时阻断率"作为可测量、有退出条件的验收项，而非假设不存在。

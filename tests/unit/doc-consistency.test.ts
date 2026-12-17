@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { V1_MAPPING } from "../../src/policy/mapping.ts";
 
 /**
  * S-DOCS（v2a 切片 SL-15）：文档订正的 grep 型守卫（AC-V2a-15 / AC-V2a-16①-⑦ +
@@ -296,5 +297,52 @@ describe("v2b-A 文档守卫（REQ-V2bA-13b / REQ-V2bA-12）", () => {
     expect(licenses).toContain("smol-toml");
     expect(licenses).toContain("BSD-3-Clause");
     expect(licenses).toContain("1.9.1");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 能力表与策略映射的一致性（issue #7）：README 的 "What it does" 表说漏了
+// `tool-call-shape`（v2a 加的 block 类 checker），且全文没写「8 个里 3 个能阻断」。
+// 这条守卫把 README 里点名的 block checker 集合钉到 `V1_MAPPING` 上——改映射就得改文档。
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("README 能力表与 V1_MAPPING 一致（issue #7 防再漂移）", () => {
+  const readRel = (rel: string): string => readFileSync(fileURLToPath(new URL(`../../${rel}`, import.meta.url)), "utf8");
+  /** V1_MAPPING 里 finding === "block" 的 checker 集合（唯一权威来源）。 */
+  const blockCheckers = (): string[] =>
+    Object.entries(V1_MAPPING)
+      .filter(([, m]) => m.finding === "block")
+      .map(([id]) => id);
+  /**
+   * 取 "What it does" / "它做什么" 那一节（到下一个 `## ` 之前）。
+   * 断言必须限定在这一节里：checker 名字在威胁矩阵里也出现过，全文 grep 会在
+   * "表里根本没写" 的情况下通过——那就不是守这个约定。
+   */
+  const abilitySection = (doc: string, heading: string): string => {
+    const text = readRel(doc);
+    const start = text.indexOf(`## ${heading}`);
+    if (start < 0) throw new Error(`${doc} 缺 '## ${heading}' 节`);
+    const rest = text.slice(start + heading.length + 3);
+    const next = rest.indexOf("\n## ");
+    return next < 0 ? rest : rest.slice(0, next);
+  };
+
+  it("三处能阻断的 checker 都在 V1_MAPPING 里，且两份 README 的能力节里点名了它们", () => {
+    const blocked = blockCheckers();
+    expect(blocked.length, "V1_MAPPING 的 finding→block checker 数变了，README 的能力表要跟着改").toBe(3);
+    for (const [doc, heading] of [
+      ["README.md", "What it does"],
+      ["README.zh-CN.md", "它做什么"],
+    ] as const) {
+      const section = abilitySection(doc, heading);
+      for (const id of blocked) {
+        expect(section, `${doc} 的「${heading}」节里没有点名能阻断的 checker ${id}`).toContain(id);
+      }
+    }
+  });
+
+  it("两份 README 都写了「8 个里 3 个能阻断」", () => {
+    expect(readRel("README.md")).toMatch(/3 of the 8 checkers can block/);
+    expect(readRel("README.zh-CN.md")).toMatch(/8 个 checker 里有 3 个/);
   });
 });

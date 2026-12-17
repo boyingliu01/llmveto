@@ -343,7 +343,7 @@ Exit codes: `0` success, `1` the command failed, `2` bad usage — except `audit
 
 ## Status
 
-The v1 product shell is complete (M1–M3): real path routing, adapters that truly read/write configs + real doctor drift, portable dist distribution (ADR-0001), background daemon lifecycle, CLI black-box smoke + daemon lifecycle E2E. The security core (proxy core / checkers / fail-closed / evidence chain) has been real since v0.1. The v2a detection core landed in v0.3.0: T1a canary return scan, T2a tool-call shape, T3a thinking signature, T4a usage reconciliation, per-checker stream windows and budgets. Version `0.3.0`. See the [ROADMAP](docs/issues/5-roadmap.md).
+The v1 product shell is complete (M1–M3): real path routing, adapters that truly read/write configs + real doctor drift, portable dist distribution (ADR-0001), background daemon lifecycle, CLI black-box smoke + daemon lifecycle E2E. The security core (proxy core / checkers / fail-closed / evidence chain) has been real since v0.1. The v2a detection core landed in v0.3.0: T1a canary return scan, T2a tool-call shape, T3a thinking signature, T4a usage reconciliation, per-checker stream windows and budgets. Current version: see [`VERSION`](VERSION) (or `npm view llmveto version`). See the [ROADMAP](docs/issues/5-roadmap.md).
 
 **Evidence trust statement (quoted verbatim from the [REQ](docs/issues/1-req-threat-model.md))**: the evidence chain's adversary is "accidental corruption and cheap tampering", not "a process that can read and write your disk". Claiming "tamper-proof" would be an over-promise.
 

@@ -1,6 +1,6 @@
 # Frequently Asked Questions (FAQ)
 
-> For internal trial users of llmveto v0.3.0. Last updated: 2026-11-02
+> For internal trial users of llmveto. Last updated: 2026-12-17
 
 ---
 

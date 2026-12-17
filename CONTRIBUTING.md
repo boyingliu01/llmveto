@@ -32,7 +32,7 @@ chain) additionally require a reproduction test that fails before the fix and pa
 | `bun run test` | Full test suite (vitest on Node) |
 | `bun run test:coverage` | Tests + coverage gate (threshold 80%) |
 | `bun run typecheck` | `tsc --noEmit` |
-| `bun run lint` | oxlint |
+| `bun run lint` | `biome check . --no-errors-on-unmatched` (Biome) |
 | `bun run build` | Produce the pure-ESM `dist/` distribution artifact |
 
 Commit messages follow conventional-commit style with a scope, e.g. `feat(gateway): …`,

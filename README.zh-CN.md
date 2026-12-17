@@ -289,7 +289,7 @@ llmveto canary rotate  # 轮换 canary（在线经 daemon loopback 控制通道�
 
 ## 状态
 
-v1 产品外壳已补齐（M1–M3）：真实路径路由、adapters 真实读写配置 + doctor 真漂移、可移植 dist 分发（ADR-0001）、后台 daemon 生命周期、CLI 黑盒冒烟 + daemon 生命周期 E2E。安全内核（反代核 / checker / fail-closed / evidence 链）自 v0.1 即真实。v2a 检测核心随 v0.3.0 落地：T1a 金丝雀回流扫描、T2a tool-call 结构、T3a thinking 签名、T4a usage 对账、按 checker 分持的流式窗口与执行预算。版本 `0.3.0`。详见 [ROADMAP](docs/issues/5-roadmap.md)。
+v1 产品外壳已补齐（M1–M3）：真实路径路由、adapters 真实读写配置 + doctor 真漂移、可移植 dist 分发（ADR-0001）、后台 daemon 生命周期、CLI 黑盒冒烟 + daemon 生命周期 E2E。安全内核（反代核 / checker / fail-closed / evidence 链）自 v0.1 即真实。v2a 检测核心随 v0.3.0 落地：T1a 金丝雀回流扫描、T2a tool-call 结构、T3a thinking 签名、T4a usage 对账、按 checker 分持的流式窗口与执行预算。当前版本见 [`VERSION`](VERSION)（或 `npm view llmveto version`）。详见 [ROADMAP](docs/issues/5-roadmap.md)。
 
 **evidence 信任声明（原样引自 [REQ](docs/issues/1-req-threat-model.md)）**：evidence 链的对抗对象是"意外损坏与廉价篡改"，不是"能读写你磁盘的进程"。声称"防篡改"即为过度承诺。
 

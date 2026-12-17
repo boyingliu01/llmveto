@@ -4,8 +4,13 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.2.x | yes |
-| < 0.2.0 | no |
+| latest minor line on npm | yes |
+| older minor lines | no |
+
+"latest minor line" means the `0.<minor>.x` series of the newest version published to npm
+(check with `npm view llmveto version`); fixes ship as patch releases on that line.
+Any release older than the current minor line is unsupported — please reproduce on the latest
+published version before reporting.
 
 ## Reporting a vulnerability
 

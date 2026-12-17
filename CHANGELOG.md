@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [0.18.2] - 2026-12-17
+
+### Fixed
+
+Daemon startup now redirects child stderr to `<state-dir>/gateway.stderr.log`, so opt-in coverage diagnostics persist instead of being discarded by the detached process. The log path is local and opt-in; no response or evidence behavior changes.
+
 ## [0.18.1] - 2026-12-17
 
 ### Added

@@ -264,7 +264,7 @@ llmveto stop
 | `LLMVETO_DSH_DIRECT_PROVIDERS` | Providers you deliberately keep pointing straight at the upstream, comma-separated. `doctor` stops reporting them as drift. A declaration changes only whether it counts as a fault — not where the traffic goes |
 | `LLMVETO_DSH_MANAGED_PROVIDERS` | Which DSH profile providers `--write-managed-config` may rewrite, comma-separated. **Unset = rewrite none** (this tool ships no provider names). Providers not listed are left byte-for-byte untouched, so a deliberately direct provider is never pulled back through the gateway |
 | `LLMVETO_CANARY_ROUTES` | Extra route keys (`client/provider`, comma-separated) that get canary injection. Needed when a provider has its own route instead of a shared one (e.g. DSH per-provider `/dsh/<id>`). Unset = only the built-in routes |
-| `LLMVETO_COVERAGE_DIAGNOSTICS` | Set to `1` or `true` to emit bounded, redacted `shape_partial_coverage` diagnostics to the gateway's stderr. Off by default; never written to evidence or returned to clients |
+| `LLMVETO_COVERAGE_DIAGNOSTICS` | Set to `1` or `true` to emit bounded, redacted `shape_partial_coverage` diagnostics to the daemon stderr log (`<state-dir>/gateway.stderr.log`). Off by default; never written to evidence or returned to clients |
 
 ## Development environment
 

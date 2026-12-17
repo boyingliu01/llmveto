@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
 import { join, resolve } from "node:path";
@@ -195,17 +195,33 @@ function tryReadUrlFile(ctx: CliCtx): string | null {
 /** 派生 detached daemon：stateDir 经 env 传给子进程（ctx 不跨进程），其余网关配置随 process.env 继承。 */
 function spawnDetachedDaemon(script: string, dir: string, env: Readonly<Record<string, string | undefined>>): ChildProcess {
   try {
-    const child = spawn(process.execPath, [script, "start"], {
-      cwd: process.cwd(),
-      env: { ...process.env, ...env, LLMVETO_DAEMON_CHILD: "1", LLMVETO_STATE_DIR: dir },
-      detached: true,
-      stdio: "ignore",
-    });
+    const child = spawnWithStderrLog(script, dir, env);
     child.unref();
     return child;
   } catch (err) {
     // 同步抛（execPath 不可执行等）在此翻译成启动失败；异步失败仍由握手轮询发现。
     throw new Error(`cannot spawn daemon process: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+  }
+}
+
+/**
+ * 打开日志 fd → spawn → 关闭 fd 的完整生命周期。
+ *
+ * 抽成独立函数是为了让 fd 的"必关"由 try/finally 结构保证（成败各关一次、无判空分支），
+ * 而不是在调用方用 `if (logFd !== undefined)` 补——那样会把 CCN 推过棘轮基线。
+ * 父进程在 spawn 后立即关掉自己的副本，之后日志只由子进程持有。
+ */
+function spawnWithStderrLog(script: string, dir: string, env: Readonly<Record<string, string | undefined>>): ChildProcess {
+  const logFd = openSync(join(dir, "gateway.stderr.log"), "a");
+  try {
+    return spawn(process.execPath, [script, "start"], {
+      cwd: process.cwd(),
+      env: { ...process.env, ...env, LLMVETO_DAEMON_CHILD: "1", LLMVETO_STATE_DIR: dir },
+      detached: true,
+      stdio: ["ignore", "ignore", logFd],
+    });
+  } finally {
+    closeSync(logFd);
   }
 }
 

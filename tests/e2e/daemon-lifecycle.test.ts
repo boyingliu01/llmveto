@@ -162,4 +162,25 @@ suite("M3 daemon lifecycle (spawn real CLI)", () => {
     expect(existsSync(pidFile)).toBe(false);
     expect(existsSync(join(dir, "gateway.url"))).toBe(false);
   }, 60_000); // 跨进程 e2e：起停真实 daemon + 子进程编译启动，全量并行跑时 20s 默认值会误杀
+
+  it("opt-in coverage diagnostics are persisted in the daemon stderr log", async () => {
+    dir = mkdtempSync(join(tmpdir(), "llmveto-daemon-log-"));
+    mock = await startMockUpstream({ transport: "non-stream", body: '{"ok":true}' });
+    const s = cli(["start"], { LLMVETO_STATE_DIR: dir, LLMVETO_PORT: "0", LLMVETO_UPSTREAM_BASE_URL: mock.url, LLMVETO_COVERAGE_DIAGNOSTICS: "1" });
+    expect(s.status).toBe(0);
+    const url = readFileSync(join(dir, "gateway.url"), "utf8").trim();
+    const marker = ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+    const response = await fetch(`${url}/claude/anthropic/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hello" }], metadata: { note: marker } }),
+    });
+    await response.text();
+    expect(response.status).toBe(502);
+    const logPath = join(dir, "gateway.stderr.log");
+    expect(await waitUntil(() => existsSync(logPath) && readFileSync(logPath, "utf8").includes("shape_partial_coverage"), 3000)).toBe(true);
+    const log = readFileSync(logPath, "utf8");
+    expect(log).toContain("hit=sk-ant-api03…");
+    expect(log).not.toContain(marker);
+  }, 60_000);
 });

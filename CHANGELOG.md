@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file. The format is a
 take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## Coverage gaps and versions that are not on npm
+
+This file is not a complete inventory of releases. Two asymmetries are known (verified against
+`registry.npmjs.org/llmveto` on 2026-12-18):
+
+- **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
+  gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, and `0.18.3`
+  (the current `VERSION`, awaiting its tag). They were written in the CHANGELOG but the tag /
+  publish step did not happen.
+- **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
+  `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
+  published tarballs.
+
+The release workflow now re-checks the registry after publishing so the first case cannot be
+created again silently; the second is history and is not backfilled.
+
 ## [0.18.3] - 2026-12-17
 
 ### Fixed

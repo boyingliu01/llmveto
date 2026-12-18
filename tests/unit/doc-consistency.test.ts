@@ -381,3 +381,34 @@ describe("FEEDBACK.md 提到的 issue 模板真的存在（issue #13）", () => 
     expect(cfg).toContain("SECURITY.md");
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// issue #10：CHANGELOG 里有节、npm 上没有那个版本。读者照 CHANGELOG 去
+// `npm i llmveto@0.17.33` 会 ETARGET。这里把「说明段还在」和「列出的版本确实
+// 在 CHANGELOG 里有节」钉住——不联网，联网的对照是 release.yml 的 post-publish 步。
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("CHANGELOG 顶部说明了「不在 npm 上的版本」（issue #10）", () => {
+  const REPO = fileURLToPath(new URL("../../", import.meta.url));
+  const changelog = readFileSync(`${REPO}CHANGELOG.md`, "utf8");
+
+  it("有一节叫 Coverage gaps and versions that are not on npm", () => {
+    expect(changelog).toMatch(/^## Coverage gaps and versions that are not on npm/m);
+  });
+
+  it("被列为未发布的版本号，在 CHANGELOG 里都真的有节", () => {
+    // 只取"从未发布"那一条：第二条 bullet 列的是「npm 有、CHANGELOG 无」的版本，
+    // 它们的号在 CHANGELOG 里本来就没节 —— 把它也扫进来会永远红。
+    const neverLine = /versions that were never published[\s\S]*?(?=\n- \*\*)/i.exec(changelog)?.[0] ?? "";
+    const ids = [...neverLine.matchAll(/`(\d+\.\d+\.\d+)`/g)].map((m) => m[1]);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) {
+      expect(changelog.includes(`## [${id}]`), `CHANGELOG 没有 ${id} 的节`).toBe(true);
+    }
+  });
+
+  it("写明 npm i 会 ETARGET，并给出与 npm 上不同的那一侧（有节无 npm）", () => {
+    expect(changelog).toContain("ETARGET");
+    expect(changelog).toContain("0.17.12");
+  });
+});

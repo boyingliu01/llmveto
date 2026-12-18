@@ -45,6 +45,10 @@ Commit messages follow conventional-commit style with a scope, e.g. `feat(gatewa
 - The ubiquitous language is frozen in [CONTEXT.md](CONTEXT.md); the English README and all
   public-facing documents must use the fixed translations from its Glossary section
   (e.g. *vetting* for 过闸, *stream termination* for 终止流, *evidence* stays as-is).
+- [`.sprint-state/`](.sprint-state/) is the internal review workspace (Delphi transcripts, phase
+  outputs, internal tooling) — **not product documentation**. A few files there are inputs to
+  gates and tests, so it is tracked; see [its README](.sprint-state/README.md). Nothing in it is
+  a contract: `docs/` and `src/` decide.
 
 ## README bilingual rule
 

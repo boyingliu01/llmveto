@@ -50,6 +50,15 @@ that does not exist, `docs/KNOWN-ISSUES.md` was stamped `v0.13.x`, and both READ
 (four fail-loud assertions, same shape as the existing `changelog` step) so these cannot silently
 rot again; the version claims in the docs now point at `VERSION` / npm instead of a literal.
 
+**The published latency figures are now labelled as loopback numbers, and a real-upstream harness exists (#14).**
+
+Every number came from a mock upstream on `127.0.0.1`, which answers "is the gateway itself slow"
+but not "what does enabling it cost against a real relay" — 1.5 ms in front of a 50 ms round trip
+is not the same proposition as 1.5 ms in front of 5 ms. `bench/http-harness-real.ts` measures the
+same paired delta over TLS against a real base URL (manual, not in CI); KNOWN-ISSUES states what
+the published numbers do and do not cover, and both READMEs point at it next to the bench command.
+No threshold or baseline changes.
+
 ## [0.18.2] - 2026-12-17
 
 ### Fixed

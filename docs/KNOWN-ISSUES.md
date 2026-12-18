@@ -574,6 +574,31 @@ around 1.2 ms; `ubuntu-latest` CI is the authoritative environment for that gate
 - If thresholds are exceeded consistently, file an issue with benchmark output
 - Consider running the gateway on a dedicated machine for production use
 
+### What the published latency numbers measure (and what they do not)
+
+Every number above comes from a **loopback mock upstream**: the bench harness starts the gateway and
+the upstream in one process, both on `127.0.0.1`, and measures the paired difference
+`t(through the gateway) − t(direct)`. That answers "is the gateway itself slow" — it does **not**
+answer "what does enabling the gateway cost me against a real relay, over a real network".
+
+Those are different questions. Adding 1.5 ms in front of a 50 ms round trip is not the same
+proposition as adding 1.5 ms in front of a 5 ms loopback call; TLS handshakes, DNS, and the relay's
+own RTT are not in the measurement at all. The loopback figure is an honest floor for the gateway's
+own cost and nothing more.
+
+For the real-network version there is a manual harness — same method, real upstream, not run in CI
+(network jitter, credentials, and the cost of a few hundred real requests):
+
+```bash
+LLMVETO_BENCH_REAL_UPSTREAM=https://api.openai.com \
+LLMVETO_BENCH_REAL_KEY=sk-… \
+LLMVETO_BENCH_REAL_MODEL=gpt-4o-mini \
+bun run bench/http-harness-real.ts
+```
+
+It prints the same paired-delta percentiles over TLS against your upstream. Do not quote one number
+as the other.
+
 ---
 
 ### Budget Overrun Behavior

@@ -289,6 +289,14 @@ Requirements: **Bun ≥ 1.1** (package management + test/build driver) and **Nod
 > `npx vitest run --coverage <changed tests>` for TypeScript projects and requires `coverage/coverage-summary.json`.
 > Standardizing on vitest avoids local-green/commit-red splits and additionally verifies Node compatibility of the runtime.
 
+**Latency benchmarks.** `npm run bench` measures the paired delta
+`t(through the gateway) − t(direct)` against a **loopback mock upstream** — it answers "is the
+gateway itself slow", not "what does the gateway cost against a real relay". For the real-network
+version (same method, real upstream, manual, not in CI) run
+`bench/http-harness-real.ts` with `LLMVETO_BENCH_REAL_UPSTREAM` / `LLMVETO_BENCH_REAL_KEY`; see
+[KNOWN-ISSUES §What the published latency numbers measure](docs/KNOWN-ISSUES.md#what-the-published-latency-numbers-measure-and-what-they-do-not).
+The two numbers are not interchangeable.
+
 **Running the gateway as a service (WSL/Linux).** The daemon can be supervised by systemd
 instead of `llmveto start`. Two details are load-bearing: `LLMVETO_DAEMON_CHILD=1` must be set,
 because `start` otherwise detaches a child and immediately exits (systemd would then restart it

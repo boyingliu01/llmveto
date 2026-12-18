@@ -254,6 +254,13 @@ llmveto stop
 > `npx vitest run --coverage <changed tests>`，并要求 `coverage/coverage-summary.json`。
 > 统一用 vitest 可避免本地绿、提交红的分裂，同时顺带验证运行时的 Node 兼容性。
 
+**延迟基准。** `npm run bench` 测的是配对增量 `t(经网关) − t(直连)`，上游是 **loopback mock**——
+它回答「网关自己不慢」，不回答「对着真实中转站，网关让我多花多少」。真实网络的版本（同一套方法、
+真实上游、手动跑、不进 CI）见 `bench/http-harness-real.ts`，用 `LLMVETO_BENCH_REAL_UPSTREAM` /
+`LLMVETO_BENCH_REAL_KEY` 运行；说明见
+[KNOWN-ISSUES §公开的延迟数字测的是什么](docs/KNOWN-ISSUES.md#what-the-published-latency-numbers-measure-and-what-they-do-not)。
+两个数字不能互相替代。
+
 **以服务方式运行网关（WSL/Linux）。** 可以让 systemd 托管守护进程，而不是用 `llmveto start`。
 有两个点必须写对：一是 **`LLMVETO_DAEMON_CHILD=1` 必须设置**，因为 `start` 默认会派生脱离终端的
 子进程后立即退出，systemd 会把它当作崩溃并反复重启；二是 `ExecStart` 应指向系统 Node（如

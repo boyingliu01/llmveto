@@ -309,6 +309,44 @@ Environment variables (`LLMVETO_PORT`, `LLMVETO_UPSTREAMS`, …) belong in an
 `EnvironmentFile` readable only by the service user (for example `~/.config/llmveto/env`,
 mode `600`); `LLMVETO_UPSTREAMS` carries provider endpoints and must not be committed.
 
+## How to verify yourself
+
+**One thing first: not a single number in this repo comes from a real relay.** Every step below
+runs against this repo's own mocks and fixtures; `bench/*`, the detection matrix and the
+false-positive matrix are **self-verification** — they show the detection logic implements the
+spec, not that it measures correctly against some real relay. The one real-network step is #3; it
+needs your own key, and **nobody has run it yet**.
+
+1. **Self-verification in the repo (mock upstream).** `bun install && bun run test` runs the full
+   suite; `bun run test:coverage` adds the coverage gate (lines / functions / branches / statements,
+   80% each — the same one CI and the pre-commit hook run).
+2. **The 13 evil-relay opponents (nightly only).** Skipped by default; turn it on explicitly with
+   `RELAY_MATRIX=1 npx vitest run tests/integration/relay-detection.test.ts`
+   (measured locally: `49 passed (49)`, about 2 seconds). ⚠️ The current implementation **only reads
+   `expected.verdict` / `expected.action` / `expected.rationale` from the fixtures and never sends a
+   request to a relay URL** (the suite's only `.url` assertion is `testRelay.url` in the
+   lifecycle test, and it checks the address shape, not a request), so this is
+   self-verification too — the number says "fixtures agree with the checkers", not "the gateway
+   caught an opponent in real traffic".
+3. **Real-upstream G1 TTFT delta (manual, not in CI).**
+   `LLMVETO_BENCH_REAL_UPSTREAM=https://… LLMVETO_BENCH_REAL_KEY=… LLMVETO_BENCH_REAL_MODEL=gpt-4o-mini bun run bench/http-harness-real.ts`
+   — 3 warmup requests, N = 20, prints the p50 / p95 / p99 delta between through-the-gateway and
+   direct. Definitions: [KNOWN-ISSUES §what the published latency numbers measure](docs/KNOWN-ISSUES.md#what-the-published-latency-numbers-measure-and-what-they-do-not).
+4. **Evidence-chain integrity.** `bun run llmveto verify` checks the SHA-256 chain of the
+   append-only evidence log. The trust boundary is in [Status](#status): it does not resist an
+   equal-privilege adversary rewriting the whole chain, and **tail truncation is undetectable in
+   principle on a machine without external anchoring** — there is only a negative-contract test for it.
+5. **Managed-path coverage.** `bun run llmveto doctor` reports which managed config paths are
+   actually covered — it is tri-state (PASS / SKIP / FAIL), and SKIP is not a pass.
+
+To get **detection numbers from a real relay** (detection rate / false-positive rate) there is no
+ready-made harness here: step 2 cannot be pointed at one (it never sends a request) and step 3
+measures latency, not detection. The path is to run the gateway in front of the relay you actually
+use (`llmveto start`, point your agent at it, let real traffic through) and read the findings out of
+`~/.llmveto/evidence.jsonl` (or `$LLMVETO_STATE_DIR/evidence.jsonl`). Nobody has done that yet, and
+no such numbers exist in this repo or in issue #12 — if you do it, paste the commands and the raw
+counts there.
+
 ## CLI
 
 Ten commands, no stubs — every one does what it says or reports that it cannot.

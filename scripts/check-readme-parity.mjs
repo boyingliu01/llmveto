@@ -47,6 +47,8 @@ const HEADING_PAIRS = [
   ["分发与 runtime 承诺（两个不同的承诺，勿混用）", "Distribution and runtime promises (two different promises — do not conflate)"],
   ["快速开始（安装 · 部署 · 试用）", "Quick start (install · deploy · try)"],
   ["开发环境", "Development environment"],
+  // issue #12：给外部读者一条可跟随的「自己验证」路径（双文件同批加入）
+  ["如何自己验证", "How to verify yourself"],
   ["CLI", "CLI"],
   ["状态", "Status"],
   ["2026-09-27 安全修复（DeepSeek harness 接管审计发现）", "2026-09-27 security fixes (found by the DeepSeek-harness takeover audit)"],

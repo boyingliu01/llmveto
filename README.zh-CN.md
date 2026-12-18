@@ -271,6 +271,39 @@ llmveto stop
 环境变量（`LLMVETO_PORT`、`LLMVETO_UPSTREAMS` 等）应放在只有服务用户可读的 `EnvironmentFile`
 里（例如 `~/.config/llmveto/env`，权限 `600`）；`LLMVETO_UPSTREAMS` 含供应商端点，不得入库。
 
+## 如何自己验证
+
+**先说清一件事：仓库里没有任何一个数字来自真实中转站。** 本章的每一步都跑在本仓库自己的
+mock / fixture 上；`bench/*`、detection 矩阵与 false-positive 矩阵都是**自证**——它们证明
+检测逻辑实现了规范，不证明它在某个真实中转站上测得准。真实网络的那一步在第 3 条，需要
+你自己有 key，且当前**没有任何人跑过**。
+
+1. **仓库内自证（mock 上游）。** `bun install && bun run test` 跑全量测试；
+   `bun run test:coverage` 加上覆盖率门禁（lines / functions / branches / statements 各 80%，
+   CI 与 pre-commit 钩子用的是同一条）。
+2. **13 个 evil-relay 对手（nightly 才跑）。** 默认跳过，显式开：
+   `RELAY_MATRIX=1 npx vitest run tests/integration/relay-detection.test.ts`
+   （本机实测 `49 passed (49)`，约 2 秒）。⚠️ 当前实现**只读 fixture 里的
+   `expected.verdict` / `expected.action` / `expected.rationale`，从不向 relay 的 URL 发请求**
+   （套件里唯一一次 `.url` 断言是启停用例里的 `testRelay.url`，只断言地址格式，不发请求），
+   所以它同样属于自证——
+   这个数字说明「fixture 与检查器对得上」，不说明「网关在真实流量里抓到了某个对手」。
+3. **真实上游的 G1 TTFT 增量（手动跑，不进 CI）。**
+   `LLMVETO_BENCH_REAL_UPSTREAM=https://… LLMVETO_BENCH_REAL_KEY=… LLMVETO_BENCH_REAL_MODEL=gpt-4o-mini bun run bench/http-harness-real.ts`
+   ——WARMUP 3 次、N 20 次配对请求，输出经网关与直连的 p50 / p95 / p99 增量。
+   口径见 [KNOWN-ISSUES §公开的延迟数字测的是什么](docs/KNOWN-ISSUES.md#what-the-published-latency-numbers-measure-and-what-they-do-not)。
+4. **evidence 链完整性。** `bun run llmveto verify` 校验 append-only 证据链的 SHA-256 链。
+   信任边界写在 [状态](#状态) 一节：不抵抗同权限对手重写整条链，**尾部截断在本机无外部锚定时
+   原理上不可检测**，只有一条 negative-contract 测试。
+5. **受管路径覆盖。** `bun run llmveto doctor` 报出哪些受管配置路径被真正接管——它是三态的
+   （PASS / SKIP / FAIL），SKIP 不算通过。
+
+要得到**真实中转站上的检测数字**（检出率 / 误报率），这里没有现成的工具：第 2 条没法指向真实
+中转站（它从不发请求），第 3 条测的是延迟不是检测。可行路径是把网关架在你实际用的中转站前面
+（`llmveto start`，把 agent 指过来，让它跑真实流量），然后从 `~/.llmveto/evidence.jsonl`
+（或 `$LLMVETO_STATE_DIR/evidence.jsonl`）里读 findings。目前没有任何人做过这件事，仓库和 issue #12
+里都没有这样的数字——如果你做了，请把命令与原始计数贴到 issue #12。
+
 ## CLI
 
 v2a 将命令集由 5 扩为 6（新增 `llmveto canary rotate`；未实现的命令仍不留 stub）。分发物为 `dist/cli/index.js`（`llmveto`）；开发态用 `bun run llmveto <cmd>` 或 `bun run src/cli/index.ts <cmd>`：

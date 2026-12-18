@@ -412,3 +412,42 @@ describe("CHANGELOG 顶部说明了「不在 npm 上的版本」（issue #10）"
     expect(changelog).toContain("0.17.12");
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// issue #12：仓库里没有一个数字来自真实中转站，读者也没有一条可跟随的验证路径。
+// 这里守两件事：① 两份 README 都有「如何自己验证」这一节，并点出三条各自独立的
+// 验证入口；② 这一节必须自己承认"全部是自证"——否则它就是又一个读起来像
+// 第三方实测的段落。判据守**约定**（这一节存在并自我披露边界），不守措辞。
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("README 有可跟随的「如何自己验证」一节（issue #12）", () => {
+  const README_EN = readFileSync(fileURLToPath(new URL("../../README.md", import.meta.url)), "utf8");
+  const README_ZH = readFileSync(fileURLToPath(new URL("../../README.zh-CN.md", import.meta.url)), "utf8");
+  /** 取某个 H2 节（到下一个 `## ` 之前）——纯字符串切片，不碰 IO。 */
+  const h2Section = (text: string, doc: string, heading: string): string => {
+    const start = text.indexOf(`## ${heading}\n`);
+    if (start < 0) throw new Error(`${doc} 缺 '## ${heading}' 节`);
+    const rest = text.slice(start + heading.length + 4);
+    const next = rest.indexOf("\n## ");
+    return next < 0 ? rest : rest.slice(0, next);
+  };
+
+  for (const [doc, text, heading] of [
+    ["README.md", README_EN, "How to verify yourself"],
+    ["README.zh-CN.md", README_ZH, "如何自己验证"],
+  ] as const) {
+    it(`${doc} 的「${heading}」节同时给出 relay 矩阵与真实上游 bench 的入口`, () => {
+      const section = h2Section(text, doc, heading);
+      // 两条入口各自独立：一条把 nightly 才跑的 13 对手矩阵显式打开，
+      // 一条是唯一需要真实 key 的真实网络基准。
+      expect(section, `${doc} 没给出 RELAY_MATRIX=1 的入口`).toContain("RELAY_MATRIX=1");
+      expect(section, `${doc} 没给出真实上游 bench 的入口`).toContain("http-harness-real.ts");
+      expect(section, `${doc} 没给出真实上游需要的环境变量`).toContain("LLMVETO_BENCH_REAL_UPSTREAM");
+    });
+  }
+
+  it("两份 README 都自我披露：仓库里没有来自真实中转站的数字", () => {
+    expect(README_EN).toMatch(/not a single number in this repo comes from a real relay/i);
+    expect(README_ZH).toMatch(/没有任何一个数字来自真实中转站/);
+  });
+});

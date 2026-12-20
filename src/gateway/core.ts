@@ -3,7 +3,7 @@ import { renderRejectionBody } from "./rejection-diagnostics.ts";
 import { checkersFor, CHECKER_THREAT_BY_ID, REGISTRY } from "./registry.ts";
 import { handleStreaming } from "./stream-delivery.ts";
 import { HTTP_STATUS } from "../shared/http-status.ts";
-import { G1_PER_CHUNK, g3BudgetForBodyBytes, runStreamWithBudget, runWithBudget } from "./budget.ts";
+import { budgetFor, g3BudgetForBodyBytes, runStreamWithBudget, runWithBudget, streamBudgetFor } from "./budget.ts";
 import { initialWindow, isWindowStore, recombineWindow, type WindowStore } from "./window-store.ts";
 import {
   buildRequestScanUnit, buildResponseScanUnit, declaredToolsMeta, instructionSpansOf,
@@ -246,15 +246,6 @@ export class GatewayCore {
     return [...checkersFor(side), ...extra.filter((c) => directionsOf(c).includes(side))];
   }
 
-  /**
-   * D-09：checkerId 的本次预算（ms）。注入 override 只影响被点名 checker（AC-V2a-27③），
-   * 其余走 defaultMs（调用点按路径传入 G3 档位值或 G1_PER_CHUNK）。
-   */
-  private budgetFor(checkerId: string, defaultMs: number): number {
-    const override = this.cfg.checkerBudgetMs?.get(checkerId);
-    return override !== undefined ? override : defaultMs;
-  }
-
   /** 请求侧扫描 + policy → action；返回 action 与 evidence findings。 */
   scanRequest(
     bodyText: string,
@@ -270,7 +261,7 @@ export class GatewayCore {
     // D-09 默认接线（AC-V2a-27①）：请求体路径按 body 字节数走 G3 分档。
     const defaultBudget = g3BudgetForBodyBytes(Buffer.byteLength(bodyText, "utf8"));
     const inputs = this.checkersIncludingInjected("request")
-      .map((spec) => runRequestSpec(spec, scanUnit, defaultBudget, cmdDedup, (id, d) => this.budgetFor(id, d)))
+      .map((spec) => runRequestSpec(spec, scanUnit, defaultBudget, cmdDedup, (id, d) => budgetFor(this.cfg, id, d)))
       .filter((x): x is PolicyInput => x !== null);
     return { inputs, scanUnit };
   }
@@ -283,7 +274,7 @@ export class GatewayCore {
     const spec = this.checkersIncludingInjected(unit.direction).find((c) => c.id === "dangerous-command-scan");
     if (spec === undefined) return [];
     // 2026-12-02：与 runStreamSpec 同口径——按单元字节取预算，不让 12ms 延迟门冒充判定上限。
-    const result = safeRun((u: ScanUnit) => checkDangerousCommandWithDedup(u, dedup), unit, this.streamBudgetFor(spec.id, unit));
+    const result = safeRun((u: ScanUnit) => checkDangerousCommandWithDedup(u, dedup), unit, streamBudgetFor(this.cfg, spec.id, unit));
     return [{ checkerId: spec.id, safetyClass: spec.safetyClass, threat: spec.threat, result }];
   }
 
@@ -297,7 +288,7 @@ export class GatewayCore {
     for (const spec of this.checkersIncludingInjected("response")) {
       const fn = spec.runNonStream as NonStreamChecker | undefined;
       if (!fn) continue;
-      const r = safeRun(fn, unit, this.budgetFor(spec.id, defaultBudget));
+      const r = safeRun(fn, unit, budgetFor(this.cfg, spec.id, defaultBudget));
       inputs.push({ checkerId: spec.id, safetyClass: spec.safetyClass, threat: spec.threat, result: r });
     }
     return inputs;
@@ -375,34 +366,14 @@ export class GatewayCore {
     // 现在按帧字节数走 G3 分档（与请求侧同一套档位），12ms 只是下限：小帧仍用 G1 门，
     // 大帧按其实际规模取预算。
     if (spec.runStream) {
-      const budget = this.streamBudgetFor(spec.id, unit);
+      const budget = streamBudgetFor(this.cfg, spec.id, unit);
       const [result, returned] = runStreamWithBudget(spec.runStream, prev, unit, budget);
       const window = ctx.advance ? this.advanceWindow(ctx.ledger, spec.id, prev, returned, ctx.sourceText) : prev;
       return { input: this.policyInput(spec as CheckerSpec, result), window };
     }
     if (!spec.runNonStream) return null;
-    const result = safeRun(spec.runNonStream, unit, this.budgetFor(spec.id, this.streamBudgetFor(spec.id, unit)));
+    const result = safeRun(spec.runNonStream, unit, budgetFor(this.cfg, spec.id, streamBudgetFor(this.cfg, spec.id, unit)));
     return { input: this.policyInput(spec as CheckerSpec, result) };
-  }
-
-  /**
-   * 流式单元的单帧预算：G1 门与 G3 分档取**较大者**，且封顶在 G3 顶档。
-   *
-   * 两个量回答不同的问题，取大者是唯一不会把"延迟目标"错误升级成"安全判据"的写法：
-   *   - G1_PER_CHUNK 是"这一帧不该明显拖慢首字节"——下限，保小帧的既有口径不变；
-   *   - g3BudgetForBodyBytes 是"这个规模的内容允许花多久判完"——按帧字节分档。
-   * 注入的 checkerBudgetMs 仍然优先（D-09 ③），保持既有覆盖语义。
-   *
-   * **硬上限回应 Delphi AR-02**（"大帧换更大预算"的绕过面）：上限就是 G3 顶档
-   * `G3_TIER_512KB`，`g3BudgetForBodyBytes` 对超表尾的输入本就归顶档，所以
-   * `Math.max` 的结果天然不会超过 120ms——不存在"发一个 100MB 帧就换到无限预算"。
-   * 另需注意：流式响应侧的两个主要安全类 checker（canary-return-scan、
-   * dangerous-command-scan）都对文本做 4096 字符尾部裁剪，单帧成本与帧大小无关，
-   * 这条上限对它们只是形式保障。真正的成本放大面是 tool-call-shape（按 cumulative
-   * 字节累积），它另有 256KiB 硬顶（STREAM_WINDOW_OVERFLOW_LIMIT）。
-   */
-  private streamBudgetFor(checkerId: string, unit: ScanUnit): number {
-    return this.budgetFor(checkerId, Math.max(G1_PER_CHUNK, g3BudgetForBodyBytes(Buffer.byteLength(unit.text, "utf8"))));
   }
 
   scanResponseStreamChunk(

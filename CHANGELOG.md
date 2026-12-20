@@ -7,18 +7,45 @@ take on [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 ## Coverage gaps and versions that are not on npm
 
 This file is not a complete inventory of releases. Two asymmetries are known (verified against
-`registry.npmjs.org/llmveto` on 2026-12-18):
+`registry.npmjs.org/llmveto` on 2026-12-20):
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
-  gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, and `0.18.3`
-  (the current `VERSION`, awaiting its tag). They were written in the CHANGELOG but the tag /
-  publish step did not happen.
+  gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`, and
+  `0.18.4` (the current `VERSION`, awaiting its tag). They were written in the CHANGELOG but the
+  tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
   published tarballs.
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.18.4] - 2026-12-20
+
+### Changed
+
+**`GatewayCore` lost two methods, and nothing else changed.** `budgetFor` and `streamBudgetFor` moved
+from private methods of `GatewayCore` into `src/gateway/budget.ts` (the single entry point for budget
+logic) and take `BudgetOverrides` — the `checkerBudgetMs` subset of `GatewayConfig` they actually
+read — so `budget.ts` still does not import `core.ts`. The D-09 / AC-V2a-27③ budget semantics, the
+G1/G3 deadlines and the AR-02 hard cap are unchanged; `tests/unit/gateway/stream-budget.test.ts` now
+imports the selector from `budget.ts` instead of casting the class to a private-method probe, and the
+budget-gate integration suite exercises the wiring through the real request path. This removes the
+two Gate 4 warnings the class carried (`clean-code.god-class`, `solid.srp` at 16 methods, limit 15):
+`npx xp-gate principles src/gateway/core.ts src/gateway/budget.ts` reports no violations.
+
+### Docs
+
+**The Windows `xp-gate check --all` blind spots are written down, with what was verified instead.**
+`docs/KNOWN-ISSUES.md` → *Gate Tooling Limitations* now records that the installed xp-gate (0.41.145)
+does not actually verify four gates in the `--all` scenario on Windows — Gate 3 ends as WARN, Gates
+1, 10 and 13 end as SKIP — together with the measured root causes (the 8,191-character `cmd.exe`
+argv ceiling for the TypeScript Gate 3 and Gate 10; `GATE_DIR` not passed and an empty diff for the
+CLI-run pre-commit gate bodies), the upstream reports (xp-gate#1050 for Gate 3 on Windows; #984/#985/#987,
+fixed in xp-gate 0.41.148), and the evidence that stands in for each gate here: Gate 3 passes for
+real with `XP_GATE_LIZARD_ARGV_BUDGET=8000`, Gate 13 runs with
+`GATE_DIR=$HOME/.config/xp-gate/adapters`, and Gate 1 / Gate 10 were run as tools directly
+(`npx biome check .`, `semgrep scan --config=p/security-audit`).
 
 ## [0.18.3] - 2026-12-17
 

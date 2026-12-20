@@ -24,7 +24,7 @@
  */
 
 import { performance } from "node:perf_hooks";
-import { G3_TIER_512KB, G3_TIER_TABLE } from "./budget-tiers.ts";
+import { G1_PER_CHUNK, G3_TIER_512KB, G3_TIER_TABLE } from "./budget-tiers.ts";
 
 // 转发保持既有导入面：`budget.ts` 仍是预算相关一切的单入口，拆分的只是实现所在文件。
 export { G1_PER_CHUNK, G3_TIER_8KB, G3_TIER_64KB, G3_TIER_512KB, G3_TIER_TABLE, STREAM_BUDGET } from "./budget-tiers.ts";
@@ -42,6 +42,45 @@ export function g3BudgetForBodyBytes(bodyBytes: number): number {
     if (bodyBytes <= tier.maxBytes) return tier.ms;
   }
   return G3_TIER_512KB;
+}
+
+/**
+ * 预算覆盖的来源：`GatewayConfig` 里真正被预算选择读到的字段。
+ *
+ * 刻意不 import `GatewayConfig`：`core.ts` 依赖 `budget.ts`，反向的 type-only 导入虽然
+ * 可擦除，但让预算选择只依赖一个结构类型，也把这部分从 `GatewayCore` 的方法数里拿出来
+ * （原先两个私有方法把它推过了 quality gate 的 15 个方法上限）。
+ */
+export interface BudgetOverrides {
+  readonly checkerBudgetMs?: ReadonlyMap<string, number>;
+}
+
+/**
+ * D-09：checkerId 的本次预算（ms）。注入 override 只影响被点名 checker（AC-V2a-27③），
+ * 其余走 defaultMs（调用点按路径传入 G3 档位值或 G1_PER_CHUNK）。
+ */
+export function budgetFor(cfg: BudgetOverrides, checkerId: string, defaultMs: number): number {
+  const override = cfg.checkerBudgetMs?.get(checkerId);
+  return override !== undefined ? override : defaultMs;
+}
+
+/**
+ * 流式单元的单帧预算：G1 门与 G3 分档取**较大者**，且封顶在 G3 顶档。
+ *
+ * 两个量回答不同的问题，取大者是唯一不会把"延迟目标"错误升级成"安全判据"的写法：
+ *   - G1_PER_CHUNK 是"这一帧不该明显拖慢首字节"——下限，保小帧的既有口径不变；
+ *   - g3BudgetForBodyBytes 是"这个规模的内容允许花多久判完"——按帧字节分档。
+ * 注入的 checkerBudgetMs 仍然优先（D-09 ③），保持既有覆盖语义。
+ *
+ * **硬上限回应 Delphi AR-02**（"大帧换更大预算"的绕过面）：上限就是 G3 顶档
+ * `G3_TIER_512KB`，`g3BudgetForBodyBytes` 对超表尾的输入本就归顶档，所以
+ * `Math.max` 的结果天然不会超过 120ms——不存在"发一个 100MB 帧就换到无限预算"。
+ * 另需注意：流式响应侧的两个主要安全类 checker（canary-return-scan、dangerous-command-scan）
+ * 都对文本做 4096 字符尾部裁剪，单帧成本与帧大小无关，这条上限对它们只是形式保障。
+ * 真正的成本放大面是 tool-call-shape（按 cumulative 字节累积），它另有 256KiB 硬顶。
+ */
+export function streamBudgetFor(cfg: BudgetOverrides, checkerId: string, unit: ScanUnit): number {
+  return budgetFor(cfg, checkerId, Math.max(G1_PER_CHUNK, g3BudgetForBodyBytes(Buffer.byteLength(unit.text, "utf8"))));
 }
 
 /** 超时改写形状（单一真相源）：evidence 一并丢弃（有意，R2 T-m3）。 */

@@ -1,7 +1,7 @@
 # Known Issues & Limitations
 
 > Transparent disclosure of v1/v2a limitations, residual risks, and known bugs for internal trial users.
-> Last updated: 2026-12-17 (v0.18.3)
+> Last updated: 2026-12-20 (v0.18.4)
 
 ---
 
@@ -864,6 +864,56 @@ not tested in CI. Use the npm distribution for production.
   negative control (a case that must still fail). This is the same discipline as the probe-validity
   rule in AGENTS.md, applied to configuration rather than to tools.
 
+### Windows `check --all` does not verify four gates on xp-gate 0.41.145 (three fixed upstream in 0.41.148)
+
+- **What happens (measured 2026-12-20 on this machine)**: `npx xp-gate check --all` exits 0 and
+  prints `10 passed / 3 not-applicable / 10 total`, but four of the gates it appears to have run are
+  not verified:
+  - **Gate 3** → `⚠️ WARN - lizard produced no parsable results; complexity not verified`
+  - **Gate 10** → `⏭️ SKIPPED - SAST (semgrep output unparseable)`; semgrep's own stderr:
+    `The command line is too long.`
+  - **Gate 13** → `⏭️ SKIPPED - Gate 13: Compiler Strictness (gate-13-compiler-strictness.sh not found)`
+  - **Gate 1** → `⏭️ SKIPPED - Code quality: no changed code files in this run (scope: diff)` on a
+    clean tree in the same run
+  The summary tally counts SKIP and WARN under `passed`; `10 passed` is not ten verified gates.
+- **Why (xp-gate-side, not an llmveto defect)**:
+  - *Gate 3 and Gate 10 — the `cmd.exe` 8,191-character argv ceiling.* The TypeScript gate
+    implementations pass every scanned file as an absolute path through `runTool`, which on Windows
+    runs through `cmd.exe` (`shell: true`). The 274 tracked files here add up to 14,403 characters
+    in one argv. Gate 3 sizes its lizard batches from `platformArgMax()`, which reads
+    `getconf ARG_MAX`; on Windows that fails and falls back to a Linux 2 MiB assumption, so the
+    budget is 1 MiB and all 274 paths go into one batch. Gate 10 (`gates/gate-9.ts`) passes 274
+    file targets to `semgrep` in one command. Reproduced directly: `spawnSync('lizard', [...274
+    paths], { shell: true })` returns status 1, empty stdout, `The command line is too long.`; the
+    same files in ≤ 8,000-character batches return 4,592 rows of CSV.
+  - *Gate 1 and Gate 13 — the CLI path that runs pre-commit gate bodies.* Under `--all` of 0.41.145
+    the gate bodies are invoked without `GATE_DIR`, so gate-13's entry cannot find its adapter
+    script and SKIPs; gate 1's body is given an empty diff instead of the tree and SKIPs. Both are
+    fixed in xp-gate 0.41.148 (#984, #985: `runBashGate` exports `GATE_DIR`, and full mode sets
+    `GATE_SCOPE=all`). Gate 10's argument shape changed there too (#987: directory targets +
+    `--include` per basename). Gate 3's TS path is unchanged in 0.41.148. The shell-side Gate 3 was
+    xp-gate#613.
+- **Upstream**: xp-gate#1050 (TS Gate 3 on Windows, with the direct argv reproduction);
+  xp-gate#984 / #985 / #987 for the `--all` skips (fixed in 0.41.148).
+- **What was verified instead (same machine, same day)**:
+  - Gate 3: `XP_GATE_LIZARD_ARGV_BUDGET=8000 npx xp-gate check --all` → `✅ PASSED - All functions
+    within complexity threshold (5)`. The batched lizard run produced 4,592 function rows and no
+    function with CCN > 5. (The TS gate is flat-threshold; the `.ccn-baseline.json` ratchet belongs
+    to the pre-commit shell gate, which ran on the commit that added this entry.)
+  - Gate 13: with `GATE_DIR=$HOME/.config/xp-gate/adapters` the gate body runs and reports
+    `No staged C/C++ source files — nothing to compile` and `No compile-time checker declared`
+    (the repository is TypeScript). Nothing for this gate to compile, but the body ran.
+  - Gate 1: `npx biome check .` → 270 files checked, no errors or warnings (one informational
+    config-version suggestion).
+  - Gate 10: `semgrep scan --config=p/security-audit --disable-version-check --metrics=off .` →
+    279 tracked files scanned, 32 rules run, 0 findings, 0 errors.
+  - Gates 0/5/9/11/12/12b/12c and the shell-side Gate 3 are covered by `git commit`; the commit
+    that added this entry passed them.
+- **What to do with the verdict**: on xp-gate 0.41.145, do not read the `--all` summary as evidence
+  for Gates 1/3/10/13. On ≥ 0.41.148, Gates 1/10/13 should run; Gate 3 still needs a small
+  `XP_GATE_LIZARD_ARGV_BUDGET` until #1050 is fixed. The independent runs above are the evidence for
+  those gates in this repository right now.
+
 ### Evidence grows without bound; rotation is manual by design (2026-12-11)
 
 `evidence.jsonl` is a single append-only file. At ~31 KB per record it reached 305 MB in three
@@ -1156,6 +1206,11 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
+| 2026-12-20 | 0.18.4: `Gateway` budget helpers moved out of the class (Gate 4 clean); Windows `check --all` gate blind spots (Gate 1/3/10/13) registered with independent verification and upstream xp-gate#1050 |
+| 2026-12-17 | 0.18.3: response re-judgement grades history against the instruction window (#15 fixed); Windows covered in CI (#8) |
+| 2026-12-14 | Canary injection contradicts its own spec for requests with no user message (found); retracted the lizard-misattribution claim again |
+| 2026-12-12 | CCN reading error recorded and corrected |
+| 2026-12-11 | T1a tail-window fix recorded; manual evidence rotation documented |
 | 2026-11-24 | 0.6.1: canary recording replay re-established (P1-1); PEM false positive fixed; request-side grading incident registered |
 | 2026-11-24 | 0.6.0: `dangerous-command-scan` extended to the request side with rule-level grading; incident and residual coverage registered |
 | 2026-11-02 | v0.3.0: canary engine and four checkers shipped; corrected v2a status, budget semantics, and removed unverified bug claims |

@@ -1,7 +1,7 @@
 // @test REQ-V2a-12
 import { describe, expect, it } from "vitest";
+import { type BudgetOverrides, G1_PER_CHUNK, G3_TIER_512KB, G3_TIER_64KB, G3_TIER_8KB, streamBudgetFor } from "../../../src/gateway/budget.ts";
 import { GatewayCore } from "../../../src/gateway/core.ts";
-import { G1_PER_CHUNK, G3_TIER_512KB, G3_TIER_64KB, G3_TIER_8KB } from "../../../src/gateway/budget.ts";
 import { RULE_ID_MAX_LENGTH, isRuleHitReason, isValidRuleId, ruleHitReason } from "../../../src/shared/vocab.ts";
 import { validateEvidence } from "../../../src/evidence/schema.ts";
 import type { ScanUnit } from "../../../src/shared/types.ts";
@@ -28,45 +28,38 @@ const FRAME_600KB = 600 * LB_PER_KB;
 const INJECTED_BUDGET_MS = 7;
 const MIN_BUDGET_RATIO = 5;
 
-function core(): GatewayCore {
-  return new GatewayCore({ upstreamBaseUrl: "http://127.0.0.1:1", evidenceWriter: new EvidenceWriter("/tmp/llmveto-stream-budget-ev.jsonl") });
-}
-
-/** 内部预算选择器：它决定单帧的判定上限，正是本次修正的对象。 */
-type BudgetProbe = { streamBudgetFor(id: string, unit: ScanUnit): number };
-
-function budgetFor(core: GatewayCore, id: string, textBytes: number): number {
+/**
+ * 单帧预算选择器是 `budget.ts` 的模块级函数（`runStreamSpec` 等生产调用点直接调用它），
+ * 测试直接验证它：它决定单帧的判定上限，正是本次修正的对象。
+ * 注入覆盖通过 `BudgetOverrides`（`GatewayConfig` 的子集）传入。
+ */
+function budgetFor(cfg: BudgetOverrides, id: string, textBytes: number): number {
   const unit: ScanUnit = { direction: "response", transport: "stream", text: "x".repeat(textBytes), meta: {} };
-  return (core as unknown as BudgetProbe).streamBudgetFor(id, unit);
+  return streamBudgetFor(cfg, id, unit);
 }
 
 describe("2026-12-02: 流式单帧预算按帧字节分档（不再写死 12ms）", () => {
   it("小帧（1KB）取 G1 门与 G3 首档的较大者：12ms 延迟门不再单独决定判定上限", () => {
     // 1KB 落在 G3 的 ≤8KB 档（20ms）。MAX(12, 20) = 20——小帧的预算不再被 12ms 压住。
-    const budget = budgetFor(core(), "canary-return-scan", FRAME_SMALL);
+    const budget = budgetFor({}, "canary-return-scan", FRAME_SMALL);
     expect(budget).toBe(G3_TIER_8KB);
     expect(budget).toBeGreaterThanOrEqual(G1_PER_CHUNK);
   });
 
   it("大帧（600KB）按 G3 顶档取预算，远高于 12ms——负载抖动不再被当成安全判定", () => {
-    const budget = budgetFor(core(), "canary-return-scan", FRAME_600KB);
+    const budget = budgetFor({}, "canary-return-scan", FRAME_600KB);
     expect(budget).toBe(G3_TIER_512KB);
     expect(budget).toBeGreaterThan(G1_PER_CHUNK * MIN_BUDGET_RATIO);
   });
 
   it("中档帧按 G3 归档，且不低于 G1 门", () => {
-    const g = core();
-    expect(budgetFor(g, "canary-return-scan", FRAME_64KB)).toBe(G3_TIER_64KB);
-    expect(budgetFor(g, "canary-return-scan", FRAME_200KB)).toBe(G3_TIER_512KB);
+    expect(budgetFor({}, "canary-return-scan", FRAME_64KB)).toBe(G3_TIER_64KB);
+    expect(budgetFor({}, "canary-return-scan", FRAME_200KB)).toBe(G3_TIER_512KB);
   });
 
   it("注入的 checkerBudgetMs 仍优先（D-09 ③ 覆盖语义不变）", () => {
-    const g = new GatewayCore({
-      upstreamBaseUrl: "http://127.0.0.1:1",
-      evidenceWriter: new EvidenceWriter("/tmp/llmveto-stream-budget-ev.jsonl"),
-      checkerBudgetMs: new Map([["canary-return-scan", INJECTED_BUDGET_MS]]),
-    });
-    expect(budgetFor(g, "canary-return-scan", FRAME_600KB)).toBe(INJECTED_BUDGET_MS);
+    const cfg: BudgetOverrides = { checkerBudgetMs: new Map([["canary-return-scan", INJECTED_BUDGET_MS]]) };
+    expect(budgetFor(cfg, "canary-return-scan", FRAME_600KB)).toBe(INJECTED_BUDGET_MS);
   });
 });
 
@@ -134,7 +127,10 @@ describe("2026-12-02: 内容命中阻断的顶层 reason（此前 33 条 blocked
   });
 
   it("端到端：tool_call 内的凭据读取经 scanRequest 真命中 blocking 规则（阻断路径的非空输入）", () => {
-    const g = core();
+    const g = new GatewayCore({
+      upstreamBaseUrl: "http://127.0.0.1:1",
+      evidenceWriter: new EvidenceWriter("/tmp/llmveto-stream-budget-ev.jsonl"),
+    });
     const body = JSON.stringify({
       model: "m",
       stream: true,

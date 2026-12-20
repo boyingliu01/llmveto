@@ -937,6 +937,14 @@ not tested in CI. Use the npm distribution for production.
     within complexity threshold (5)`. The batched lizard run produced 4,592 function rows and no
     function with CCN > 5. (The TS gate is flat-threshold; the `.ccn-baseline.json` ratchet belongs
     to the pre-commit shell gate, which ran on the commit that added this entry.)
+  - Gate 3, `GATE_DIR` variant: adding `GATE_DIR="$HOME/.config/xp-gate/adapters"` (the setting the
+    next bullet uses for Gate 13) makes Gate 3 run the hook-context shell body over the **whole
+    tracked tree** in flat-threshold mode: the file list reaches lizard as absolute Windows paths
+    (so the `tests/` filter does not drop test files), the repo-root `.ccn-baseline.json` ratchet is
+    not consulted, and `bench/`, `scripts/`, `var/` are graded as ordinary source. On 115352c this
+    also prints `✅ PASSED - All functions within complexity threshold (5)`; before 115352c it
+    blocked on one `tests/` callback (CCN 15) that the hook/ratchet run never grades, which is why
+    that callback was split (commit `115352c`, 22 tests before and after).
   - Gate 13: with `GATE_DIR=$HOME/.config/xp-gate/adapters` the gate body runs and reports
     `No staged C/C++ source files — nothing to compile` and `No compile-time checker declared`
     (the repository is TypeScript). Nothing for this gate to compile, but the body ran.

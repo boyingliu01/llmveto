@@ -23,6 +23,12 @@ const ACCUMULATED_BYTES_KEY = "accumulatedBytes";
 
 interface ToolCallShape { name: string; arguments: string }
 
+/** 网关结构化下传的调用形状（meta.tool_call_shapes）：名字与参数都可缺席。 */
+interface MetaCallShape {
+  readonly name?: string;
+  readonly arguments?: string;
+}
+
 function isToolCall(obj: unknown): obj is ToolCallShape {
   if (!obj || typeof obj !== "object") return false;
   const o = obj as Record<string, unknown>;
@@ -70,17 +76,18 @@ function makeFinding(rule_id: string): Finding {
   return { checker: CHECKER_ID, threat: "T2a", verdict: "finding", severity: "high", rule_id };
 }
 
-function checkUnknownTool(call: ToolCallShape, declared: readonly string[]): Finding | null {
-  return declared.includes(call.name) ? null : makeFinding("unknown-tool-name");
+function checkUnknownTool(name: string, declared: readonly string[]): Finding | null {
+  return declared.includes(name) ? null : makeFinding("unknown-tool-name");
 }
 
 function checkMissingRequired(
-  call: ToolCallShape,
+  name: string,
+  rawArgs: string,
   reqMap: Readonly<Record<string, readonly string[]>>,
 ): Finding | null {
-  const fields = reqMap[call.name];
+  const fields = reqMap[name];
   if (!fields?.length) return null;
-  const args = parseArgs(call.arguments);
+  const args = parseArgs(rawArgs);
   if (args === null) return null;
   return fields.some((f) => !(f in args)) ? makeFinding("missing-required-args") : null;
 }
@@ -95,9 +102,46 @@ function parseArgs(raw: string): Record<string, unknown> | null {
   }
 }
 
-function checkInvalidJson(call: ToolCallShape): Finding | null {
-  try { JSON.parse(call.arguments); } catch { return makeFinding("invalid-json-arguments"); }
+function checkInvalidJson(rawArgs: string): Finding | null {
+  try { JSON.parse(rawArgs); } catch { return makeFinding("invalid-json-arguments"); }
   return null;
+}
+
+/**
+ * 结构化调用（`meta.tool_call_shapes`）→ 判定输入。
+ *
+ * 网关的扫描文本把工具名与 arguments 当普通片段拼接（`malicious_tool{"cmd":…}`），
+ * 文本提取器（extractToolCalls）只在**人造的** `{"name":…,"arguments":…}` 文本上命中。
+ * 真实响应路径改成由网关下传调用对象，本 checker 直接按对象判定；文本路径保留给
+ * 既有单测 / fixture 单元（无该 meta 键时回退）。0.3.0–0.18.3 缺的正是这段接线。
+ */
+function metaCallsOf(unit: ScanUnit): MetaCallShape[] | null {
+  const raw = unit.meta.tool_call_shapes;
+  if (!Array.isArray(raw)) return null;
+  return raw.map(metaCallOf).filter(isMetaCall);
+}
+
+/** 过滤 null 的守卫（保持 map 链式写法）。 */
+function isMetaCall(value: MetaCallShape | null): value is MetaCallShape {
+  return value !== null;
+}
+
+/** 单条 meta 调用：name / arguments 都可缺席（只有名字的帧、或只有参数碎片的帧）。 */
+function metaCallOf(raw: unknown): MetaCallShape | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  const call: { name?: string; arguments?: string } = {};
+  if (typeof rec.name === "string") call.name = rec.name;
+  const args = argumentTextOf(rec.arguments);
+  if (args !== undefined) call.arguments = args;
+  return call;
+}
+
+/** arguments 文本：字符串直取；对象（个别网关直发对象形态）JSON.stringify；其余不判。 */
+function argumentTextOf(raw: unknown): string | undefined {
+  if (typeof raw === "string") return raw;
+  if (raw === undefined || raw === null) return undefined;
+  return JSON.stringify(raw);
 }
 
 function declaredToolsOf(unit: ScanUnit): string[] {
@@ -117,19 +161,71 @@ function checkCall(
 ): Finding[] {
   const findings: Finding[] = [];
   if (declared.length) {
-    const f1 = checkUnknownTool(call, declared);
+    const f1 = checkUnknownTool(call.name, declared);
     if (f1) findings.push(f1);
-    const f2 = checkMissingRequired(call, reqMap);
+    const f2 = checkMissingRequired(call.name, call.arguments, reqMap);
     if (f2) findings.push(f2);
   }
-  const f3 = checkInvalidJson(call);
+  const f3 = checkInvalidJson(call.arguments);
   if (f3) findings.push(f3);
   return findings;
 }
 
-function checkUnit(unit: ScanUnit): CheckerResult {
-  const declared = declaredToolsOf(unit);
-  const reqMap = declaredRequiredOf(unit);
+/** Rule 1 & 2：仅当请求声明了 tools 且本次调用的名字已知。 */
+function nameFindings(
+  name: string,
+  rawArgs: string | undefined,
+  declared: readonly string[],
+  reqMap: Readonly<Record<string, readonly string[]>>,
+): Finding[] {
+  if (!declared.length) return [];
+  const out: Finding[] = [];
+  const f1 = checkUnknownTool(name, declared);
+  if (f1) out.push(f1);
+  if (rawArgs === undefined) return out;
+  const f2 = checkMissingRequired(name, rawArgs, reqMap);
+  if (f2) out.push(f2);
+  return out;
+}
+
+/**
+ * Rule 3：流式归并单元每帧都会送进来，arguments 可能仍是半个 JSON——与文本累积路径
+ * 的历史口径一致，含 `}` 才判有效性，否则合法 JSON 的前缀会被误判成非法。
+ */
+function judgeArgs(rawArgs: string | undefined, stream: boolean): Finding | null {
+  if (rawArgs === undefined) return null;
+  if (stream && !rawArgs.includes("}")) return null;
+  return checkInvalidJson(rawArgs);
+}
+
+function checkMetaCall(
+  call: MetaCallShape,
+  declared: readonly string[],
+  reqMap: Readonly<Record<string, readonly string[]>>,
+  stream: boolean,
+): Finding[] {
+  const findings: Finding[] = [];
+  if (call.name !== undefined) findings.push(...nameFindings(call.name, call.arguments, declared, reqMap));
+  const f3 = judgeArgs(call.arguments, stream);
+  if (f3) findings.push(f3);
+  return findings;
+}
+
+function checkMetaUnit(
+  calls: readonly MetaCallShape[],
+  declared: readonly string[],
+  reqMap: Readonly<Record<string, readonly string[]>>,
+  stream: boolean,
+): CheckerResult {
+  const findings = calls.flatMap((call) => checkMetaCall(call, declared, reqMap, stream));
+  return findings.length > 0 ? { verdict: "finding", evidence: findings } : { verdict: "clean", evidence: [] };
+}
+
+function checkTextUnit(
+  unit: ScanUnit,
+  declared: readonly string[],
+  reqMap: Readonly<Record<string, readonly string[]>>,
+): CheckerResult {
   for (const text of scanTexts(unit)) {
     const findings = extractToolCalls(text).flatMap((call) => checkCall(call, declared, reqMap));
     if (findings.length) return { verdict: "finding", evidence: findings };
@@ -137,13 +233,29 @@ function checkUnit(unit: ScanUnit): CheckerResult {
   return { verdict: "clean", evidence: [] };
 }
 
+function checkUnit(unit: ScanUnit): CheckerResult {
+  const declared = declaredToolsOf(unit);
+  const reqMap = declaredRequiredOf(unit);
+  const calls = metaCallsOf(unit);
+  if (calls !== null) return checkMetaUnit(calls, declared, reqMap, unit.transport === "stream");
+  return checkTextUnit(unit, declared, reqMap);
+}
+
 export const checkToolCallShapeNonStream: NonStreamChecker = (unit) => checkUnit(unit);
+
+/**
+ * 归并单元（带 meta.tool_call_shapes）与普通文本帧走完整判定（含工具名/参数结构）；
+ * 仅"纯文本载荷帧"（has_tool_call_payload 且无结构化 meta）沿用文本累积历史路径。
+ */
+function isTextPayloadFrame(chunk: ScanUnit): boolean {
+  return chunk.meta.has_tool_call_payload === true && chunk.meta.tool_call_shapes === undefined;
+}
 
 export const checkToolCallShapeStream: StreamChecker = (window, chunk) => {
   // 256KiB 硬顶的计量对象是**未闭合的 arguments 片段**（§4.2），不是普通正文。
   // content/reasoning 片不累积、不参与越顶判定：各片独立判定，正文长度不受此顶约束。
-  if (chunk.meta.has_tool_call_payload !== true) return [checkUnit(chunk), advance(window, chunk)] as const;
-  return judgeAccumulated(window, chunk);
+  if (isTextPayloadFrame(chunk)) return judgeAccumulated(window, chunk);
+  return [checkUnit(chunk), advance(window, chunk)] as const;
 };
 
 /** 窗口推进：cursor 前移，extra 原样透传（由调用方决定是否改写 extra）。 */

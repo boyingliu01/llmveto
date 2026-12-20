@@ -151,6 +151,88 @@ function collectToolPayloads(b: Record<string, unknown>, out: string[], meta: Re
   collectMessageToolCalls({ tool_calls: calls, function_call: legacy }, out);
 }
 
+/** 一条结构化工具调用（meta.tool_call_shapes 的元素；名字可缺席——仅携带名字的帧才有）。 */
+interface ToolCallPayload {
+  readonly name?: string;
+  readonly arguments?: string;
+}
+
+/**
+ * 响应体里的工具调用对象 → 结构化载荷（T2a `tool-call-shape` 的输入）。
+ *
+ * 为什么必须由这里提供：投影把工具名与 arguments 当**普通文本片段**拼接
+ * （`malicious_tool{"cmd":…}`），checker 的 JSON 形状提取器无法从文本还原调用结构；
+ * 且协议投影器只在请求侧记录结构化区间，响应侧拿不到 toolName。0.3.0–0.18.3 的
+ * tool-call-shape 因此从未在真实网关路径触发过——单元测试喂的是人造的
+ * `{"name":…,"arguments":…}` 文本，测试全绿但生产路径没有接线。
+ */
+function responseToolCallsOf(parsed: Record<string, unknown>): ToolCallPayload[] {
+  const out: ToolCallPayload[] = [];
+  collectChatToolCalls(parsed.choices, out);
+  collectAnthropicToolCalls(parsed.content, out);
+  collectResponsesToolCalls(parsed.output, out);
+  return out;
+}
+
+/** 数组里的对象项（非数组、非对象一律跳过）。 */
+function recordItemsOf(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is Record<string, unknown> => isRecord(item));
+}
+
+/** 按 type 过滤的对象条目（Anthropic 块 / Responses 项共用）。 */
+function typedItemsOf(value: unknown, type: string): Record<string, unknown>[] {
+  return recordItemsOf(value).filter((item) => item.type === type);
+}
+
+/** Chat 形态：choices[*].message / choices[*].delta 的 tool_calls[] 与 legacy function_call。 */
+function collectChatToolCalls(choices: unknown, out: ToolCallPayload[]): void {
+  for (const c of recordItemsOf(choices)) {
+    for (const box of recordItemsOf([c.message, c.delta])) {
+      pushToolCallShapes(toolCallObjectsOf(box), out);
+    }
+  }
+}
+
+/** Anthropic 形态：content[] 的 tool_use 块（name + input；input 对象按 JSON.stringify）。 */
+function collectAnthropicToolCalls(content: unknown, out: ToolCallPayload[]): void {
+  for (const block of typedItemsOf(content, "tool_use")) {
+    const shape = toolCallShapeOf({ name: block.name, arguments: block.input });
+    if (shape !== null) out.push(shape);
+  }
+}
+
+/** Responses 形态：output[] 的 function_call 项（name + arguments 平铺）。 */
+function collectResponsesToolCalls(output: unknown, out: ToolCallPayload[]): void {
+  for (const item of typedItemsOf(output, "function_call")) {
+    const shape = toolCallShapeOf(item);
+    if (shape !== null) out.push(shape);
+  }
+}
+
+/** 一批调用对象 → 结构化载荷（不可判定的条目跳过）。 */
+function pushToolCallShapes(calls: readonly unknown[], out: ToolCallPayload[]): void {
+  for (const tc of calls) {
+    const shape = toolCallShapeOf(tc);
+    if (shape !== null) out.push(shape);
+  }
+}
+
+/**
+ * 一条工具调用对象 → 结构化载荷：名字取 `function.name`（包裹）或 `name`（扁平），
+ * arguments 协议为字符串；对象形态按 JSON.stringify 入（与非标准网关直发同一口径）。
+ */
+function toolCallShapeOf(tc: unknown): ToolCallPayload | null {
+  if (!isRecord(tc)) return null;
+  const name = toolNameOf(tc, functionBoxOf(tc));
+  const args = argumentsTextOf(tc);
+  const shape: { name?: string; arguments?: string } = {};
+  if (name === null) return args === undefined ? null : { arguments: args };
+  shape.name = name;
+  if (args !== undefined) shape.arguments = args;
+  return shape;
+}
+
 function collectChoiceBox(box: unknown, out: string[], meta: Record<string, unknown>): void {
   if (!isRecord(box)) return;
   pushContentParts(box.content, out);
@@ -677,6 +759,9 @@ export function buildResponseScanUnit(
   if (!parsed) {
     return withDecoded({ direction: "response", transport, text, meta, malformed: true });
   }
+  // 非流式：wire 层的工具调用对象挂进 meta（T2a tool-call-shape 的输入）。独立于协议投影器：
+  // 投影器只在请求侧记录结构化区间，响应侧的文本里工具名与 arguments 是分开的普通片段。
+  attachToolCallShapes(meta, parsed, transport);
   return withDecoded({ direction: "response", transport, text: responseTextFor(parsed, meta, effectiveProto, transport, requestedModel), meta });
 }
 
@@ -699,6 +784,16 @@ function responseTextFor(
   const choiceMeta = collectChoiceParts(parsed, parts);
   if (choiceMeta.finish_reason !== undefined) meta.finish_reason = choiceMeta.finish_reason;
   return parts.join("");
+}
+
+/**
+ * 非流式响应才挂结构化调用：流式逐帧的 arguments 是碎片，判定在 argsMerger 归并出的
+ * 单元上做（见 buildMergedToolCallScanUnit 与 stream-delivery 的 scanMergedArgs）。
+ */
+function attachToolCallShapes(meta: Record<string, unknown>, parsed: Record<string, unknown>, transport: Transport): void {
+  if (transport !== "non-stream") return;
+  const calls = responseToolCallsOf(parsed);
+  if (calls.length > 0) meta.tool_call_shapes = calls;
 }
 
 // ── SL-01（AC-V2a-01）：流式 tool-call arguments 跨 chunk 归并 ─────────────────
@@ -726,6 +821,12 @@ export interface ToolCallArgsMerger {
    * 工具顺序 = 首次到达序，不保证 index 序；判定不依赖工具顺序（只做逐行结构校验）。
    */
   mergedText(): string;
+  /**
+   * 已到达的工具调用（按首次到达序）：name 取携带名字的帧，arguments 为该调用归并后的
+   * 参数串（未到达为空串）。`tool-call-shape` 需要它们——扫描文本里工具名与 arguments
+   * 是分开的普通文本片段，checker 无法从文本还原调用结构（0.18.3 及之前的接线缺口）。
+   */
+  calls(): readonly { readonly name?: string; readonly arguments: string }[];
   /** 已累积的 tool_call 数（0 = 本流未出现工具调用载荷）。 */
   readonly toolCallCount: number;
   /** AC-V2a-14：arguments 累积是否越过 256 KiB 硬顶（越顶后不再增长）。 */
@@ -734,12 +835,14 @@ export interface ToolCallArgsMerger {
 
 interface MergerState {
   readonly acc: Map<string, string>;
+  readonly names: Map<string, string>;
+  readonly order: string[];
   bytes: number;
   overflowed: boolean;
 }
 
 export function createToolCallArgsMerger(): ToolCallArgsMerger {
-  const state: MergerState = { acc: new Map(), bytes: 0, overflowed: false };
+  const state: MergerState = { acc: new Map(), names: new Map(), order: [], bytes: 0, overflowed: false };
   return {
     get toolCallCount() {
       return state.acc.size;
@@ -758,6 +861,15 @@ export function createToolCallArgsMerger(): ToolCallArgsMerger {
       for (const v of state.acc.values()) out = out === "" ? v : out + "\n" + v;
       return out;
     },
+    calls() {
+      const out: { name?: string; arguments: string }[] = [];
+      for (const key of state.order) {
+        const name = state.names.get(key);
+        const args = state.acc.get(key) ?? "";
+        out.push(name === undefined ? { arguments: args } : { name, arguments: args });
+      }
+      return out;
+    },
   };
 }
 
@@ -767,10 +879,28 @@ function toolCallBucketKey(ci: number, ti: number, t: Record<string, unknown>): 
   return `${ci}:${typeof t.index === "number" ? t.index : ti}`;
 }
 
-/** 单条 tool_call 的 arguments 片段入桶（function 包裹 / 扁平两种形态）。 */
+/** 工具名：`function.name`（包裹）或 `name`（扁平，含 legacy function_call）。 */
+function toolCallNameOf(t: Record<string, unknown>): string | null {
+  return toolNameOf(t, functionBoxOf(t));
+}
+
+/** 登记桶的首次到达序（calls() 的输出顺序与 mergedText 一致）。 */
+function noteBucket(state: MergerState, key: string): void {
+  if (!state.order.includes(key)) state.order.push(key);
+}
+
+/** 记下桶对应的工具名：只收首个非空字符串（后续帧的 name 通常缺席）。 */
+function recordName(state: MergerState, key: string, name: string | null): void {
+  if (name === null || name === "" || state.names.has(key)) return;
+  state.names.set(key, name);
+  noteBucket(state, key);
+}
+
+/** 单条 tool_call 的名字与 arguments 片段入桶（function 包裹 / 扁平两种形态）。 */
 function feedToolCall(state: MergerState, ci: number, ti: number, t: unknown): void {
   if (!isRecord(t)) return;
   const key = toolCallBucketKey(ci, ti, t);
+  recordName(state, key, toolCallNameOf(t));
   appendFragment(state, key, argumentsOfCall(t));
 }
 
@@ -801,7 +931,10 @@ function objectField(value: unknown, key: string): Record<string, unknown> | und
 /** 旧式 `function_call` 增量（与 `tool_calls[]` 二选一，OpenAI 两种形态并存）。 */
 function feedLegacyFunctionCall(state: MergerState, ci: number, delta: Record<string, unknown>): void {
   const fc = objectField(delta, "function_call");
-  if (fc !== undefined) appendFragment(state, `${ci}:fc`, fc.arguments);
+  if (fc === undefined) return;
+  const key = `${ci}:fc`;
+  recordName(state, key, toolCallNameOf(fc));
+  appendFragment(state, key, fc.arguments);
 }
 
 function feedChoiceDelta(state: MergerState, ci: number, choice: unknown): void {
@@ -836,6 +969,7 @@ function accountBytes(state: MergerState, args: string): boolean {
 function appendFragment(state: MergerState, key: string, args: unknown): void {
   if (typeof args !== "string" || args.length === 0) return;
   if (!accountBytes(state, args)) return;
+  noteBucket(state, key);
   const prev = state.acc.get(key);
   state.acc.set(key, prev === undefined ? args : prev + args);
 }
@@ -846,8 +980,22 @@ function appendFragment(state: MergerState, key: string, args: unknown): void {
  * 声明面（declared_tools/declared_required）——不携带 model_*，避免喂出
  * model-label-consistency 的结构性噪声 finding。
  */
-export function buildMergedToolCallScanUnit(text: string, declaredMeta?: Readonly<Record<string, unknown>>): ScanUnit {
-  return withDecoded({ direction: "response", transport: "stream", text, meta: { ...declaredMeta } });
+export function buildMergedToolCallScanUnit(
+  text: string,
+  declaredMeta?: Readonly<Record<string, unknown>>,
+  calls?: readonly { readonly name?: string; readonly arguments?: string }[],
+): ScanUnit {
+  const meta = attachCallsMeta({ ...declaredMeta }, calls);
+  return withDecoded({ direction: "response", transport: "stream", text, meta });
+}
+
+/** 归并单元 meta：有结构化调用时挂上；空或缺席不写键（既有调用点的行为不变）。 */
+function attachCallsMeta(
+  meta: Record<string, unknown>,
+  calls?: readonly { readonly name?: string; readonly arguments?: string }[],
+): Record<string, unknown> {
+  if (calls === undefined || calls.length === 0) return meta;
+  return { ...meta, tool_call_shapes: calls };
 }
 
 /**

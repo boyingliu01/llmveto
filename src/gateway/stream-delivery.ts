@@ -210,14 +210,20 @@ function reportArgsOverflow(st: StreamState, threatOf: (id: string) => string | 
   });
 }
 
+/** 归并内容为空（既无参数片段也无可判定的调用形状）→ 无需扫描。 */
+function hasMergedPayload(merged: string, calls: readonly unknown[]): boolean {
+  return merged !== "" || calls.length > 0;
+}
+
 function scanMergedArgs(st: StreamState, threatOf: (id: string) => string | undefined): boolean {
   if (st.argsMerger.overflowed) {
     reportArgsOverflow(st, threatOf);
     return true;
   }
   const merged = st.argsMerger.mergedText();
-  if (merged === "") return false;
-  const mergedUnit = buildMergedToolCallScanUnit(merged, st.responseMeta);
+  const calls = st.argsMerger.calls();
+  if (!hasMergedPayload(merged, calls)) return false;
+  const mergedUnit = buildMergedToolCallScanUnit(merged, st.responseMeta, calls);
   const scan = st.core.scanResponseStreamUnit(st.windows, mergedUnit, { advance: false });
   const dedupInputs = st.core.scanWithDangerousCommandDedup(mergedUnit, st.cmdDedup);
   const inputs = st.helpers.withDedupScan(st.responseMeta, scan.inputs, dedupInputs);

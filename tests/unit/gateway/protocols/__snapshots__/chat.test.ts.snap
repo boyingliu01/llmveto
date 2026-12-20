@@ -7,6 +7,12 @@ exports[`SL-01 Chat 对照基线（REQ-V2bA-04a） > 响应投影的快照（改
     "finish_reason": "tool_calls",
     "model_requested": "gpt-4o",
     "model_responded": "gpt-4o",
+    "tool_call_shapes": [
+      {
+        "arguments": "{"cmd":"RESP-ARGS"}",
+        "name": "shell",
+      },
+    ],
     "usage": {
       "total_tokens": 42,
     },

@@ -22,6 +22,37 @@ created again silently; the second is history and is not backfilled.
 
 ## [0.18.4] - 2026-12-20
 
+### Fixed
+
+**`tool-call-shape` (T2a, README says *block*) now actually runs on the gateway response path.**
+It never had. The checker only recognised tool calls in text shaped like
+`{"name":…,"arguments":…}`, while the gateway's scan projection joins the tool name and the
+arguments as separate plain fragments (`malicious_tool{"cmd":"rm -rf /"}`) — so `extractToolCalls`
+returned nothing for every non-stream response, and the streamed arguments merge unit only ever
+contained the arguments. The unit tests fed the checker hand-written JSON text, so they passed
+while the production path was unwired: this is the third instance of the repository's recurring
+"has tests, no wiring" defect, after #C and `acceptedRisks`.
+
+The fix passes the parsed call objects alongside the scan text instead of trying to re-parse
+them out of it. Non-stream response units (Chat Completions incl. legacy `function_call`,
+Anthropic Messages `tool_use`, OpenAI Responses `function_call`) carry `meta.tool_call_shapes`
+extracted by the gateway; the streamed arguments merger now also records each call's name and
+exposes `calls()`, and `buildMergedToolCallScanUnit` writes them onto the merged unit so
+`tool-call-shape` judges the reconstructed per-call `{name, arguments}`. The checker consumes that
+meta when present and keeps the old text extraction as a fallback for legacy/fixture units. The
+D-12 / AC-V2a-13 false-positive gate is unchanged (unknown-name and missing-required only with
+declared `tools`; invalid JSON always), and streaming only judges JSON validity once the arguments
+contain `}` so partial fragments cannot be misread as malformed. Scan text is byte-identical to
+before (the Chat response projection snapshot only gained the new meta key).
+
+Covered by new unit tests for the meta path and the merger, plus a real-gateway integration suite
+(`tests/integration/tool-call-shape-gateway.test.ts`): unknown name / missing required / invalid
+JSON on the non-stream path end as `blocked_before_deliver` with the matching `rule_id`, valid
+calls pass through, and a streamed unknown tool call is detected and the stream terminated. The
+adversarial-relay simulation (`bench/relay-simulation.ts`, 110 requests over 10 attack profiles)
+moved from 10/10 allowed on `bad-tool-call` to 10/10 `blocked_before_deliver`; the full run and its
+caveats are in `docs/relay-simulation-2026-12.md`.
+
 ### Changed
 
 **`GatewayCore` lost two methods, and nothing else changed.** `budgetFor` and `streamBudgetFor` moved

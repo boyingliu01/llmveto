@@ -89,6 +89,23 @@ mechanism in `policy.json`. New `docs/CONFIGURATION.md` documents all 28 environ
 `docs/KNOWN-ISSUES.md` → *Documentation Gaps* now records what covers each of the four items
 instead of "planned but not yet written".
 
+**The T2a status, the relay simulation, and what the evil-relay matrix really checks are now
+written down.** `docs/KNOWN-ISSUES.md` → T2a records that `tool-call-shape` did not run on the
+gateway response path from 0.3.0 through 0.18.3 (with the cause and the 0.18.4 fix), and lists the
+remaining boundary: streaming tool arguments are merged only for Chat Completions frames, so
+Anthropic `input_json_delta` / Responses `function_call_arguments.delta` streams are not judged by
+this checker (non-stream is covered for all three formats). The adversarial-relay simulation is
+documented in `docs/relay-simulation-2026-12.md` — method, the 110/110 table, and what it does not
+prove (it is this repo's own relay, scripted replies, loopback, ten repeats; not a third-party
+relay or real model). New `## Gate Tooling Limitations` entry *The evil-relay matrix is fixture
+validation, not detection* records that `RELAY_MATRIX=1` starts the 13 carriers and validates the
+T5a fixtures' structure and declared expectations without sending a request through the gateway,
+that several `expected.checker` / `rule_id` names have no shipped detector, and that making it a
+real detection matrix is a follow-up rather than part of this fix; README's *How to verify
+yourself* item 2 and `docs/QUICKSTART.md` were corrected to say the same. The test file's header,
+describe titles, and action-case names now describe what they assert (the old "Dual matrix
+validation" / "should trigger block action" wording claimed a run that did not happen).
+
 ## [0.18.3] - 2026-12-17
 
 ### Fixed

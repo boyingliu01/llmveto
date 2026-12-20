@@ -6,8 +6,8 @@ the gateway actually does to each profile. It is **not** a third-party relay and
 model: both sides of every exchange are scripted here. It measures the gateway, not the world.
 
 - **Date:** 2026-12-20
-- **Version:** 0.18.4 (on top of `4c71526`; the `tool-call-shape` wiring fix is in the commit that
-  adds this report)
+- **Version:** 0.18.4 — parent `4c71526`; the `tool-call-shape` wiring fix is `fc35d43` (this report
+  is in the docs commit that follows it)
 - **Environment:** Windows 11, bun 1.3.14, node v26.13.1, loopback only, no TLS interception, no
   proxy in the path
 - **Command:** `bun run bench/relay-simulation.ts` (script: `bench/relay-simulation.ts`; not part of

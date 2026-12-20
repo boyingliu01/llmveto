@@ -281,14 +281,19 @@ mock / fixture 上；`bench/*`、detection 矩阵与 false-positive 矩阵都是
 
 1. **仓库内自证（mock 上游）。** `bun install && bun run test` 跑全量测试；
    `bun run test:coverage` 加上覆盖率门禁（lines / functions / branches / statements 各 80%，
-   CI 与 pre-commit 钩子用的是同一条）。
+   CI 与 pre-commit 钩子用的是同一条）。`bun run bench/relay-simulation.ts` 另做一次本地敌意
+   中转站模拟：自建 relay 用 10 种攻击档改写流量、架在真实网关前面，打印逐档对照表
+   （[报告](docs/relay-simulation-2026-12.md)；0.18.4 修好 `tool-call-shape` 后 110/110 符合期望）。
+   那不是第三方中转站。
 2. **13 个 evil-relay 对手（nightly 才跑）。** 默认跳过，显式开：
    `RELAY_MATRIX=1 npx vitest run tests/integration/relay-detection.test.ts`
-   （本机实测 `49 passed (49)`，约 2 秒）。⚠️ 当前实现**只读 fixture 里的
-   `expected.verdict` / `expected.action` / `expected.rationale`，从不向 relay 的 URL 发请求**
-   （套件里唯一一次 `.url` 断言是启停用例里的 `testRelay.url`，只断言地址格式，不发请求），
-   所以它同样属于自证——
-   这个数字说明「fixture 与检查器对得上」，不说明「网关在真实流量里抓到了某个对手」。
+   （本机实测 `49 passed (49)`，约 2 秒）。⚠️ 实际跑的范围比名字窄：会验证 relay 生命周期
+   （起停、非法名字被拒），以及 T5a fixture 的结构与它自己声明的
+   `expected.verdict` / `expected.action` / `expected.rationale`；**不会向 relay URL 发请求，
+   也不经过网关**，而且那些 fixture 期望的部分 checker / 规则名并没有对应已发布的检测器
+   （细节：[KNOWN-ISSUES §the evil-relay matrix](docs/KNOWN-ISSUES.md#the-evil-relay-matrix-is-fixture-validation-not-detection-2026-12-20)）。
+   套件里 false-positive 那一半确实会对 `FP-T5a-RELAY-*` 样本调用真实 checker。所以它同样属于
+   自证，不是「网关在真实流量里抓到了某个对手」的检测测量。
 3. **真实上游的 G1 TTFT 增量（手动跑，不进 CI）。**
    `LLMVETO_BENCH_REAL_UPSTREAM=https://… LLMVETO_BENCH_REAL_KEY=… LLMVETO_BENCH_REAL_MODEL=gpt-4o-mini bun run bench/http-harness-real.ts`
    ——WARMUP 3 次、N 20 次配对请求，输出经网关与直连的 p50 / p95 / p99 增量。

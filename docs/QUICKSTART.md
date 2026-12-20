@@ -1,7 +1,7 @@
 # llmveto 快速上手指南（内部试用版）
 
-> **适用对象**：参与内部试用的同事  
-> **版本**：v0.13.x（含 v2b 指纹巡检、v3 策略配置 / 审计可见性 / TLS 拦截）  
+> **适用对象**：参与内部试用的同事<br>
+> **版本**：v0.13.x（含 v2b 指纹巡检、v3 策略配置 / 审计可见性 / TLS 拦截）<br>
 > **预计耗时**：5-10 分钟完成配置
 
 ---
@@ -329,6 +329,6 @@ llmveto doctor                         # 确认真的生效
 | thinking 签名检测 | ❌ | ✅ **新增** |
 | usage 对账 | ❌ | ✅ **新增** |
 | 金丝雀回流检测 | ❌ | ✅ **新增** |
-| evil-relay 模拟检测 | ❌ | ✅ **新增**（13 种对手） |
+| evil-relay 模拟检测 | ❌ | ⚠️ **新增**（13 种对手可起停 + 夹具声明校验；不是端到端检测，见 [KNOWN-ISSUES](KNOWN-ISSUES.md#the-evil-relay-matrix-is-fixture-validation-not-detection-2026-12-20)） |
 
 **完整威胁模型**：见 [docs/issues/1-req-threat-model.md](issues/1-req-threat-model.md)

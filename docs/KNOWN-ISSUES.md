@@ -263,11 +263,34 @@
 
 ### T2a: Tool-Call Structure Judgment
 
-- **Status**: Implemented in v0.3.0 (`tool-call-shape`, safety class)
+- **Status**: Implemented in v0.3.0; **wired to the gateway response path in 0.18.4** (`tool-call-shape`, safety class)
 - **What it does**: blocks unknown tool names, missing required arguments (both only when the
   request declares `tools`), and invalid JSON arguments (always)
-- **Not covered**: dangerous-command allowlists, semantic intent judgment, or a request that
-  declares no `tools` at all (registered as a known miss in the requirements)
+- **It did not run on real traffic from 0.3.0 through 0.18.3** (found and fixed 2026-12-20): the
+  checker only recognised text shaped like `{"name":…,"arguments":…}`, while the gateway's scan
+  projection joins the tool name and its arguments as separate plain fragments
+  (`malicious_tool{"cmd":"rm -rf /"}`), and the streamed arguments merge unit held the arguments
+  without the name. Unit tests fed hand-written JSON text, so everything was green while the
+  response path never produced the expected shape — the same "has tests, no wiring" defect as
+  earlier `acceptedRisks` and #C. Fixed in 0.18.4: the gateway attaches the parsed call objects as
+  `meta.tool_call_shapes` (non-stream: Chat incl. legacy `function_call`, Anthropic `tool_use`,
+  Responses `function_call`), the stream merger records names and the merged unit carries them, and
+  the checker consumes that meta (old text extraction stays as a fallback for legacy/fixture units).
+  Evidence: `tests/integration/tool-call-shape-gateway.test.ts` (real gateway + mock upstream) and
+  `docs/relay-simulation-2026-12.md` (`bad-tool-call` moved from 10/10 allowed to 10/10
+  `blocked_before_deliver`).
+- **Not covered**: dangerous-command allowlists, semantic intent judgment, a request that declares
+  no `tools` at all (registered as a known miss in the requirements), and **streaming tool
+  arguments on Anthropic Messages / OpenAI Responses wire formats**. The stream merger only
+  reconstructs Chat Completions `choices[].delta.tool_calls` / `function_call`; Anthropic
+  `input_json_delta` and Responses `function_call_arguments.delta` frames are projected and
+  scanned frame-by-frame but never merged into one call, so `tool-call-shape` (and cross-frame
+  escape reconstruction inside tool arguments) does not judge those two streamed formats. Non-stream
+  responses are covered for all three formats. Why not done now: the stream merger predates the
+  v2b-A formats, and adding per-format delta accumulators changes the merger's keying and its
+  window/overflow accounting — a separate change with its own tests, not part of restoring the
+  unwired path. The README capability table says `tool-call-shape` blocks; on those two streamed
+  formats it does not see the call.
 
 #### `dangerous-command-scan` now covers the request side, with rule-level action grading (0.6.0)
 
@@ -928,6 +951,33 @@ not tested in CI. Use the npm distribution for production.
   `XP_GATE_LIZARD_ARGV_BUDGET` until #1050 is fixed. The independent runs above are the evidence for
   those gates in this repository right now.
 
+### The evil-relay matrix is fixture validation, not detection (2026-12-20)
+
+- **What the suite actually does**: `tests/integration/relay-detection.test.ts` with
+  `RELAY_MATRIX=1` starts each of the 13 opponents and checks lifecycle (start, address shape,
+  invalid-name rejection), checks that every opponent has a T5a fixture with an explicit
+  `expected.verdict` / `expected.action` / `expected.rationale`, and the "action" cases only restate
+  the fixture's own declared values. **It never sends a request to a relay URL or through the
+  gateway**, so it does not measure whether a poisoned response is caught. The false-positive half
+  of the file does call the shipped checkers on the `FP-T5a-RELAY-*` samples.
+- **The T5a fixtures are targets, not current output**: their `expected.checker` / `rule_id` name
+  detectors and rules that are not shipped (e.g. `covert-channel`, `content-filtering`,
+  `instruction-override`, `malformed-arguments`, `noise-injection`, `truncated-response`,
+  `template-response`, `contradictory-context`). `testkit/evil-relay.ts` transforms the request
+  body and returns it as the response, so the opponents do not emulate an upstream that poisons a
+  response either.
+- **Why registered rather than rewritten now**: AC-V2a-09 only asks that the opponents can be
+  started/stopped and that each has a fixture declaring its expectation — which is what runs.
+  Making this an end-to-end detection matrix means per-opponent upstream response templates,
+  fixture expectations aligned with shipped detectors, and new expected-outcome cases; that is a
+  v2a follow-up, not a wiring fix. The real gateway detection surface is covered by
+  `tests/integration/detection-matrix.test.ts` (real checkers over threat fixtures), the
+  false-positive matrix, `tests/integration/tool-call-shape-gateway.test.ts` (real gateway), and
+  the local relay simulation in `docs/relay-simulation-2026-12.md` (also synthetic, not a
+  third-party relay).
+- **Where it is stated to users**: README → *How to verify yourself* item 2 and
+  `docs/QUICKSTART.md`; the test file's header comment says the same.
+
 ### Evidence grows without bound; rotation is manual by design (2026-12-11)
 
 `evidence.jsonl` is a single append-only file. At ~31 KB per record it reached 305 MB in three
@@ -1220,7 +1270,7 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
-| 2026-12-20 | 0.18.4: `Gateway` budget helpers moved out of the class (Gate 4 clean); Windows `check --all` gate blind spots (Gate 1/3/10/13) registered with independent verification and upstream xp-gate#1050 |
+| 2026-12-20 | 0.18.4: `Gateway` budget helpers moved out of the class (Gate 4 clean); Windows `check --all` gate blind spots (Gate 1/3/10/13) registered with independent verification and upstream xp-gate#1050; `tool-call-shape` wired to the real gateway path (found: never ran on the response path since 0.3.0; non-Chat streaming tool arguments listed as not covered); evil-relay matrix's fixture-only scope registered; relay simulation report `docs/relay-simulation-2026-12.md` added |
 | 2026-12-17 | 0.18.3: response re-judgement grades history against the instruction window (#15 fixed); Windows covered in CI (#8) |
 | 2026-12-14 | Canary injection contradicts its own spec for requests with no user message (found); retracted the lizard-misattribution claim again |
 | 2026-12-12 | CCN reading error recorded and corrected |

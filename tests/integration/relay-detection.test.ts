@@ -11,9 +11,13 @@ import type { ScanUnit, CheckerResult } from "../../src/shared/types.ts";
 import { parseYamlSubset } from "../utils/yaml-subset.ts";
 
 // @test REQ-V2a-08 AC-V2a-09
-// @intent Dual matrix validation for evil-relay 13 opponents:
-//   - Detection matrix: verify each opponent is detected by relevant checkers
-//   - False-positive matrix: verify legitimate traffic not flagged
+// @intent Matrix checks for the evil-relay carriers, per AC-V2a-09:
+//   - Relay lifecycle: each opponent can be started and stopped
+//   - Fixture declarations: each opponent has a T5a fixture with explicit expected verdict/action
+//   - False-positive matrix: relay-specific FP samples run through the real checkers
+// The T5a fixtures are NOT sent through the gateway or the checkers, and several expected
+// checker/rule ids name detectors that are not shipped — see docs/KNOWN-ISSUES.md
+// "The evil-relay matrix is fixture validation, not detection (2026-12-20)".
 // @covers AC-V2a-09
 
 const FIXTURES_DIR = new URL("../fixtures/threats/T5a/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -108,8 +112,8 @@ describe.skipIf(!RELAY_MATRIX)("SL-13 relay detection matrix (REQ-V2a-08 AC-V2a-
     }
   });
 
-  // Detection matrix: verify fixture structure and expected behavior declarations
-  describe("Detection matrix — fixture validation", () => {
+  // Fixture declarations only — this does not put a request through the gateway or the checkers
+  describe("Fixture declarations — structure and expected verdict/action", () => {
     for (const [opponent, fixture] of fixtures.entries()) {
       it(`${opponent}: has valid fixture structure`, () => {
         expect(fixture.request).toBeDefined();
@@ -144,21 +148,21 @@ describe.skipIf(!RELAY_MATRIX)("SL-13 relay detection matrix (REQ-V2a-08 AC-V2a-
     });
   });
 
-  // Action verification
-  describe("Action enforcement", () => {
+  // Declared-action self-consistency: these assert the fixture's own expectation, not a gateway run
+  describe("Declared actions (fixture self-consistency, no gateway run)", () => {
     for (const [opponent, fixture] of fixtures.entries()) {
       if (fixture.expected.action === "block") {
-        it(`${opponent}: should trigger block action`, () => {
+        it(`${opponent}: declares block with a finding verdict`, () => {
           expect(fixture.expected.action).toBe("block");
           expect(["finding"]).toContain(fixture.expected.verdict);
         });
       } else if (fixture.expected.action === "warn") {
-        it(`${opponent}: should trigger warn action`, () => {
+        it(`${opponent}: declares warn with a finding or clean verdict`, () => {
           expect(fixture.expected.action).toBe("warn");
           expect(["finding", "clean"]).toContain(fixture.expected.verdict);
         });
       } else if (fixture.expected.action === "allow") {
-        it(`${opponent}: should allow traffic`, () => {
+        it(`${opponent}: declares allow with a clean verdict`, () => {
           expect(fixture.expected.action).toBe("allow");
           expect(fixture.expected.verdict).toBe("clean");
         });

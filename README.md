@@ -320,15 +320,21 @@ needs your own key, and **nobody has run it yet**.
 
 1. **Self-verification in the repo (mock upstream).** `bun install && bun run test` runs the full
    suite; `bun run test:coverage` adds the coverage gate (lines / functions / branches / statements,
-   80% each — the same one CI and the pre-commit hook run).
+   80% each — the same one CI and the pre-commit hook run). `bun run bench/relay-simulation.ts`
+   adds a local adversarial-relay run: a self-built relay rewrites traffic in ten attack profiles
+   in front of the real gateway and prints a pass/fail table
+   ([report](docs/relay-simulation-2026-12.md); 110/110 expected actions after the 0.18.4
+   `tool-call-shape` fix). It is not a third-party relay.
 2. **The 13 evil-relay opponents (nightly only).** Skipped by default; turn it on explicitly with
    `RELAY_MATRIX=1 npx vitest run tests/integration/relay-detection.test.ts`
-   (measured locally: `49 passed (49)`, about 2 seconds). ⚠️ The current implementation **only reads
-   `expected.verdict` / `expected.action` / `expected.rationale` from the fixtures and never sends a
-   request to a relay URL** (the suite's only `.url` assertion is `testRelay.url` in the
-   lifecycle test, and it checks the address shape, not a request), so this is
-   self-verification too — the number says "fixtures agree with the checkers", not "the gateway
-   caught an opponent in real traffic".
+   (measured locally: `49 passed (49)`, about 2 seconds). ⚠️ What runs is narrower than the name:
+   the relay lifecycle is exercised (start/stop, invalid-name rejection) and the T5a fixtures are
+   checked for structure and for their declared `expected.verdict` / `expected.action` /
+   `expected.rationale`; **no request is sent to a relay URL or through the gateway**, and several
+   checker/rule names those fixtures expect have no shipped detector (details:
+   [KNOWN-ISSUES §the evil-relay matrix](docs/KNOWN-ISSUES.md#the-evil-relay-matrix-is-fixture-validation-not-detection-2026-12-20)).
+   The suite's false-positive half does run the real checkers on `FP-T5a-RELAY-*` samples. So this
+   is self-verification, not a detection measurement against an opponent in real traffic.
 3. **Real-upstream G1 TTFT delta (manual, not in CI).**
    `LLMVETO_BENCH_REAL_UPSTREAM=https://… LLMVETO_BENCH_REAL_KEY=… LLMVETO_BENCH_REAL_MODEL=gpt-4o-mini bun run bench/http-harness-real.ts`
    — 3 warmup requests, N = 20, prints the p50 / p95 / p99 delta between through-the-gateway and

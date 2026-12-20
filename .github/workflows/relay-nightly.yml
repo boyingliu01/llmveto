@@ -2,6 +2,9 @@ name: Relay Nightly (13 Opponents)
 # SL-14: nightly evil-relay — 13 opponents in a 4-way matrix (3/3/3/4 per job),
 # port-contention fallback = serial single fork.
 # 档位依据：docs/plans/2026-09-27-v2a-requirements.md §8.4。
+# 范围：这里只验证对手载体的起停与 T5a fixture 的声明（不发请求经过网关，见
+# docs/KNOWN-ISSUES.md "The evil-relay matrix is fixture validation, not detection"）；
+# false-positive 那一半会对 FP-T5a-RELAY-* 样本调用真实 checker（无 --testNamePattern 时）。
 on:
   schedule:
     - cron: '0 2 * * *'

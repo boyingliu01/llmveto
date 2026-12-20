@@ -279,6 +279,16 @@
   Evidence: `tests/integration/tool-call-shape-gateway.test.ts` (real gateway + mock upstream) and
   `docs/relay-simulation-2026-12.md` (`bad-tool-call` moved from 10/10 allowed to 10/10
   `blocked_before_deliver`).
+- **Fixed in 0.18.5**: streaming Rule 3 used "arguments contains `}`" as a completion proxy.
+  A nested object split at its inner `}` (`{"location":{"lat":1}` before the outer `}`), or a
+  `}` inside a string literal, made `JSON.parse` fail on a legal prefix and produced a
+  high-severity `invalid-json-arguments` finding — vetoing the stream after delivery
+  (`veto-mid-stream`, `delivered_chunks=419` in the first real DSH/whalecloud test). Rule 3 now
+  distinguishes a legal JSON prefix (open string/literal/number/nested container) from a
+  structurally invalid value (`{"city":}`, trailing garbage); only the latter is reported. The
+  original "judge only after `}` appears" timing is retained (plaintext fragments stay clean).
+  Complete arguments are still judged by `JSON.parse`; Rule 1/2 unchanged. Regression:
+  `tests/integration/tool-call-shape-gateway.test.ts` (split at inner `}` → allowed, `[DONE]`).
 - **Not covered**: dangerous-command allowlists, semantic intent judgment, a request that declares
   no `tools` at all (registered as a known miss in the requirements), and **streaming tool
   arguments on Anthropic Messages / OpenAI Responses wire formats**. The stream merger only

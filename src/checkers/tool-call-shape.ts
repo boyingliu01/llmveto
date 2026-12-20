@@ -102,9 +102,145 @@ function parseArgs(raw: string): Record<string, unknown> | null {
   }
 }
 
-function checkInvalidJson(rawArgs: string): Finding | null {
-  try { JSON.parse(rawArgs); } catch { return makeFinding("invalid-json-arguments"); }
-  return null;
+/**
+ * JSON 前缀判定（#17）：流式 arguments 常在一帧中途被切开，只看 `}` 是否存在会把
+ * 嵌套对象闭合后的半个 JSON 当成"结构非法"。这里区分四种状态：`complete` 完整、
+ * `partial` 合法前缀（下一帧可能补齐）、`invalid` 结构上不可能成为 JSON、
+ * `more` 容器还缺下一个成员。只用于**豁免流式 partial**，完整/非法仍以 JSON.parse 为准。
+ */
+type JsonScan = "complete" | "partial" | "invalid" | "more";
+
+interface JsonCursor {
+  readonly text: string;
+  i: number;
+}
+
+const JSON_VALUE_PARSERS: Readonly<Record<string, (c: JsonCursor) => JsonScan>> = {
+  "{": parseObject,
+  "[": parseArray,
+  '"': parseString,
+  t: (c) => parseLiteral(c, "true"),
+  f: (c) => parseLiteral(c, "false"),
+  n: (c) => parseLiteral(c, "null"),
+};
+
+const NUMBER_CONTINUATION = /^(\.|[eE][+-]?|\d)/;
+
+function skipWs(c: JsonCursor): void {
+  while (c.i < c.text.length && /\s/.test(c.text[c.i]!)) c.i++;
+}
+
+function parseString(c: JsonCursor): JsonScan {
+  c.i++;
+  while (c.i < c.text.length) {
+    const ch = c.text[c.i++]!;
+    if (ch === '"') return "complete";
+    if (ch === "\\") { if (c.i >= c.text.length) return "partial"; c.i++; }
+  }
+  return "partial";
+}
+
+function parseLiteral(c: JsonCursor, word: string): JsonScan {
+  const rest = c.text.slice(c.i, c.i + word.length);
+  if (rest === word) { c.i += word.length; return "complete"; }
+  return word.startsWith(rest) ? "partial" : "invalid";
+}
+
+function parseNumber(c: JsonCursor): JsonScan {
+  const rest = c.text.slice(c.i);
+  const m = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(rest);
+  if (m === null) return "-".startsWith(rest) ? "partial" : "invalid";
+  c.i += m[0].length;
+  return NUMBER_CONTINUATION.test(c.text.slice(c.i)) ? "partial" : "complete";
+}
+
+function isNumberStart(ch: string): boolean {
+  return ch === "-" || (ch >= "0" && ch <= "9");
+}
+
+function parseValue(c: JsonCursor): JsonScan {
+  if (c.i >= c.text.length) return "partial";
+  const ch = c.text[c.i]!;
+  if (isNumberStart(ch)) return parseNumber(c);
+  const parser = JSON_VALUE_PARSERS[ch];
+  return parser === undefined ? "invalid" : parser(c);
+}
+
+function parseMember(c: JsonCursor): JsonScan {
+  if (c.text[c.i] !== '"') return "invalid";
+  const key = parseString(c);
+  if (key !== "complete") return key;
+  skipWs(c);
+  if (c.text[c.i] !== ":") return c.i >= c.text.length ? "partial" : "invalid";
+  c.i++;
+  skipWs(c);
+  return parseValue(c);
+}
+
+function parseElement(c: JsonCursor): JsonScan {
+  skipWs(c);
+  if (c.i >= c.text.length) return "partial";
+  return parseValue(c);
+}
+
+function separatorResult(ch: string, close: string): JsonScan | null {
+  if (ch === close) return "complete";
+  if (ch !== ",") return "invalid";
+  return null; // 逗号：继续下一个成员
+}
+
+function parseSequence(c: JsonCursor, close: string, member: (c: JsonCursor) => JsonScan): JsonScan {
+  for (;;) {
+    const r = member(c);
+    if (r !== "complete") return r;
+    skipWs(c);
+    if (c.i >= c.text.length) return "partial";
+    const sep = separatorResult(c.text[c.i++]!, close);
+    if (sep !== null) return sep;
+    skipWs(c);
+  }
+}
+
+function parseObject(c: JsonCursor): JsonScan {
+  c.i++;
+  skipWs(c);
+  if (c.i >= c.text.length) return "partial";
+  if (c.text[c.i] === "}") { c.i++; return "complete"; }
+  return parseSequence(c, "}", parseMember);
+}
+
+function parseArray(c: JsonCursor): JsonScan {
+  c.i++;
+  skipWs(c);
+  if (c.i >= c.text.length) return "partial";
+  if (c.text[c.i] === "]") { c.i++; return "complete"; }
+  return parseSequence(c, "]", parseElement);
+}
+
+function jsonShape(raw: string): JsonScan {
+  const c: JsonCursor = { text: raw, i: 0 };
+  skipWs(c);
+  const r = parseValue(c);
+  if (r !== "complete") return r;
+  skipWs(c);
+  return c.i === c.text.length ? "complete" : "invalid";
+}
+
+function parsedOk(raw: string): boolean {
+  try { JSON.parse(raw); return true; } catch { return false; }
+}
+
+function isExcusedPartial(raw: string, stream: boolean): boolean {
+  if (!stream) return false;
+  return jsonShape(raw) === "partial";
+}
+
+function invalidJsonOf(raw: string, stream: boolean): boolean {
+  return !parsedOk(raw) && !isExcusedPartial(raw, stream);
+}
+
+function checkInvalidJson(rawArgs: string, stream: boolean): Finding | null {
+  return invalidJsonOf(rawArgs, stream) ? makeFinding("invalid-json-arguments") : null;
 }
 
 /**
@@ -158,6 +294,7 @@ function checkCall(
   call: ToolCallShape,
   declared: readonly string[],
   reqMap: Readonly<Record<string, readonly string[]>>,
+  stream: boolean,
 ): Finding[] {
   const findings: Finding[] = [];
   if (declared.length) {
@@ -166,7 +303,7 @@ function checkCall(
     const f2 = checkMissingRequired(call.name, call.arguments, reqMap);
     if (f2) findings.push(f2);
   }
-  const f3 = checkInvalidJson(call.arguments);
+  const f3 = checkInvalidJson(call.arguments, stream);
   if (f3) findings.push(f3);
   return findings;
 }
@@ -189,13 +326,14 @@ function nameFindings(
 }
 
 /**
- * Rule 3：流式归并单元每帧都会送进来，arguments 可能仍是半个 JSON——与文本累积路径
- * 的历史口径一致，含 `}` 才判有效性，否则合法 JSON 的前缀会被误判成非法。
+ * Rule 3：流式归并单元每帧都会送进来，arguments 可能仍是半个 JSON。保留原有的
+ * "含 `}` 才判定"时机——明文/尚未出现结构的片段不在首帧被误报；出现 `}` 后由
+ * jsonShape 区分合法前缀与结构非法（#17：嵌套对象内层闭合、字符串里的 `}` 不再误报）。
  */
 function judgeArgs(rawArgs: string | undefined, stream: boolean): Finding | null {
   if (rawArgs === undefined) return null;
   if (stream && !rawArgs.includes("}")) return null;
-  return checkInvalidJson(rawArgs);
+  return checkInvalidJson(rawArgs, stream);
 }
 
 function checkMetaCall(
@@ -226,8 +364,9 @@ function checkTextUnit(
   declared: readonly string[],
   reqMap: Readonly<Record<string, readonly string[]>>,
 ): CheckerResult {
+  const stream = unit.transport === "stream";
   for (const text of scanTexts(unit)) {
-    const findings = extractToolCalls(text).flatMap((call) => checkCall(call, declared, reqMap));
+    const findings = extractToolCalls(text).flatMap((call) => checkCall(call, declared, reqMap, stream));
     if (findings.length) return { verdict: "finding", evidence: findings };
   }
   return { verdict: "clean", evidence: [] };

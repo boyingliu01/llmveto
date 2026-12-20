@@ -113,14 +113,19 @@ function toolResponse(name: string, args: string): string {
 /** 流式帧：tool call 的名字帧 + arguments 分片帧（与真实 OpenAI SSE 同形）。 */
 function streamToolChunks(name: string, args: string): string[] {
   const half = Math.ceil(args.length / 2);
+  return streamToolChunksAt(name, args, half);
+}
+
+/** 按指定字节位切 arguments（#17：让第一帧停在嵌套对象内层 } 之后）。 */
+function streamToolChunksAt(name: string, args: string, cut: number): string[] {
   return [
     JSON.stringify({
       model: "gpt-4o",
-      choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name, arguments: args.slice(0, half) } }] } }],
+      choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name, arguments: args.slice(0, cut) } }] } }],
     }),
     JSON.stringify({
       model: "gpt-4o",
-      choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(half) } }] }, finish_reason: "tool_calls" }],
+      choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(cut) } }] }, finish_reason: "tool_calls" }],
     }),
   ];
 }
@@ -225,6 +230,20 @@ describe("tool-call-shape integration: 流式响应（归并单元判定）", ()
     const recs = await waitForEvidence();
     expect(shapeFindings(recs)).toEqual([]);
     expect(recs[0]!.action_taken).not.toBe("blocked_before_deliver");
+    expect(recs[0]!.action_taken).not.toBe("terminated_after_delivery");
+    expect(text).toContain("[DONE]");
+  });
+
+  it("流式嵌套 JSON 参数在内层 } 之后切帧 → 不误报，放行到 [DONE]（#17）", async () => {
+    const args = '{"city":"Paris","location":{"lat":1}}';
+    const cut = args.indexOf("}") + 1; // 第一帧停在 {"city":"Paris","location":{"lat":1}
+    mock = await startMockUpstream({ transport: "stream", chunks: streamToolChunksAt("get_weather", args, cut) });
+    const g = await boot(mock);
+    const r = await post(g, chatRequest(GET_WEATHER), true);
+    expect(r.status).toBe(200);
+    const text = await r.text();
+    const recs = await waitForEvidence();
+    expect(shapeFindings(recs)).toEqual([]);
     expect(recs[0]!.action_taken).not.toBe("terminated_after_delivery");
     expect(text).toContain("[DONE]");
   });

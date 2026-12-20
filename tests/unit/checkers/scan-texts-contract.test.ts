@@ -97,6 +97,13 @@ const ALLOWLIST: readonly Exemption[] = [
     pattern: /chunk\.text(?:\.length)?/,
     reason: "window overflow 累积计数 + 流式文本累积，非安全判定（SL-09/REQ-V2a-02）",
   },
+  {
+    file: "tool-call-shape.ts",
+    // #17：JSON 前缀判定只按游标长度推进（c.text[i] / c.text.length），不据此产出
+    // 威胁判定；真实扫描面文本仍由 scanTexts(unit) 双投影覆盖。
+    pattern: /c\.text(?:\.length)?/,
+    reason: "JSON 前缀解析的游标推进，非安全判定（#17）",
+  },
 ];
 
 function checkerSources(): ReadonlyMap<string, string> {

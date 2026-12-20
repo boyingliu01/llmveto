@@ -100,6 +100,28 @@ describe("T2a meta 路径（流式归并单元）", () => {
     ]);
   });
 
+  it("嵌套对象只闭合内层 } → 合法 JSON 前缀，不误报（#17）", () => {
+    expect(streamFindings(streamUnit([{ name: "get_weather", arguments: '{"location":{"city":"Paris"}' }]))).toEqual([]);
+  });
+
+  it("字符串字面量里的 } 且外层未闭合 → 合法 JSON 前缀，不误报（#17）", () => {
+    expect(
+      streamFindings(
+        streamUnit([{ name: "bash", arguments: '{"cmd":"echo }"' }], { declared_tools: ["bash"], declared_required: {} }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("明文参数片段（无 }）在流式首帧不判非法 JSON（保留修复前的判定时机）", () => {
+    expect(streamFindings(streamUnit([{ name: "get_weather", arguments: "#0#aaaa" }]))).toEqual([]);
+  });
+
+  it("闭合后的尾部垃圾仍报 invalid-json-arguments（不削弱安全保证）", () => {
+    expect(streamFindings(streamUnit([{ name: "get_weather", arguments: '{"city":"Paris"}garbage' }]))).toEqual([
+      "tool-call-shape:invalid-json-arguments",
+    ]);
+  });
+
   it("缺 required 参数（闭合）→ missing-required-args", () => {
     expect(streamFindings(streamUnit([{ name: "get_weather", arguments: "{}" }]))).toEqual([
       "tool-call-shape:missing-required-args",

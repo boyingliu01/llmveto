@@ -10,15 +10,34 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 `registry.npmjs.org/llmveto` on 2026-12-20):
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
-  gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`, and
-  `0.18.4` (the current `VERSION`, awaiting its tag). They were written in the CHANGELOG but the
-  tag / publish step did not happen.
+  gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
+  `0.18.4`, and `0.18.5` (the current `VERSION`, awaiting its tag). They were written in the
+  CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
   published tarballs.
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.18.5] - 2026-12-20
+
+### Fixed
+
+**Streaming `tool-call-shape` Rule 3 no longer treats an incomplete JSON prefix as invalid JSON
+(#17).** Rule 3 used "arguments contains `}`" as a proxy for "the call is complete". A nested
+object split at the inner `}` (`{"location":{"lat":1}` before the outer `}`) or a `}` inside a
+string literal made `JSON.parse` fail on a perfectly legal prefix, which produced a high-severity
+`invalid-json-arguments` finding and vetoed the stream after delivery (`veto-mid-stream`,
+`delivered_chunks=419` in the first real DSH/whalecloud test). Rule 3 now distinguishes a legal
+JSON prefix (string/number/literal/nested container still open) from a structurally impossible
+value (`{"city":}`, trailing garbage); only the latter is reported. The original "only judge once
+`}` has appeared" timing is retained, so plaintext argument fragments are still not judged on the
+first frame. Complete arguments are still judged by `JSON.parse`, and Rule 1/2 (unknown tool,
+missing required args) are unchanged. Evidence:
+`tests/unit/checkers/tool-call-shape-meta.test.ts` (prefix cases) and
+`tests/integration/tool-call-shape-gateway.test.ts` (real gateway + mock upstream, stream split at
+the inner `}` → allowed, `[DONE]` delivered).
 
 ## [0.18.4] - 2026-12-20
 

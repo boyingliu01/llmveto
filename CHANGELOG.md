@@ -47,6 +47,17 @@ real with `XP_GATE_LIZARD_ARGV_BUDGET=8000`, Gate 13 runs with
 `GATE_DIR=$HOME/.config/xp-gate/adapters`, and Gate 1 / Gate 10 were run as tools directly
 (`npx biome check .`, `semgrep scan --config=p/security-audit`).
 
+**The user-facing docs were brought back in line with the code, and the "Documentation Gaps"
+section is closed.** `docs/FAQ.md` still described the v1-era gateway (three checkers; canaries
+and tool-call checks as "v2 features"; `LLMVETO_LISTEN_ADDR`, which does not exist;
+`.llmveto/evidence/*.jsonl` and a `"verdict":"block"` grep that match no field; an "allowlist
+patterns" advice that was never implemented). It now matches the current checker set, the real
+`LLMVETO_PORT` / `~/.llmveto/evidence.jsonl` / `action_taken` names and the `acknowledged_risks`
+mechanism in `policy.json`. New `docs/CONFIGURATION.md` documents all 28 environment variables
+(defaults and which process reads each) and is linked from both READMEs;
+`docs/KNOWN-ISSUES.md` → *Documentation Gaps* now records what covers each of the four items
+instead of "planned but not yet written".
+
 ## [0.18.3] - 2026-12-17
 
 ### Fixed

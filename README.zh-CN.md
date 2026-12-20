@@ -127,6 +127,7 @@ baseURL 指向 `127.0.0.1`——不需要证书，也不需要流量拦截。
 | [docs/issues/4-test-validation.md](docs/issues/4-test-validation.md) | 验证方案 — 可测试性契约 + 五件套（逐项 `@v1/@v2/@v3`）+ evidence 字段表 |
 | [docs/issues/5-roadmap.md](docs/issues/5-roadmap.md) | v1/v2/v3 分期路线；**v1 验收条目的唯一权威清单** |
 | [docs/delphi-panel.md](docs/delphi-panel.md) | 评审专家团配置（opencode + 三个不同评审模型） |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | 完整环境变量参考——全部变量、默认值、由哪个进程读取 |
 
 ## 架构（v1）
 
@@ -196,7 +197,7 @@ llmveto doctor                       # 看它是否真的生效
   v0.2.0 起 `"private"` 已移除——ADR-0001 预留的转正路径兑现：发布流程 = release workflow 显式门链（`npm run release:gate`，含纯 Node 环境冒烟），口径见 [docs/release/publishing.md](docs/release/publishing.md)。
 - **源码运行（开发态）**：`bun run src/cli/index.ts …` 直接跑 `.ts`（Bun 原生）。运行时代码**仅使用 Node 标准库 API**（`node:http` / `node:crypto` / Web Streams），**禁用 Bun-only API**；CI 在 vitest（Node）上执行正是为机器化保证这一约束。
 - **单二进制分发（未交付，不在 v1 承诺内）**：`bun build --compile` 打包为免 runtime 的单文件分属 v2 路线候选，v1 不提供该产物、不承诺命令名。
-- **上游容错边界（v1 明示）**：**无重试、无备用上游**。上游故障 = 单请求 fail-closed（502 + `llmveto:upstream-error` evidence 留痕），daemon 存活；上游健康管理属 v2 运营面。见[威胁模型 T0 行](docs/issues/1-req-threat-model.md)。
+- **上游容错边界（v1 明示）**：**无重试、无备用上游**。上游故障 = 单请求 fail-closed（headers 未发出时 502 `llmveto:upstream-error`；两种情形都会追加一条带 `gateway` finding `upstream-unreachable: …` 的 evidence），daemon 存活；上游健康管理属 v2 运营面。见[威胁模型 T0 行](docs/issues/1-req-threat-model.md)。
 
 > ⚠️ `.ts` 源码不是 Node 可直接运行的分发物（`.ts` 说明符 / 参数属性 / `import.meta.main` 三处不兼容）——分发必须走 `dist/`，见 ADR-0001。
 
@@ -221,7 +222,7 @@ llmveto stop
 
 **路径路由约定**：客户端打 `POST /<client>/<provider>/v1/chat/completions`，网关据此推导 `client`+`provider_id` 身份，再按 `LLMVETO_UPSTREAMS`（JSON 表，键 `"client/provider"` 或 `"client/*"`）解析目标 upstream；未命中回落 `LLMVETO_UPSTREAM_BASE_URL`（catch-all）；皆无则 **fail-closed 返回 502 `llmveto:no-upstream-route`**，不转发。
 
-**环境变量**：
+**环境变量**（完整清单与默认值见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)）：
 
 | 变量 | 作用 |
 |---|---|

@@ -805,13 +805,27 @@ to the upstream, and evidence shows `client="unknown"`.
 
 ## Documentation Gaps
 
-The following are planned but not yet written:
-- Advanced configuration reference (all environment variables)
-- Evidence schema deep-dive (field-by-field)
-- Integration guide for custom AI clients
-- Troubleshooting decision tree
+No documentation item is open (as of 2026-12-20). The four items previously listed here were
+resolved in v0.18.4:
 
-**Workaround**: Check [FAQ](FAQ.md) or file a GitHub Issue.
+- **Advanced configuration reference** → [CONFIGURATION.md](CONFIGURATION.md) lists every
+  environment variable, its default and which process reads it; the README table stays as the
+  quick subset.
+- **Evidence schema deep-dive** → the frozen field table in [TEST §4](issues/4-test-validation.md)
+  plus `src/evidence/schema.ts` (types and required-field list) are the single source of truth;
+  `llmveto verify` checks the chain.
+- **Integration guide for custom AI clients** → [README](../README.md) "Path-routing convention"
+  and the FAQ cover it: an OpenAI/Anthropic/Responses-compatible client only needs a baseURL
+  pointing at `http://127.0.0.1:8787/<client>/<provider>`; `llmveto doctor --write-managed-config`
+  writes the five managed clients.
+- **Troubleshooting decision tree** → [FAQ](FAQ.md) "Troubleshooting" (port in use, unexpected
+  blocks, drift, performance) and [QUICKSTART](QUICKSTART.md) §9.
+
+**Not planned**: a separate per-client setup walkthrough. Client config formats change faster
+than a static guide can track; the maintained path is `llmveto doctor` (which reports drift and
+can rewrite managed entries) plus each client's own documentation.
+
+**Workaround**: none needed — see [FAQ](FAQ.md) or file a GitHub Issue.
 
 ---
 

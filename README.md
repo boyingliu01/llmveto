@@ -156,6 +156,7 @@ For the full statement see [REQ §v1 residual-risk register](docs/issues/1-req-t
 | [docs/issues/4-test-validation.md](docs/issues/4-test-validation.md) | Validation plan — testability contracts + the five-piece suite (item-by-item `@v1/@v2/@v3`) + evidence field table |
 | [docs/issues/5-roadmap.md](docs/issues/5-roadmap.md) | v1/v2/v3 phasing roadmap; **the sole authoritative list of v1 acceptance items** |
 | [docs/delphi-panel.md](docs/delphi-panel.md) | Review panel configuration (opencode + three distinct reviewer models) |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Complete environment-variable reference — every variable, its default, and which process reads it |
 
 ## Architecture (v1)
 
@@ -231,7 +232,7 @@ exposed.
   Since v0.2.0 the `"private"` flag has been removed — the promotion path reserved by ADR-0001 is fulfilled: the release process = an explicit gate chain in the release workflow (`npm run release:gate`, including a pure-Node smoke test); see [docs/release/publishing.md](docs/release/publishing.md).
 - **Running from source (development mode)**: `bun run src/cli/index.ts …` executes `.ts` directly (Bun-native). Runtime code **uses only Node standard-library APIs** (`node:http` / `node:crypto` / Web Streams) and **no Bun-only APIs**; CI runs on vitest (Node) precisely to machine-enforce this constraint.
 - **Single-binary distribution (not delivered, outside v1 promises)**: `bun build --compile` into a runtime-free single file is a v2 roadmap candidate; v1 does not provide that artifact and makes no command-name promise.
-- **Upstream fault-tolerance boundary (explicit in v1)**: **No retry and no failover upstream.** An upstream failure is answered fail-closed per request (502 + an `llmveto:upstream-error` evidence record) and the daemon survives; upstream resilience is a v2 operations concern. See the [threat-model T0 row](docs/issues/1-req-threat-model.md).
+- **Upstream fault-tolerance boundary (explicit in v1)**: **No retry and no failover upstream.** An upstream failure is answered fail-closed per request (502 with `llmveto:upstream-error` when headers are still unsent; an evidence record with a `gateway` finding `upstream-unreachable: …` is appended either way) and the daemon survives; upstream resilience is a v2 operations concern. See the [threat-model T0 row](docs/issues/1-req-threat-model.md).
 
 > ⚠️ `.ts` sources are not a Node-runnable distribution artifact (`.ts` specifiers / parameter properties / `import.meta.main` — three incompatibilities); distribution must go through `dist/`, see ADR-0001.
 
@@ -256,7 +257,7 @@ llmveto stop
 
 **Path-routing convention**: the client sends `POST /<client>/<provider>/v1/chat/completions`; the gateway derives the `client`+`provider_id` identity from the path, then resolves the target upstream via `LLMVETO_UPSTREAMS` (a JSON table keyed by `"client/provider"` or `"client/*"`); on miss it falls back to `LLMVETO_UPSTREAM_BASE_URL` (catch-all); if neither exists it **fails closed with 502 `llmveto:no-upstream-route`** and does not forward.
 
-**Environment variables**:
+**Environment variables** (the complete list, with defaults and where each is read, is in [docs/CONFIGURATION.md](docs/CONFIGURATION.md)):
 
 | Variable | Purpose |
 |---|---|

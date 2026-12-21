@@ -289,6 +289,12 @@
   original "judge only after `}` appears" timing is retained (plaintext fragments stay clean).
   Complete arguments are still judged by `JSON.parse`; Rule 1/2 unchanged. Regression:
   `tests/integration/tool-call-shape-gateway.test.ts` (split at inner `}` → allowed, `[DONE]`).
+- **Fixed in 0.18.6**: a second real whalecloud stream was still vetoed after 0.18.5. The prefix
+  scanner accepts literal control characters inside JSON strings (e.g. a raw newline) as complete,
+  while `JSON.parse` rejects them; the old "parse failed and not partial" test reported that
+  capability gap as structurally invalid JSON. Streaming now blocks only when the scanner proves
+  the value structurally impossible; non-stream stays `JSON.parse`-authoritative. Structural
+  invalids (`{"city":}`, trailing garbage), Rules 1/2 and the `}` timing guard are unchanged.
 - **Not covered**: dangerous-command allowlists, semantic intent judgment, a request that declares
   no `tools` at all (registered as a known miss in the requirements), and **streaming tool
   arguments on Anthropic Messages / OpenAI Responses wire formats**. The stream merger only

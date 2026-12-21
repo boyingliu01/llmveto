@@ -11,7 +11,7 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
-  `0.18.4`, and `0.18.5` (the current `VERSION`, awaiting its tag). They were written in the
+  `0.18.4`, `0.18.5`, and `0.18.6` (the current `VERSION`, awaiting its tag). They were written in the
   CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
@@ -19,6 +19,22 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.18.6] - 2026-12-20
+
+### Fixed
+
+**Streaming `tool-call-shape` no longer reports JSON that the scanner cannot prove structurally
+invalid (#17 follow-up).** After 0.18.5 a second real whalecloud stream was still vetoed
+mid-stream with `invalid-json-arguments`. The prefix scanner distinguishes legal partial JSON,
+but `JSON.parse` also rejects strings containing literal control characters (e.g. a raw newline
+inside a JSON string); the scanner accepts those as complete, so the old "parse failed and not
+partial" test treated a parser-capability gap as a structural violation. Streaming now blocks
+only when the scanner positively returns `invalid` (unclosed value, trailing garbage, missing
+member value); non-stream behaviour remains `JSON.parse`-authoritative. No safety rule was
+removed: `{"city":}`, trailing garbage, Rules 1/2 and the `}` timing guard are unchanged. Evidence:
+`tests/unit/checkers/tool-call-shape-meta.test.ts` (literal-newline argument: stream clean,
+non-stream still reported) plus the existing structural-invalid and trailing-garbage cases.
 
 ## [0.18.5] - 2026-12-20
 

@@ -112,6 +112,18 @@ describe("T2a meta 路径（流式归并单元）", () => {
     ).toEqual([]);
   });
 
+  it("流式参数含字面换行（JSON.parse 拒绝但非结构性非法）→ 不误报（#17 follow-up）", () => {
+    const args = '{"cmd":"echo\nhello"}';
+    expect(
+      streamFindings(
+        streamUnit([{ name: "bash", arguments: args }], { declared_tools: ["bash"], declared_required: {} }),
+      ),
+    ).toEqual([]);
+    // 非流式仍以 JSON.parse 为准，安全保证不变
+    const nsUnit = ns([{ name: "bash", arguments: args }], { declared_tools: ["bash"], declared_required: {} });
+    expect(checkToolCallShapeNonStream(nsUnit).evidence.map((f) => f.rule_id)).toContain("invalid-json-arguments");
+  });
+
   it("明文参数片段（无 }）在流式首帧不判非法 JSON（保留修复前的判定时机）", () => {
     expect(streamFindings(streamUnit([{ name: "get_weather", arguments: "#0#aaaa" }]))).toEqual([]);
   });

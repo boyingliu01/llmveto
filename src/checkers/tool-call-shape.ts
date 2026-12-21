@@ -230,13 +230,12 @@ function parsedOk(raw: string): boolean {
   try { JSON.parse(raw); return true; } catch { return false; }
 }
 
-function isExcusedPartial(raw: string, stream: boolean): boolean {
-  if (!stream) return false;
-  return jsonShape(raw) === "partial";
-}
-
 function invalidJsonOf(raw: string, stream: boolean): boolean {
-  return !parsedOk(raw) && !isExcusedPartial(raw, stream);
+  if (parsedOk(raw)) return false;
+  // 流式只在扫描器能正面证明"结构上不可能成为 JSON"时阻断。扫描器认为已完整
+  // 但 JSON.parse 拒绝（如字符串里的字面控制字符）属于判定能力不足，不能当结构性非法。
+  if (stream) return jsonShape(raw) === "invalid";
+  return true;
 }
 
 function checkInvalidJson(rawArgs: string, stream: boolean): Finding | null {

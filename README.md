@@ -108,6 +108,7 @@ install needs to know what is protected *now*, not the order things were built i
 | **T1b** credential exfiltration | **block** | `egress-secret-scan` + `credential-file-read` rule (the only rule with blocking power) |
 | **T1a** data exfiltration | **partial** | `canary-return-scan`: per-session canary injected on managed routes, cross-session return → block |
 | **T2a** tool-call tampering | **partial** | `tool-call-shape` (block: unknown tool, missing args, invalid JSON — on chat, Anthropic Messages and OpenAI Responses, streamed and non-streamed) + `dangerous-command-scan` (warn: download-and-execute) |
+| **AC-1.b** adaptive evasion | **observe** | `llmveto audit tool-shape`: warn-only cross-request structure baseline (route + tool fingerprint drift); never blocks — see below |
 | **T2c** invisible-character tracking | **block** | `invisible-unicode-scan`, both raw and unescape-restored projections |
 | **T3a** model substitution | **warn** | `model-label-consistency` (same-response field check) + fingerprint patrol (cross-request drift) |
 | **T4a** usage misreporting | **warn** | `usage-reconcile` (local estimate vs upstream report) |
@@ -125,6 +126,12 @@ install needs to know what is protected *now*, not the order things were built i
   prevents a veto after fragments have already reached the agent. The hold is bounded by the
   256 KiB / 64-bucket argument cap and the 30 s / 20 000-frame scan budget; on veto or overflow
   the held tool-call bytes are never delivered.
+- **AC-1.b** — structure drift only, never semantic intent. `llmveto audit tool-shape <records.json>`
+  folds tool-call arguments into a plaintext-free structure fingerprint (SHA-256 of shape/types/
+  length-buckets), groups by route + tool, and reports "stable then drift" as a warn observation.
+  It is outside the checker/policy path: no finding, no verdict, no `action_taken`, exit 0 even on
+  drift. Statistical baselines have false positives — accumulate evidence before any calibration.
+  The 11-session DSH replay corpus is not in git; the mechanism is verified with synthetic records.
 - **Bypass discovery** — `llmveto audit` compares your declared agent list against gateway
   evidence. It answers "did you forget to point a client at the gateway", not "is someone
   deliberately evading it". Deliberate evasion needs trusted telemetry (kernel audit),

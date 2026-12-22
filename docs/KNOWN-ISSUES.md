@@ -1294,6 +1294,29 @@ instead of checking what the column was.
 
 ---
 
+## AC-1.b — cross-request structure baseline (observe-only, 0.18.9)
+
+- **What it is**: `llmveto audit tool-shape <records.json>` reads tool-call records
+  (`{route, tool, arguments}`), folds each call's arguments into a **plaintext-free structure
+  fingerprint** (SHA-256 of shape + value types + string length buckets; key names and values are
+  hashed, never stored), groups by route + tool, and reports "long-stable structure then drift" as
+  an observation. Motivated by adaptive evasion (CCS 2026 *Your Agent Is Mine*): poison only after
+  dozens of benign calls, only on one route, only for one tool — invisible to single-request scans.
+- **It is not a verdict**: this runs entirely outside the checker/policy path. No finding, no
+  `verdict`, no `action_taken` change; exit code is 0 even when drift is observed. A statistical
+  baseline has false positives — the design deliberately accumulates evidence before any
+  calibration and never promotes warn to block.
+- **Boundary**: it judges structural drift, **not semantic intent** — consistent with the standing
+  T2b "no semantic judgement" decision. It cannot prove an attack, only flag a shape change worth
+  human review. High-frequency alternate structures are treated as a second stable shape, not a
+  one-off drift.
+- **Verification gap**: the acceptance criterion calls for replaying the 11 DSH session recordings
+  (`scripts/canary-replay.mjs` corpus), but `var/canary-replay/` is not in git. The mechanism is
+  verified with synthetic records (`tests/e2e/tool-shape-audit.test.ts`,
+  `tests/unit/audit/tool-shape-baseline.test.ts`); real-corpus replay is pending the recordings.
+
+---
+
 ## Reporting New Issues
 
 1. **Check existing issues**: [GitHub Issues](https://github.com/boyingliu01/llmveto/issues)
@@ -1308,6 +1331,7 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | 0.18.9: #20 tool-call frames held until merge judgment (zero tool bytes on veto); #21 warn-only cross-request structure baseline (`llmveto audit tool-shape`), observe-only, exit 0, plaintext-free fingerprints; real-corpus replay pending (not in git) |
 | 2026-12-20 | 0.18.4: `Gateway` budget helpers moved out of the class (Gate 4 clean); Windows `check --all` gate blind spots (Gate 1/3/10/13) registered with independent verification and upstream xp-gate#1050; `tool-call-shape` wired to the real gateway path (found: never ran on the response path since 0.3.0; non-Chat streaming tool arguments listed as not covered); evil-relay matrix's fixture-only scope registered; relay simulation report `docs/relay-simulation-2026-12.md` added |
 | 2026-12-17 | 0.18.3: response re-judgement grades history against the instruction window (#15 fixed); Windows covered in CI (#8) |
 | 2026-12-14 | Canary injection contradicts its own spec for requests with no user message (found); retracted the lizard-misattribution claim again |

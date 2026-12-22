@@ -11,7 +11,7 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
-  `0.18.4`, `0.18.5`, `0.18.6`, and `0.18.7`–`0.18.8` (the current `VERSION`, awaiting its tag).
+  `0.18.4`, `0.18.5`, `0.18.6`, and `0.18.7`–`0.18.9` (the current `VERSION`, awaiting its tag).
   They were written in the CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
@@ -19,6 +19,23 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.18.9] - 2026-12-22
+
+### Added
+
+**Warn-only cross-request tool-structure baseline (#21).** Adaptive evasion (CCS 2026, *Your
+Agent Is Mine*) can stay benign across dozens of calls and only poison a specific route/tool
+late; no single-request scan can see that. `llmveto audit tool-shape <records.json>` now computes
+a structure fingerprint per tool call (key names and string values are SHA-256 folded — no
+plaintext is stored; only shape, type and length-bucket survive), groups by route + tool, and
+reports "stable baseline then drift" as an **observation**. It is deliberately outside the
+checker/policy path: no finding, no verdict, no `action_taken`, exit code always 0 — a statistical
+baseline has false positives, so evidence is accumulated before any calibration and warn is never
+promoted to block. Judges structural drift, not semantic intent (consistent with the T2b decision).
+The 11-session DSH replay corpus (`var/canary-replay/`) is not in git, so the mechanism is verified
+with synthetic records (`tests/e2e/tool-shape-audit.test.ts`, `tests/unit/audit/tool-shape-baseline.test.ts`);
+real-corpus replay is pending the recordings.
 
 ## [0.18.8] - 2026-12-22
 

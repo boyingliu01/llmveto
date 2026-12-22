@@ -28,6 +28,7 @@ import { Patrol, patrolEnabledFromEnv } from "../fingerprint/patrol.ts";
 import { ProbeScheduler } from "../fingerprint/scheduler.ts";
 import { loadPolicyConfig, renewPolicyRisk } from "../policy/config.ts";
 import { type CoverageEntry, computeCoverage } from "../audit/coverage.ts";
+import { evaluateToolShapeBaseline, samplesFromToolCalls, type ToolCallRecord } from "../audit/tool-shape-baseline.ts";
 import { readEvidenceSamples } from "./evidence-samples.ts";
 import { loadWatchList } from "../audit/watch-list.ts";
 import { ensureCa } from "../tls/ca.ts";
@@ -97,7 +98,7 @@ const HANDLERS: Readonly<Record<CliCommand, (ctx: CliCtx, args: readonly string[
   canary: (ctx, args) => cmdCanary(ctx, args),
   fingerprint: (ctx, args) => cmdFingerprint(ctx, args),
   policy: (ctx, args) => cmdPolicy(ctx, args),
-  audit: (ctx) => cmdAudit(ctx),
+  audit: (ctx, args) => dispatchAudit(ctx, args),
   tls: (ctx, args) => cmdTls(ctx, args),
   evidence: (ctx, args) => cmdEvidence(ctx, args),
 };
@@ -700,6 +701,49 @@ function cmdTls(ctx: CliCtx, args: readonly string[]): CliResult {
  *
  * 退出码（设计 D-06）：0 正常；1 命令本身失败；2 检出 missing。
  */
+/**
+ * `audit` 子命令分发（抽成独立函数，避免给 cmdAudit 增加 CCN 分支）。
+ * `tool-shape` = #21 warn-only 跨请求结构基线观察；无子命令 = 既有配置遗漏可见性。
+ */
+function dispatchAudit(ctx: CliCtx, args: readonly string[]): CliResult {
+  return args[0] === "tool-shape" ? cmdAuditToolShape(args) : cmdAudit(ctx);
+}
+
+/**
+ * #21：`audit tool-shape <记录文件.json>` —— 从工具调用记录回放跨请求结构基线。
+ * 输入是 `{route, tool, arguments}` 数组；指纹在模块内计算（明文不落样本）。
+ * **只输出观察项**：不改 verdict / action_taken，退出码恒 0（warn 不阻断）——
+ * 即使检出漂移也是 0，因为统计基线天然有误报，先积累证据再校准。
+ */
+function cmdAuditToolShape(args: readonly string[]): CliResult {
+  const file = args[1];
+  if (file === undefined) {
+    return {
+      exitCode: 1,
+      stdout: "",
+      stderr: "usage: llmveto audit tool-shape <记录文件.json>\n（JSON 数组：[{route, tool, arguments}, ...]）\n",
+    };
+  }
+  let records: ToolCallRecord[];
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(resolve(file), "utf8"));
+    if (!Array.isArray(parsed)) throw new Error("顶层必须是数组");
+    records = parsed as ToolCallRecord[];
+  } catch (e) {
+    return { exitCode: 1, stdout: "", stderr: `读取工具调用记录失败：${(e as Error).message}\n` };
+  }
+  const observations = evaluateToolShapeBaseline(samplesFromToolCalls(records));
+  if (observations.length === 0) {
+    return { exitCode: 0, stdout: `结构基线观察：0 条漂移（${records.length} 条工具调用记录）\n`, stderr: "" };
+  }
+  const lines = [`结构基线观察：${observations.length} 条漂移（warn-only，不影响 verdict / action）`, ""];
+  for (const o of observations) {
+    lines.push(`  ${o.route} / ${o.tool}: 基线 ${o.baseline.slice(0, 12)}×${o.baselineCount} → 漂移 ${o.observed.slice(0, 12)}×${o.observedCount}`);
+  }
+  lines.push("", "统计基线有误报可能；请结合外部证据复核，不要据此自动阻断。");
+  return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
+}
+
 function cmdAudit(ctx: CliCtx): CliResult {
   const list = loadWatchList(globalWatchListPath());
   if (list.status !== "ok") return auditNoDataResult(list);

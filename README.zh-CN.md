@@ -92,6 +92,7 @@ baseURL 指向 `127.0.0.1`——不需要证书，也不需要流量拦截。
 | **T1b** 凭据出境 | **阻断** | `egress-secret-scan` + `credential-file-read` 规则（唯一有阻断权的规则） |
 | **T1a** 数据外泄 | **部分** | `canary-return-scan`：受管路径注入会话 canary，跨会话回流 → 阻断 |
 | **T2a** tool-call 篡改 | **部分** | `tool-call-shape`（阻断：未知工具 / 缺参数 / 非法 JSON——chat、Anthropic Messages、OpenAI Responses 三种格式的流式与非流式都覆盖）+ `dangerous-command-scan`（告警：下载后执行） |
+| **AC-1.b** 自适应规避 | **只观察** | `llmveto audit tool-shape`：warn-only 跨请求结构基线（route + tool 指纹漂移）；永不阻断，见下 |
 | **T2c** 隐形字符追踪 | **阻断** | `invisible-unicode-scan`，原始与转义还原双投影都扫 |
 | **T3a** 模型偷换 | **告警** | `model-label-consistency`（同响应字段）+ 指纹巡检（跨请求漂移） |
 | **T4a** usage 虚报 | **告警** | `usage-reconcile`（本地估算 vs 上游自报） |
@@ -106,6 +107,10 @@ baseURL 指向 `127.0.0.1`——不需要证书，也不需要流量拦截。
   流式工具调用参数帧会被暂存到归并判定完成，再作为一次完整调用在流末交付（普通文本帧仍即时流式转发）：
   这正是为了避免在片段已送达 agent 之后才 veto。暂存受 256 KiB / 64 桶参数上限与 30 秒 / 20000 帧扫描预算约束；
   一旦 veto 或越顶，暂存的工具调用字节永不交付。
+- **AC-1.b** —— 只判结构漂移，绝不判语义意图。`llmveto audit tool-shape <记录文件.json>` 把工具调用参数
+  折叠成不含明文的结构指纹（形状 / 类型 / 长度桶的 SHA-256），按 route + tool 分组，把"长期稳定后突变"
+  报为 warn 观察。它在 checker / policy 路径之外：不产 finding、不改 verdict / action_taken，即使漂移也 exit 0。
+  统计基线天然有误报——先积累证据再校准。11 个 DSH session 语料不在 git，机制用合成记录验证。
 - **旁路发现** —— `llmveto audit` 对比你声明的 agent 清单与网关 evidence。
   它回答"你是不是忘了把某个客户端指向网关"，不回答"有没有人刻意绕过"。
   刻意绕过需要可信遥测（内核审计），本平台不提供；见 issue #3。

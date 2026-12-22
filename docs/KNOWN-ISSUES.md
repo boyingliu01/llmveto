@@ -1401,6 +1401,25 @@ instead of checking what the column was.
 
 ---
 
+## Supply-chain hygiene — decision record (0.19.3)
+
+- **Decision (not a defect)**: llmveto deliberately keeps runtime dependencies minimal — currently
+  only `smol-toml@1.9.1`. A poisoned runtime dependency in a proxy on the traffic path is
+  capability-equivalent to a malicious relay (LiteLLM dependency-confusion incident, 2026-03).
+  `sign-c`, `VeriRouter`, and `TEE SDK` are **not** introduced as runtime dependencies: each is
+  unverified, and TEE attestations cannot be independently verified by the user (contradicting the
+  project's verifiability goal). Full rationale and the five-point admission checklist are in
+  [docs/supply-chain.md](supply-chain.md).
+- **Executable check**: `node scripts/check-supply-chain.mjs` (or `npm run check:supply-chain`)
+  verifies the runtime-dependency whitelist, that `bun.lock` carries a `sha512` integrity hash for
+  each runtime dep, and that the built `bin` entry exists. Zero dependencies, offline, exit 0/1.
+  **Boundary**: it cannot detect a lockfile that was tampered together with the whitelist and
+  `package.json` (git review / tag signing is the defense), and it does not verify the npm tarball
+  against source or tag signatures — those are documented manual steps in `docs/supply-chain.md`.
+- **No runtime dependencies added.**
+
+---
+
 ## Reporting New Issues
 
 1. **Check existing issues**: [GitHub Issues](https://github.com/boyingliu01/llmveto/issues)
@@ -1415,6 +1434,7 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | 0.19.3: #25 supply-chain hygiene — `docs/supply-chain.md` + `npm run check:supply-chain` (runtime-dep whitelist / lockfile sha512 / build output), decision record for not introducing sign-c / VeriRouter / TEE SDK; no runtime deps added |
 | 2026-12-22 | 0.19.2: #24 external evidence verification — `evidence export` byte-exact copy + zero-dependency standalone verifier (`scripts/verify-evidence-standalone.mjs`), tamper detection with line/seq, offline clean-dir verified; tail-truncation boundary registered |
 | 2026-12-22 | 0.19.1: #23 one-shot opt-in model-identity probe (`fingerprint --identity-probe`), three categories, stale-baseline inconclusive, hashed features no plaintext; patrol default unchanged |
 | 2026-12-22 | 0.19.0: #22 opt-in SWAP reasoning-effort audit (`llmveto audit effort`), sequential e-process false-certification ≤5%, mock relay verifies honest/downgraded/upgraded; active-probe exposure risk registered |

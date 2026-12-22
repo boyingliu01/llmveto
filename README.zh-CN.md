@@ -148,6 +148,7 @@ baseURL 指向 `127.0.0.1`——不需要证书，也不需要流量拦截。
 | [docs/issues/5-roadmap.md](docs/issues/5-roadmap.md) | v1/v2/v3 分期路线；**v1 验收条目的唯一权威清单** |
 | [docs/delphi-panel.md](docs/delphi-panel.md) | 评审专家团配置（opencode + 三个不同评审模型） |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | 完整环境变量参考——全部变量、默认值、由哪个进程读取 |
+| [docs/supply-chain.md](docs/supply-chain.md) | 供应链卫生：依赖锁定、构建来源、验证发布产物来自这份源码、以及为何拒绝未核验的运行时依赖（`npm run check:supply-chain`） |
 
 ## 架构（v1）
 

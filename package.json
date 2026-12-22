@@ -54,7 +54,8 @@
     "dev:patch-archlint": "node scripts/patch-archlint-musl.mjs",
     "check:orphans": "node scripts/check-orphan-exports.mjs",
     "check:readme": "node scripts/check-readme-parity.mjs",
-    "check:secrets": "node scripts/check-secrets.mjs"
+    "check:secrets": "node scripts/check-secrets.mjs",
+    "check:supply-chain": "node scripts/check-supply-chain.mjs"
   },
   "devDependencies": {
     "@archlinter/cli": "^0.17.1",

@@ -11,7 +11,7 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
-  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, and `0.19.2` (the current `VERSION`, awaiting its tag).
+  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, and `0.19.3` (the current `VERSION`, awaiting its tag).
   They were written in the CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
@@ -19,6 +19,28 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.19.3] - 2026-12-22
+
+### Added
+
+**Supply-chain hygiene documentation and an executable check (#25).** llmveto is a proxy on the
+traffic path, so a poisoned runtime dependency is capability-equivalent to a malicious relay
+(LiteLLM dependency-confusion incident, 2026-03). Add `docs/supply-chain.md` covering dependency
+locking (`bun.lock` + `bun install --frozen-lockfile`), build provenance, and a step-by-step
+procedure to verify that a published npm artifact was built from a given source commit
+(`npm pack` → source build → `diff -r package/dist ./dist`). Record the decision **not** to
+introduce `sign-c`, `VeriRouter`, or `TEE SDK` as runtime dependencies (unverified; TEE attestations
+cannot be independently verified by users), with a five-point admission checklist for any future
+runtime dependency.
+
+Add `npm run check:supply-chain` (`node scripts/check-supply-chain.mjs`, zero dependencies, runs
+offline): checks the runtime-dependency whitelist, that `bun.lock` carries a `sha512` integrity
+hash for each runtime dep, and that the built `bin` entry exists; exit 0/1 with per-check
+diagnostics. `tests/unit/supply-chain-check.test.ts` drives a minimal fake repository through the
+script to verify each failure mode. **No runtime dependencies added.** Boundary: the check cannot
+detect a lockfile tampered together with the whitelist and `package.json`, and does not verify npm
+tarball ↔ source or tag signatures — those are documented manual steps.
 
 ## [0.19.2] - 2026-12-22
 

@@ -189,6 +189,7 @@ For the full statement see [REQ §v1 residual-risk register](docs/issues/1-req-t
 | [docs/issues/5-roadmap.md](docs/issues/5-roadmap.md) | v1/v2/v3 phasing roadmap; **the sole authoritative list of v1 acceptance items** |
 | [docs/delphi-panel.md](docs/delphi-panel.md) | Review panel configuration (opencode + three distinct reviewer models) |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Complete environment-variable reference — every variable, its default, and which process reads it |
+| [docs/supply-chain.md](docs/supply-chain.md) | Supply-chain hygiene: dependency locking, build provenance, verifying a published artifact came from this source, and why unverified runtime deps are refused (`npm run check:supply-chain`) |
 
 ## Architecture (v1)
 

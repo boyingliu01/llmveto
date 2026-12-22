@@ -11,8 +11,8 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
-  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, `0.19.3`, `0.19.4`, `0.19.5`,
-  and `0.19.6` (the current `VERSION`, awaiting its tag).
+  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, `0.19.3`, `0.19.4`, `0.19.5`, `0.19.6`,
+  and `0.19.7` (the current `VERSION`, awaiting its tag).
   They were written in the CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
@@ -20,6 +20,16 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.19.7] - 2026-12-22
+
+### Fixed
+
+**Release workflow re-check window.** The post-publish registry re-check waited only 45s
+(3x15s) while observed npm propagation exceeded 2 minutes, so healthy releases were marked
+failed (issue #10 inverted into a false alarm). Widened to 12x15s. This version lets CI run
+the full release chain with an unpublished version so the gate, publish and re-check all
+execute in their intended order. No runtime code changed.
 
 ## [0.19.6] - 2026-12-22
 

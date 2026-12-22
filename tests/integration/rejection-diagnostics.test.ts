@@ -111,7 +111,7 @@ it("prints bounded coverage diagnostics only when the switch is enabled", async 
     const r = await fetch(`${gateway.url}/claude/anthropic/v1/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }], metadata: { note: marker } }) });
     await r.text();
     expect(r.status).toBe(502);
-    expect(lines.some((line) => line.includes("shape_partial_coverage") && line.includes("hit=sk-ant-api03…") && line.includes("projection=no"))).toBe(true);
+    expect(lines.some((line) => line.includes("shape_partial_coverage") && line.includes("hit=sk-ant-a…") && line.includes("projection=no"))).toBe(true);
     expect(lines.join("\n")).not.toContain(marker);
   } finally { spy.mockRestore(); }
 });

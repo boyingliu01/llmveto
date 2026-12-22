@@ -19,6 +19,7 @@ import { startMockUpstream, type MockUpstream } from "../utils/mock-upstream.ts"
 // spawn 预算：每条生命周期恰好 3 次 CLI 调用（start/status/stop）。重复 stop、僵尸 pid、stop 后
 // status 等分支由单元测试覆盖（tests/unit/cli/cli.test.ts 用假 pid 文件断言），不在 E2E 重复付费。
 // @covers AC-VETO-008-01
+// @covers AC-DIAG-002e AC-DIAG-004e AC-DIAG-005a
 
 const ROOT = process.cwd();
 const SRC_ENTRY = join(ROOT, "src", "cli", "index.ts");
@@ -180,7 +181,19 @@ suite("M3 daemon lifecycle (spawn real CLI)", () => {
     const logPath = join(dir, "gateway.stderr.log");
     expect(await waitUntil(() => existsSync(logPath) && readFileSync(logPath, "utf8").includes("shape_partial_coverage"), 3000)).toBe(true);
     const log = readFileSync(logPath, "utf8");
-    expect(log).toContain("hit=sk-ant-api03…");
+    expect(log).toContain("hit=sk-ant-a…");
     expect(log).not.toContain(marker);
+    const diagFiles = readdirSync(dir).filter((name) => name.startsWith("gateway.diagnostics.") && name.endsWith(".jsonl"));
+    expect(diagFiles).toHaveLength(1);
+    const diagPath = join(dir, diagFiles[0]!);
+    expect(await waitUntil(() => existsSync(diagPath) && readFileSync(diagPath, "utf8").includes("shape_partial_coverage"), 3000)).toBe(true);
+    const diagLines = readFileSync(diagPath, "utf8").split(String.fromCharCode(10)).filter((line) => line.length > 0);
+    expect(diagLines[0]!.startsWith("#pid=")).toBe(true);
+    const diagRecord = JSON.parse(diagLines[1]!);
+    expect(diagRecord.reason).toBe("shape_partial_coverage");
+    expect(diagRecord.rule_id).toBe("anthropic-sk-ant");
+    expect(diagRecord.hit_prefix).toBe("sk-ant-a…");
+    expect(diagRecord.json_path).toBe("metadata.note");
+    expect(readFileSync(diagPath, "utf8")).not.toContain(marker);
   }, 60_000);
 });

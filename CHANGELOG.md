@@ -12,7 +12,7 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
   `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, `0.19.3`, and `0.19.4`;
-  `0.19.8` (the current `VERSION`) is awaiting its tag.
+  `0.19.8` and `0.20.0` (the current `VERSION`) are awaiting their tags.
   They were written in the CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
@@ -20,6 +20,40 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.20.0] - 2026-12-22
+
+### Added
+
+**Opt-in rolling, redacted diagnostics for `shape_partial_coverage`.** The coverage guard's
+block (`reason = shape_partial_coverage`, `findings = []`) used to leave only a stderr line when
+`LLMVETO_COVERAGE_DIAGNOSTICS=1` was set, which was lost once the daemon restarted and could not
+be correlated with evidence. With the switch on, each refusal now also appends one JSONL record
+to `<state-dir>/gateway.diagnostics.<pid>.jsonl` (per-process, KEEP=3 archives, 5 MB rotation,
+0600, synchronous, lazy). The 15-field record carries `rule_id`, proportional `hit_prefix`
+(`min(8, floor(hit_len/3))` code points + `…`, replacing the old fixed 12-char prefix on the
+stderr line too), `hit_sha256`, `hit_len`, `scan_index`, `offset`, `projection_status`,
+`projection_chars`, `request_body_sha256`, and a `json_path` mapped from the parsed raw body
+(`SKIPPED_*` sentinels on size/parse/budget/depth/path limits). The full matched value is never
+written. The request-body hash computed for a shape block is reused by the evidence writer, so
+the diagnostic record and evidence agree without a second hash. A failed write degrades to
+stderr (`diagnostics_jsonl_write_failed <op> <errno>`) and breaks after three consecutive
+failures; the 502 response and blocking decisions are unchanged. Default behavior is unchanged.
+
+### Changed
+
+- `hit=` on the opt-in stderr diagnostic line is now truncated by the same proportional rule as
+  `hit_prefix` (at most 8 code points plus `…`) instead of a fixed 12 characters.
+- `shape_partial_coverage` diagnostics are documented in README (both languages), KNOWN-ISSUES
+  (boundaries and accepted risks) and QUICKSTART (how to enable and read them).
+
+### Tests
+
+- New unit tests for record fields/redaction/prefix codepoint rules, `json_path` traversal and
+  limits, the rotating writer (rotation, KEEP, oversize skip, alien pid tag, failure breaker), and
+  the off/on/on-without-sink three states (no record/hash when off).
+- New integration and daemon e2e coverage: one record per gap, correlation with evidence, no
+  record for requests that pass shape coverage, and no file/stderr when the switch is off.
 
 ## [0.19.8] - 2026-12-22
 

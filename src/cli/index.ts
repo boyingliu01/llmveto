@@ -21,6 +21,7 @@ import type { Adapter, Env } from "../adapters/index.ts";
 import { EvidenceWriter } from "../evidence/writer.ts";
 import { startGateway } from "../gateway/server.ts";
 import { coverageDiagnosticsEnabledFromEnv } from "../gateway/coverage-diagnostics.ts";
+import { createDiagnosticLog } from "../gateway/diagnostic-log.ts";
 import { validateRegistryFile } from "../shared/registry-file-schema.ts";
 import { FingerprintStore } from "../fingerprint/store.ts";
 import { executeIdentityProbe, type IdentityBaseline } from "../fingerprint/identity-probe.ts";
@@ -362,6 +363,7 @@ function buildGatewayConfig(
   dir: string,
   parsed: { readonly upstreams?: Record<string, string> },
 ): Parameters<typeof startGateway>[0]["config"] {
+  const diagnostics = coverageDiagnosticsEnabledFromEnv(env);
   return {
     upstreamBaseUrl: env.LLMVETO_UPSTREAM_BASE_URL ?? "",
     evidenceWriter: new EvidenceWriter(evidenceFile(ctx)),
@@ -374,8 +376,16 @@ function buildGatewayConfig(
     // 不能把具体 provider 名写进 core.ts 的常量——那是随软件分发的，而 provider 名是
     // 部署相关的；写死会让其他用户的 provider 静默不注入。
     ...canaryRoutesFrom(env),
-    coverageDiagnostics: coverageDiagnosticsEnabledFromEnv(env),
+    coverageDiagnostics: diagnostics,
+    ...optionalDiagnosticSink(diagnostics, dir),
   };
+}
+
+/** 诊断开启时注入每进程轮转 JSONL sink；关闭时不创建 writer（关闭态零文件、零 hash）。 */
+function optionalDiagnosticSink(enabled: boolean, dir: string): { coverageDiagnosticSink?: (line: string) => void } {
+  if (!enabled) return {};
+  const log = createDiagnosticLog({ dir });
+  return { coverageDiagnosticSink: (line) => log.append(line) };
 }
 
 /** 策略降级状态进 evidence：让每次命中都看得见，不只在 doctor 里。 */

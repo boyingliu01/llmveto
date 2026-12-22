@@ -41,6 +41,7 @@
 | **告警** | usage 虚报：用本地估算比对中转站自报的 token 数 |
 | **告警** | 依赖定向注入：强制开启 install hook，或内联代码加载你没要求的包 |
 | **留痕** | 每个请求与响应进一条 append-only 哈希链，可用 `llmveto verify` 校验 |
+| **诊断** | 可选开启、有界、脱敏的覆盖缺口诊断（`LLMVETO_COVERAGE_DIAGNOSTICS=1`）：stderr 行 + 每进程轮转 JSONL；不落完整命中值 |
 
 **8 个 checker 里有 3 个命中即阻断**：`egress-secret-scan`、`invisible-unicode-scan`、
 `tool-call-shape`；其余 5 个只告警。告警级 checker 里有两条规则命中可升为阻断：
@@ -259,7 +260,7 @@ llmveto stop
 | `LLMVETO_DSH_DIRECT_PROVIDERS` | 你**刻意**保持直连上游的 provider，逗号分隔。`doctor` 不再把它们报成漂移。只改变"是否被当成故障"，不改变路由事实 |
 | `LLMVETO_DSH_MANAGED_PROVIDERS` | `--write-managed-config` 允许改写 DSH profile 里哪些 provider，逗号分隔。**未设 = 一个都不改**（本工具不内置任何 provider 名）。未列出的 provider 逐字节不动，所以刻意直连的 provider 不会被接回网关 |
 | `LLMVETO_CANARY_ROUTES` | 额外要注入金丝雀的路由键（`client/provider`，逗号分隔）。当 provider 走独立路由而不是共用路由时需要（例如 DSH 按 provider 分的 `/dsh/<id>`）。未设 = 仅内置路由 |
-| `LLMVETO_COVERAGE_DIAGNOSTICS` | 设为 `1` 或 `true` 时，在网关 stderr 日志（`<state-dir>/gateway.stderr.log`）输出有界、脱敏的 `shape_partial_coverage` 诊断行。默认关闭；不写入 evidence，也不返回给客户端 |
+| `LLMVETO_COVERAGE_DIAGNOSTICS` | 设为 `1` 或 `true` 时，在网关 stderr 日志（`<state-dir>/gateway.stderr.log`）输出有界、脱敏的 `shape_partial_coverage` 诊断行，并追加每进程轮转 JSONL（`<state-dir>/gateway.diagnostics.<pid>.jsonl`，归档 `.1`–`.3`）。默认关闭；不写入 evidence，也不返回给客户端；不落完整命中值 |
 
 ## 开发环境
 

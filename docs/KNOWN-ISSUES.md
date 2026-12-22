@@ -1,7 +1,7 @@
 # Known Issues & Limitations
 
 > Transparent disclosure of v1/v2a limitations, residual risks, and known bugs for internal trial users.
-> Last updated: 2026-12-22 (v0.19.8)
+> Last updated: 2026-12-22 (v0.20.0)
 
 ---
 
@@ -711,25 +711,69 @@ sit in a field no projection covers* (intended block) versus *the guard compared
 (`findings = []`, `body_capture = metadata_only`) and, with no body snapshot kept, they could only be
 worked around by starting a new session.
 
-Since 2026-12-16 the guard can emit a one-line diagnostic on the gateway's stderr before returning.
-This local diagnostic is opt-in since 2026-12-17: start the gateway with
-`LLMVETO_COVERAGE_DIAGNOSTICS=1` (or `true`) to enable it; it is off by default. The line is:
+Since 2026-12-16 the guard can emit diagnostics; since 2026-12-17 they are opt-in, and since 0.20.0
+they also go to a rotating per-process JSONL file. Start the gateway with
+`LLMVETO_COVERAGE_DIAGNOSTICS=1` (or `true`) to enable both. The stderr line (kept for tailing) is:
 
 ```
-[llmveto] shape_partial_coverage request/scan#2@58 hit=sk-ant-api03… projection=no projectionChars=2
+[llmveto] shape_partial_coverage request/scan#2@58 hit=sk-ant-a… projection=no projectionChars=2
+```
+
+and one JSONL record per refusal is appended to `<state-dir>/gateway.diagnostics.<pid>.jsonl`:
+
+```json
+{"ts":"2026-12-22T00:00:00.000Z","request_id":"…","session_id":"…","route":"claude/anthropic","reason":"shape_partial_coverage","rule_id":"anthropic-sk-ant","hit_prefix":"sk-ant-a…","hit_sha256":"…","hit_len":36,"scan_index":0,"offset":58,"json_path":"metadata.note","projection_status":"no","projection_chars":2,"request_body_sha256":"…"}
 ```
 
 - `scan#N` is which of the four scan shapes fired (raw text, newline-restored, decoded values,
   decoded JSON text); `@58` is the character offset in that text
-- `hit=` is the matched credential **truncated to 12 characters** — enough to tell which prefix and
-  rule matched, not enough to reconstruct a key
-- `projection=` says why it did not count as "seen"
+- `hit=` / `hit_prefix` is the matched credential truncated to `min(8, floor(hit_len / 3))` code
+  points (6–8 for the shipped rules) plus `…` — enough to tell which prefix and rule matched, not
+  enough to reconstruct a key
+- `projection=` says why it did not count as "seen"; for an emitted record it is always `no`
+- `json_path` names the first string value whose decoded content contains the match (`metadata.note`,
+  `messages[1].content`; a root string value is `""`). It is mapped only for `scan_index = 0`; other
+  scan shapes report `null`. Mapping failures are explicit: `SKIPPED_SIZE_LIMIT` (>2,000,000 bytes),
+  `SKIPPED_PARSE`, `SKIPPED_BUDGET` (10,000 nodes), `SKIPPED_DEPTH` (>32), `SKIPPED_PATH_LEN`
+  (>256 code points). Keys containing the match are redacted to `["<redacted>"]`; if the assembled
+  path would still contain the full match, the whole path is `["<redacted>"]` instead. Key names
+  that do not contain the full match are kept verbatim, so a key may still include a fragment of
+  the match (never the full value).
 
-**Residual**: when enabled, the diagnostic goes to stderr, not to `evidence.jsonl`. Consumers that
-only read the evidence chain still see `reason` alone. The evidence schema has no field for it, and
-adding one is a separate change (it would alter every record's shape for a case that is rare by
-design). The switch does not change blocking decisions or response bodies; turning it off returns
-to silent behavior.
+**Boundaries and accepted risks** (opt-in; off by default; decisions and response bodies unchanged):
+
+- **Per-process files**: `gateway.diagnostics.<pid>.jsonl`, archives `.1`–`.3` (KEEP=3, oldest
+  dropped), rotated at 5 MB. After the first hit, each hit does one `stat` + one `append`
+  (synchronous); the first hit also reads at most 64 bytes for the pid tag, and rotation adds an
+  `unlink` plus renames. No `fsync`, no retry; mode 0600 is requested on POSIX (Windows does not
+  enforce the token mode). A single record above 2048 bytes is skipped (stderr still prints; the
+  writer adds no line of its own — the refusal's stderr diagnostic is the only signal); the current
+  file never exceeds 5 MB after a write. A process's first line is `#pid=<pid>`; an
+  existing file with a missing/other pid tag is rotated before writing and never appended to.
+- **Stale files are not cleaned up**: a dead process's files stay in the state dir (at most four per
+  pid). Delete `gateway.diagnostics.*.jsonl` manually when they are no longer needed.
+- **No full credential is written**: only the prefix, length, unsalted SHA-256 of the match, and a
+  hash of the request body. `hit_sha256` is unkeyed and exists for equality forensics only; a
+  short/low-entropy match can be guessed offline, and it is not a secrecy guarantee.
+- **Duplicate JSON keys are a blind spot**: `JSON.parse` keeps the last value, so a match in a
+  shadowed duplicate key's value yields `json_path = null` (or the path of the surviving value).
+  Key-only matches also yield `null`; keys are not matched for paths. A real key named `<redacted>`
+  is indistinguishable from a redacted key.
+- **Synchronous I/O on the 502 path**: the JSONL write and `json_path` mapping run inline on the
+  rare `shape_partial_coverage` refusal. The mapping is bounded (one parse of ≤2,000,000 bytes,
+  ≤10,000 nodes), but the write has no wall-clock timeout; disk contention or a network-backed state
+  dir can stall the refusal. I/O failures only add a stderr line
+  (`[llmveto] diagnostics_jsonl_write_failed <op> <errno>`); three consecutive failures emit
+  `[llmveto] diagnostics_jsonl_disabled consecutive_failures=3` and stop JSONL attempts until the
+  process restarts. The 502 response is unaffected.
+- **Same-PID concurrency**: container restarts/PID reuse can have two processes append to the same
+  pid file; `appendFileSync` with ≤2048-byte lines does not guarantee cross-process atomicity, so a
+  torn line is possible. Readers should skip `#`-prefixed and unparsable lines.
+- **Request direction only**: these diagnostics cover the `shape_partial_coverage` raised while
+  judging the request body; a response-side shape refusal is not logged.
+- **Not in evidence**: `evidence.jsonl` keeps only `reason = shape_partial_coverage`; it does not
+  carry the diagnostic record (the JSONL record's `request_body_sha256` and request id correlate the
+  two). Turning the switch off returns to silent behavior.
 
 **Operational trap, found the same day**: fixing this in `src/` is not enough when the running
 gateway was started from an installed build. On 2026-12-16 the live process was still executing a
@@ -1452,6 +1496,7 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | 0.20.0: opt-in rolling JSONL coverage-gap diagnostics (`LLMVETO_COVERAGE_DIAGNOSTICS=1`) — per-process `gateway.diagnostics.<pid>.jsonl` with KEEP=3/5MB rotation, 15-field redacted records (`json_path`, proportional `hit_prefix`), sync-write failure breaker; default behavior unchanged |
 | 2026-12-22 | 0.19.8: tagged tree now carries the CI idempotency fix; exercises the tag-push path (publish + 10min re-check) end to end; no runtime change |
 | 2026-12-22 | CI tooling: release workflow idempotency — `publish-dry-run` now emits an explicit SKIP (not ok) when the version is already on npm, so `workflow_dispatch` rebuilds no longer fail; re-check window widened to 10min with `--prefer-online` so slow registry propagation no longer false-fails a healthy publish. No runtime change. |
 | 2026-12-22 | 0.19.7: release workflow re-check window widened to 3min (npm propagation exceeded 45s, false-failing healthy releases); no runtime change |

@@ -256,7 +256,7 @@ curl http://127.0.0.1:8787/health
 
 ## 10. 可选能力（按需启用）
 
-三项默认关闭的能力，装完不影响使用，需要时再开。
+四项默认关闭的能力，装完不影响使用，需要时再开。
 
 ### 配置遗漏可见性（推荐，零风险）
 
@@ -299,6 +299,35 @@ llmveto doctor                         # 确认真的生效
 
 `doctor` 报 `trust_unknown` 是 **FAIL 不是 PASS**——它意味着无法确认客户端是否
 信任了我们的 CA，此时流量可能根本没被拦。详见 README 的 TLS 章节。
+
+### 覆盖缺口诊断（默认关闭；写本地文件）
+
+`shape_partial_coverage` 阻断时（502，`findings=[]`），默认不留下任何命中细节。需要排查时在启动网关前设：
+
+```bash
+export LLMVETO_COVERAGE_DIAGNOSTICS=1
+llmveto start
+```
+
+开启后，每次覆盖缺口在 `gateway.stderr.log` 打印一行（含前缀、扫描形态与偏移），并追加一条脱敏
+JSONL 记录到 `<state-dir>/gateway.diagnostics.<pid>.jsonl`（每进程一个文件；归档 `.1`–`.3`，单文件
+5 MB 轮转）。记录含 `rule_id`、`hit_prefix`（最多 8 码点）、`hit_len`、`hit_sha256`、`scan_index`、
+`offset`、`json_path`、`request_body_sha256` 等 15 个字段，**不含完整凭据**。
+
+查看最近的记录（按修改时间倒序；跳过 `#pid=` 首行与可能撕裂的行）：
+
+```bash
+ls -t ~/.llmveto/gateway.diagnostics.*.jsonl | head -3
+for f in $(ls -t ~/.llmveto/gateway.diagnostics.*.jsonl 2>/dev/null); do grep -v '^#' "$f"; done | tail -5
+# 若装有 jq，右侧命令会跳过无法解析的撕裂行（只保留可解析记录）
+for f in $(ls -t ~/.llmveto/gateway.diagnostics.*.jsonl 2>/dev/null); do grep -v '^#' "$f"; done | jq -Rc 'fromjson? // empty' 2>/dev/null | tail -5
+```
+
+诊断文件不自动清理；进程退出后残留的文件请手动删除
+（`rm ~/.llmveto/gateway.diagnostics.*.jsonl`）。`hit_sha256` 是无盐哈希，仅用于判断是否同一命中串，
+短串可被离线猜测；同步写入发生在 502 路径，磁盘争用可能拖慢拒绝响应。完整边界见
+`docs/KNOWN-ISSUES.md`。
+
 
 ---
 

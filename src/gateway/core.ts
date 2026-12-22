@@ -126,6 +126,8 @@ export interface GatewayConfig {
   readonly canaryRoutes?: readonly string[];
   /** Opt-in bounded local diagnostics for the shape coverage guard. */
   readonly coverageDiagnostics?: boolean;
+  /** CLI 注入的 JSONL sink；缺省 = 仅 stderr（库调用方），不构造记录、不写文件。 */
+  readonly coverageDiagnosticSink?: import("./coverage-diagnostics.ts").CoverageDiagnosticSink;
 }
 
 /** SL-01/D-07：归并重投影单元的 meta 标记（advance:false 时由 core 统一打标，单一真相源）。 */
@@ -208,8 +210,12 @@ export class GatewayCore {
   readonly canary: CanaryStore | null;
   readonly canaryMetrics: CanaryMetrics = { inject_skipped: 0, registry_unavailable: 0, canary_injected: 0 };
 
+  /** 诊断 JSONL sink（构造时取一次；缺省 = 仅 stderr，库调用方默认）。 */
+  readonly coverageDiagnosticSink: import("./coverage-diagnostics.ts").CoverageDiagnosticSink | undefined;
+
   constructor(private readonly cfg: GatewayConfig) {
     this.canary = createCanaryStore(cfg);
+    this.coverageDiagnosticSink = cfg.coverageDiagnosticSink;
   }
 
   /**
@@ -565,6 +571,8 @@ export interface ChatOutcome {
    * 流式路径由 getter 提供（随帧累积），其余路径不设（留痕回落到从 body 解析）。
    */
   readonly modelResponded?: string | null;
+  /** 诊断开启的 shape 阻断：与诊断记录共享的同一次 request_body_sha256（evidence 复用，不重算）。 */
+  readonly requestBodySha256?: string;
 }
 
 /** 请求侧 block 早退：canary 编排尚未执行 ⇒ 无 gateway reason 可携带（恒空）。 */
@@ -849,7 +857,13 @@ async function postToUpstream(url: string, forwardedBody: string, authorization:
  * 1.8ms → 4.5ms，超相对门）。
  */
 function judgeShape(
-  req: { readonly body: string; readonly routePrefix?: string | null; readonly managedRoute?: boolean; readonly coverageDiagnostics?: boolean },
+  req: {
+    readonly body: string;
+    readonly routePrefix?: string | null;
+    readonly managedRoute?: boolean;
+    readonly coverageDiagnostics?: boolean;
+    readonly coverageDiagnostic?: import("./coverage-diagnostics.ts").CoverageDiagnosticContext | undefined;
+  },
   reqParsed: Record<string, unknown> | null,
 ): {
   readonly shape: ReturnType<typeof shapeVerdict>;
@@ -857,11 +871,29 @@ function judgeShape(
   readonly degradedReason?: string;
 } {
   if (req.managedRoute !== true) return { shape: NOTHING_SHAPE };
-  const shape = shapeVerdict("request", reqParsed, req.routePrefix ?? null, true, req.body, req.coverageDiagnostics === true);
+  const shape = shapeVerdict("request", reqParsed, req.routePrefix ?? null, true, req.body, req.coverageDiagnostics === true, req.coverageDiagnostic);
   if (shape.reason === null) return { shape };
   if (shape.block) return { shape, blockReason: shape.reason };
   // 非受管路径的覆盖降级：不阻断，但必须可查——挂到 outcome.reason 上落链。
   return { shape, degradedReason: shape.reason };
+}
+
+/**
+ * 形状阻断 outcome：仅覆盖缺口阻断（`shape_partial_coverage`，唯一会写诊断记录的阻断）在诊断开启时
+ * 携带已算出的 request_body_sha256，供 evidence 写入复用；其余形状阻断不为此多算一次 hash。
+ */
+function shapeBlockOutcome(body: string, reason: string, coverageDiagnostic: import("./coverage-diagnostics.ts").CoverageDiagnosticContext | undefined): ChatOutcome {
+  const blocked = blockedBeforeForward([], false, body, reason);
+  if (coverageDiagnostic === undefined || reason !== "shape_partial_coverage") return blocked;
+  return { ...blocked, requestBodySha256: coverageDiagnostic.getRequestBodySha256() };
+}
+
+/** 诊断关闭 = 不构造；开启 = 延迟并记忆一次 sha256Hex(body)：只有真落记录或 shape 阻断时才计算。 */
+function coverageDiagnosticContext(core: GatewayCore, req: { readonly body: string; readonly requestId: string; readonly sessionId: string; readonly client: string; readonly providerId: string }): import("./coverage-diagnostics.ts").CoverageDiagnosticContext | undefined {
+  if (!core.coverageDiagnosticsEnabled()) return undefined;
+  let cached: string | undefined;
+  const getRequestBodySha256 = (): string => (cached ??= sha256Hex(req.body));
+  return { sink: core.coverageDiagnosticSink, requestId: req.requestId, sessionId: req.sessionId, route: `${req.client}/${req.providerId}`, getRequestBodySha256 };
 }
 
 export async function handleChatCompletions(
@@ -878,8 +910,9 @@ export async function handleChatCompletions(
   // 解析结果直接交给 scanRequest 复用，避免同一份 body 被 JSON.parse 两遍。
   // CI 的 G2 512KB 档实测：多解析一次就是 0.44ms，足以把这一档推过门槛。
   const reqParsed = tryParseJson(req.body);
-  const judge = judgeShape({ ...req, coverageDiagnostics: core.coverageDiagnosticsEnabled() }, reqParsed);
-  if (judge.blockReason !== undefined) return blockedBeforeForward([], false, req.body, judge.blockReason);
+  const coverageDiagnostic = coverageDiagnosticContext(core, req);
+  const judge = judgeShape({ ...req, coverageDiagnostics: core.coverageDiagnosticsEnabled(), coverageDiagnostic }, reqParsed);
+  if (judge.blockReason !== undefined) return shapeBlockOutcome(req.body, judge.blockReason, coverageDiagnostic);
   const degradedReason = judge.degradedReason;
   const reqScan = core.scanRequest(req.body, req.headers, transport, cmdDedup, shapeFormat(judge.shape), reqParsed);
   const reqVerdict = judgeRequest(reqScan.inputs, reqScan.scanUnit.meta, req.body, {

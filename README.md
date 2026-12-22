@@ -45,6 +45,7 @@ It runs on loopback, you point your agent at it instead of at the relay, and it:
 | **Warns** | usage misreporting, comparing the relay's token counts against a local estimate |
 | **Warns** | dependency-targeted injection — install hooks forced on, or inline code loading a package you did not ask for |
 | **Records** | every request and response into an append-only hash chain you can `llmveto verify` |
+| **Diagnoses** | opt-in, bounded, redacted coverage-gap diagnostics (`LLMVETO_COVERAGE_DIAGNOSTICS=1`): a stderr line plus a rotating per-process JSONL file; the full matched value is never written |
 
 **3 of the 8 checkers can block on a finding**: `egress-secret-scan`, `invisible-unicode-scan`,
 and `tool-call-shape`. The other five only warn. Two rules inside warn-level checkers can still
@@ -306,7 +307,7 @@ llmveto stop
 | `LLMVETO_DSH_DIRECT_PROVIDERS` | Providers you deliberately keep pointing straight at the upstream, comma-separated. `doctor` stops reporting them as drift. A declaration changes only whether it counts as a fault — not where the traffic goes |
 | `LLMVETO_DSH_MANAGED_PROVIDERS` | Which DSH profile providers `--write-managed-config` may rewrite, comma-separated. **Unset = rewrite none** (this tool ships no provider names). Providers not listed are left byte-for-byte untouched, so a deliberately direct provider is never pulled back through the gateway |
 | `LLMVETO_CANARY_ROUTES` | Extra route keys (`client/provider`, comma-separated) that get canary injection. Needed when a provider has its own route instead of a shared one (e.g. DSH per-provider `/dsh/<id>`). Unset = only the built-in routes |
-| `LLMVETO_COVERAGE_DIAGNOSTICS` | Set to `1` or `true` to emit bounded, redacted `shape_partial_coverage` diagnostics to the daemon stderr log (`<state-dir>/gateway.stderr.log`). Off by default; never written to evidence or returned to clients |
+| `LLMVETO_COVERAGE_DIAGNOSTICS` | Set to `1` or `true` to emit bounded, redacted `shape_partial_coverage` diagnostics to the daemon stderr log (`<state-dir>/gateway.stderr.log`) and a rotating per-process JSONL log (`<state-dir>/gateway.diagnostics.<pid>.jsonl`, archives `.1`–`.3`). Off by default; never written to evidence or returned to clients; the full matched value is never written |
 
 ## Development environment
 

@@ -407,6 +407,7 @@ function recordOutcomeEvidence(cfg: GatewayConfig, ctx: DispatchContext, outcome
     actionTaken: outcome.actionTaken,
     deliveredChunks: outcome.deliveredChunks,
     forwardedBody: outcome.forwardedBody,
+    requestBodySha256: outcome.requestBodySha256,
     ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
     partial: outcome.actionTaken === "terminated_after_delivery",
     t0: ctx.t0,
@@ -762,6 +763,8 @@ interface EvidenceWriteParams {
   readonly modelResponded: string | null;
   /** D-04：实际转发给 upstream 的请求体（受管路径 = 注入后体）；缺席 = 与 bodyText 一致。 */
   readonly forwardedBody?: string;
+  /** 诊断开启的 shape 阻断：与诊断记录共享的同一次 sha256Hex(bodyText)（AC-DIAG-002f，复用不重算）。 */
+  readonly requestBodySha256?: string | undefined;
   /** D-10 顶层 reason（gateway 值优先，checker error 重放为底）；无异常时缺席（键不落盘，非 null）。 */
   readonly reason?: string; readonly stream: boolean; readonly findings: readonly EvidenceFinding[];
   readonly actionTaken: ActionTaken;
@@ -809,6 +812,10 @@ function optionalReason(reason: string | undefined): { readonly reason?: string 
   return reason === undefined ? {} : { reason };
 }
 
+function evidenceRequestBodySha256(p: EvidenceWriteParams, forwarded: string): string {
+  return p.requestBodySha256 ?? sha256Hex(forwarded);
+}
+
 function writeEvidence(cfg: GatewayConfig, p: EvidenceWriteParams): void {
   // D-04/#A：request_bytes/request_body_sha256 记**实际到达 upstream 的外部事实**（受管路径 = 注入后体）；
   // bodyText 仍为客户端原文，注入成功时二者有意不同，同为离境文本面各自过喉。
@@ -831,7 +838,7 @@ function writeEvidence(cfg: GatewayConfig, p: EvidenceWriteParams): void {
     ...optionalReason(p.reason), // 可选位：未传时键整体缺席（§14.4-4），v1 记录形状零扰动
     ...optionalDegraded(cfg.degradedPolicy), // 可选位：有降级才出现
     response_delivered: { partial: p.partial, delivered_chunks: p.deliveredChunks },
-    request_body_sha256: sha256Hex(forwarded),
+    request_body_sha256: evidenceRequestBodySha256(p, forwarded),
     response_body_sha256: sha256Hex(p.respText),
     body_capture: bodyCapture,
   });

@@ -678,6 +678,212 @@ specification:
       given: 只有 active 才 shouldListen（非 active 不挂 CONNECT 监听）
     - id: AC-V3-05i
       given: 每个非 active 状态都有具体诊断文本，禁止静默
+  - id: REQ-DIAG-001
+    title: 诊断开关与默认安全
+    description: 诊断日志沿用 LLMVETO_COVERAGE_DIAGNOSTICS=1|true；未开启时零输出、零文件写入、不构造诊断对象、不计算 hash
+    priority: P0
+    acceptance_criteria:
+    - id: AC-DIAG-001a
+      given: '诊断关闭且 shape_partial_coverage 命中'
+      when: '请求经网关处理'
+      then: '不新建/不追加诊断文件（既有文件大小与 mtime 不变）、stderr 无诊断行、buildDiagnosticRecord 未调用、不调用 createHash'
+    - id: AC-DIAG-001b
+      given: '诊断开启且 sink 注入'
+      when: 'shape_partial_coverage 命中（含重发 N 次）'
+      then: '每次命中一条 stderr 行 + 一条 JSONL 记录，不去重'
+  - id: REQ-DIAG-002
+    title: 结构化记录字段（脱敏）
+    description: 15 字段 JSONL 记录，不含完整命中串；hit_prefix 按码点比例前缀，hit_sha256 无盐等值取证
+    priority: P0
+    acceptance_criteria:
+    - id: AC-DIAG-002a
+      given: '规则集可能产生的命中串 h（hit_len ≥ 20 码点）'
+      when: '构造并序列化记录'
+      then: 'JSON.stringify(record) 不含 JSON.stringify(h)，hit_prefix !== h'
+    - id: AC-DIAG-002b
+      given: '同一/不同命中串'
+      when: '计算 hit_sha256'
+      then: '同一串稳定、不同串不同'
+    - id: AC-DIAG-002c
+      given: 'hit_len ≤ 2 或 ≥ 3'
+      when: '生成 hit_prefix'
+      then: '≤2 为空串（长度 0）；≥3 长度为 min(8, floor(hit_len/3)) + 1'
+    - id: AC-DIAG-002d
+      given: '任意记录'
+      when: '检查键集合'
+      then: '恰为清单 15 字段；projection_status 类型为四值联合'
+    - id: AC-DIAG-002e
+      given: 'shape_partial_coverage 记录'
+      when: '检查字段'
+      then: 'projection_status === "no" 且 reason === "shape_partial_coverage"'
+    - id: AC-DIAG-002f
+      given: '同一请求的 evidence'
+      when: '比对 session_id/request_id/request_body_sha256/route'
+      then: '同名字段一致；route = client + "/" + provider_id；ts 为构造时刻'
+    - id: AC-DIAG-002g
+      given: '同一请求内多次命中或重发 N 次'
+      when: '写记录'
+      then: '每次 shape 判定只写一条（finding.offsets[0]）；重发 N 次落 N 条'
+    - id: AC-DIAG-002h
+      given: '诊断开启'
+      when: '任意 shape 记录发射'
+      then: 'projection_status 恒为 "no"'
+    - id: AC-DIAG-002i
+      given: '含非 BMP 字符的命中串'
+      when: '计算 hit_len/hit_prefix/offset/projection_chars'
+      then: '前缀按码点、offset/projection_chars 按 UTF-16 码元'
+  - id: REQ-DIAG-003
+    title: json_path 映射
+    description: 对 JSON.parse(rawText) 遍历字符串值，确定性顺序返回首个含命中串的路径；越界返回 SKIPPED_*；键段含命中串时脱敏
+    priority: P0
+    acceptance_criteria:
+    - id: AC-DIAG-003a
+      given: '命中位于 metadata.note'
+      when: '映射路径'
+      then: 'json_path === "metadata.note"'
+    - id: AC-DIAG-003b
+      given: '命中位于 messages[1].content'
+      when: '映射路径'
+      then: 'json_path === "messages[1].content"'
+    - id: AC-DIAG-003c
+      given: 'scan_index ≥ 1'
+      when: '映射路径'
+      then: 'json_path === null'
+    - id: AC-DIAG-003d
+      given: '非 JSON 或 >2,000,000 字节'
+      when: '映射路径'
+      then: 'SKIPPED_PARSE / SKIPPED_SIZE_LIMIT（不解析）'
+    - id: AC-DIAG-003e
+      given: '相同内容不同键序'
+      when: '映射路径'
+      then: '产生相同路径'
+    - id: AC-DIAG-003f
+      given: '完整遍历无匹配或遍历未完成'
+      when: '映射路径'
+      then: 'null 或对应 SKIPPED_*'
+    - id: AC-DIAG-003g
+      given: '预算/深度/路径长超限'
+      when: '映射路径'
+      then: 'SKIPPED_BUDGET / SKIPPED_DEPTH / SKIPPED_PATH_LEN'
+    - id: AC-DIAG-003h
+      given: 'scan_index ∈ {1,2,3}'
+      when: '映射路径'
+      then: 'json_path === null 且不出现 SKIPPED_*'
+    - id: AC-DIAG-003i
+      given: '键含特殊字符/深度基线/节点计数'
+      when: '映射路径'
+      then: '使用 ["..."]；root depth=0；节点含容器与叶子'
+    - id: AC-DIAG-003j
+      given: 'JSON 顶层为字符串'
+      when: '命中根值'
+      then: 'json_path === ""'
+    - id: AC-DIAG-003k
+      given: '命中串同时出现在值与祖先键'
+      when: '序列化路径'
+      then: '键段为 ["<redacted>"] 且记录不含完整命中串'
+    - id: AC-DIAG-003l
+      given: '命中串只出现在键名'
+      when: '映射路径'
+      then: 'json_path === null'
+    - id: AC-DIAG-003m
+      given: 'BUDGET/DEPTH/PATH_LEN 同时满足'
+      when: '返回哨兵'
+      then: '按 BUDGET → DEPTH → PATH_LEN 优先级'
+    - id: AC-DIAG-003n
+      given: '任意路径'
+      when: '检查键段'
+      then: '要么原样（不含命中串），要么整体 ["<redacted>"]，无部分替换'
+  - id: REQ-DIAG-004
+    title: 轮转 JSONL writer
+    description: 每进程独立文件 <state-dir>/gateway.diagnostics.<pid>.jsonl；KEEP=3 归档、MAX_BYTES=5MB、0600、懒创建、失败降级可见、熔断
+    priority: P0
+    acceptance_criteria:
+    - id: AC-DIAG-004a
+      given: '任意一次写入完成'
+      when: '检查当前文件'
+      then: '大小 ≤ MAX_BYTES（>2048 与 >MAX_BYTES 分支不写入）'
+    - id: AC-DIAG-004b
+      given: '轮转发生'
+      when: '检查归档'
+      then: '序号连续、数量 ≤ KEEP'
+    - id: AC-DIAG-004c
+      given: 'I/O 失败'
+      when: '连续 3 次'
+      then: '仅 stderr、网关不崩溃；熔断；成功清零；重启复位'
+    - id: AC-DIAG-004d
+      given: '当前文件 pid-tag ≠ 自身（含 0 字节/不可解析）'
+      when: '首次写入'
+      then: '先轮转再新建，不追加'
+    - id: AC-DIAG-004e
+      given: 'state dir'
+      when: '创建文件'
+      then: '与 gateway.stderr.log 同目录，权限 0600'
+    - id: AC-DIAG-004f
+      given: 'JSONL 写失败'
+      when: '第 1/3 次连续失败'
+      then: 'stderr 出现 diagnostics_jsonl_write_failed / diagnostics_jsonl_disabled 行'
+    - id: AC-DIAG-004g
+      given: '归档不一致'
+      when: '写入/轮转'
+      then: '不崩溃，glob 仍读到全部诊断文件'
+    - id: AC-DIAG-004h
+      given: '诊断写入路径'
+      when: '写入失败'
+      then: '不调用 fsync、无重试、不改变 502 响应'
+    - id: AC-DIAG-004i
+      given: '单条序列化记录'
+      when: '长度 > 2048 或 ≤ 2048'
+      then: '>2048 跳过且 stderr 仍输出、不轮转/不计失败/不熔断；≤2048 写入'
+    - id: AC-DIAG-004j
+      given: 'len(line) == MAX_BYTES 或 > MAX_BYTES'
+      when: '写前检查'
+      then: '等于不跳过（走 size 检查）；大于跳过且不轮转/不计失败/不熔断'
+    - id: AC-DIAG-004k
+      given: '读取端'
+      when: '解析文件'
+      then: '跳过 # 行与无法解析的行；本需求不实现读取器'
+  - id: REQ-DIAG-005
+    title: 接线
+    description: 诊断 sink 从 CLI 配置传入 core → outcome → diagnostic；替换 console.error；sink 必填；不去重
+    priority: P0
+    acceptance_criteria:
+    - id: AC-DIAG-005a
+      given: '同一 request_body_sha256 连续命中'
+      when: '处理请求'
+      then: '每次写一条 JSONL（stderr 逐次输出）'
+    - id: AC-DIAG-005b
+      given: '未传 sink 的调用点'
+      when: 'tsc 编译'
+      then: '编译失败；单测注入 spy sink 断言真实 shape 路径写入一条'
+    - id: AC-DIAG-005c
+      given: 'shape 命中'
+      when: '返回 502 响应'
+      then: '响应体不含 rule_id'
+    - id: AC-DIAG-005d
+      given: '诊断开启'
+      when: '输出 stderr 行'
+      then: '格式与既有 renderCoverageDiagnostic 一致（hit 前缀按比例规则）'
+    - id: AC-DIAG-005e
+      given: '无 shape 命中'
+      when: '请求处理'
+      then: '不调用诊断 writer，不新建也不追加诊断文件'
+    - id: AC-DIAG-005f
+      given: '诊断开启的 502 路径'
+      when: '执行诊断'
+      then: '同步工作量受 size/node 上限约束，无额外异步任务；残余 CPU 放大在 KNOWN-ISSUES 登记'
+  - id: REQ-DIAG-006
+    title: 文档同批
+    description: README/KNOWN-ISSUES/QUICKSTART/CHANGELOG/VERSION 同批更新
+    priority: P1
+    acceptance_criteria:
+    - id: AC-DIAG-006a
+      given: '中英 README'
+      when: '运行 check-readme-parity'
+      then: '通过'
+    - id: AC-DIAG-006b
+      given: 'VERSION 与 package.json'
+      when: '比较'
+      then: '一致'
   v2bc_sprint:
     spec_id: SPEC-V2bC-001
     sprint: sprint-v2bc

@@ -119,6 +119,10 @@ baseURL 指向 `127.0.0.1`——不需要证书，也不需要流量拦截。
   `LLMVETO_FINGERPRINT_PATROL`，其默认行为不变）。它输出三类维度（utility/safety/fingerprint），只把哈希化的特征
   写入指纹存储——不写响应明文。**探测会暴露网关存在**；周期探测更容易被自适应规避，因此只在显式请求时跑一次。
   超过 30 天的基线视为过期（商家停业或换模型会让旧基线失效），一律给 `inconclusive` 而非误报 `verified`；证据不足同样如此。
+- **外部验证** —— `llmveto evidence export <out.jsonl>` 字节原样导出哈希链，`scripts/verify-evidence-standalone.mjs`
+  只需 Node.js 即可离线验证（零依赖、无需项目源码）。篡改任意记录都会报出精确的行号/seq。
+  **边界**：两个验证器都不检测尾部截断，也不防同权限对手整链重算重签——那需要外部锚定（witness / RFC3161），不在范围内。
+  项目内 `verify` 的保证不变。
 - **旁路发现** —— `llmveto audit` 对比你声明的 agent 清单与网关 evidence。
   它回答"你是不是忘了把某个客户端指向网关"，不回答"有没有人刻意绕过"。
   刻意绕过需要可信遥测（内核审计），本平台不提供；见 issue #3。
@@ -350,6 +354,8 @@ llmveto status     # 查看状态（真实探活，僵尸 pid 文件识别为 no
 llmveto stop       # 停止后台 daemon
 llmveto doctor     # 受管配置枚举的覆写/漂移断言 + 端口连通 + evidence 链；--write-managed-config 写真实配置（另需 LLMVETO_CONFIRM_MANAGED_WRITE=1)
 llmveto verify     # evidence 链完整性 + schema 断言
+llmveto evidence export <out.jsonl>   # 字节原样导出证据链，供第三方离线验证（#24）
+  # 离线验证：node scripts/verify-evidence-standalone.mjs <out.jsonl>（零依赖）
 llmveto canary rotate  # 轮换 canary（在线经 daemon loopback 控制通道；离线写零字节 canary-rotate.request 哨兵）
 llmveto audit tool-shape <记录文件.json>  # warn-only 跨请求结构基线（#21）
 llmveto audit effort <baseUrl> --model M --paid P --control C --questions F.json  # opt-in SWAP 推理努力审计（#22）；会暴露网关存在

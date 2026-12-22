@@ -146,6 +146,12 @@ install needs to know what is protected *now*, not the order things were built i
   makes adaptive evasion easier, so this runs once only on explicit request. Baselines older than
   30 days are treated as stale (a defunct provider or a model change invalidates them) and yield
   `inconclusive` rather than a false `verified`; insufficient evidence does the same.
+- **External verification** — `llmveto evidence export <out.jsonl>` produces a byte-exact copy of
+  the hash chain, and `scripts/verify-evidence-standalone.mjs` verifies it offline with only Node.js
+  (zero dependencies, no project source). Tampering with any record fails at the exact line/seq.
+  **Boundary**: neither verifier detects tail truncation or a same-privilege attacker recomputing
+  the whole chain — that needs external anchoring (witness / RFC3161), out of scope. In-project
+  `verify` guarantees are unchanged.
 - **Bypass discovery** — `llmveto audit` compares your declared agent list against gateway
   evidence. It answers "did you forget to point a client at the gateway", not "is someone
   deliberately evading it". Deliberate evasion needs trusted telemetry (kernel audit),
@@ -392,6 +398,8 @@ llmveto status                 # liveness probe (stale pid files report as not r
 llmveto doctor                 # coverage + drift + evidence + fingerprint + policy + TLS state
 LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config   # write managed configs, then assert them
 llmveto verify                 # evidence chain integrity and schema
+llmveto evidence export <out.jsonl>   # byte-exact chain export for offline third-party verification (#24)
+  # verify offline with: node scripts/verify-evidence-standalone.mjs <out.jsonl> (zero deps)
 
 llmveto canary rotate          # rotate canary secrets (online via daemon, or offline marker)
 llmveto fingerprint            # provider trust scores (read-only, sends nothing)

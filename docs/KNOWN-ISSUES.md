@@ -1372,6 +1372,35 @@ instead of checking what the column was.
 
 ---
 
+## External evidence verification — standalone verifier (0.19.2)
+
+- **What it is**: `llmveto evidence export <out.jsonl>` writes a byte-exact copy of the evidence
+  hash chain; `node scripts/verify-evidence-standalone.mjs <out.jsonl>` verifies it offline with
+  only Node.js. The verifier is zero-dependency and self-contained — a third party needs only the
+  script plus the export, no llmveto source and no install. This fills the external-verifiability
+  gap that issue #12 (external judge) identified as missing; the in-project `llmveto verify` is
+  unchanged.
+- **Guarantees**: tampering with any record — field rewrite, deletion of a middle record,
+  renumbering, malformed JSON, empty chain — fails with the exact line number and seq. The
+  verifier's `canonicalJson` and hash algorithm are byte-identical to `src/evidence/chain.ts`
+  (asserted by `tests/unit/evidence/verify-standalone.test.ts`). Failures print
+  `FAIL: <reason> at line X (seq Y)` and exit 1; success prints `OK: N record(s)` and exit 0.
+- **Boundary to state plainly**: neither the standalone verifier nor the in-project `verify`
+  detects **tail truncation** (deleting the last N records leaves a self-consistent short chain)
+  or a **same-privilege attacker who recomputes and re-signs the entire chain**. Detecting those
+  requires external anchoring (a remote witness or RFC3161 timestamp), which is registered as
+  unplanned. The verifier defends against accidental damage and cheap tampering, not a determined
+  adversary with write access.
+- **Export format**: newline-delimited JSON, one `EvidenceRecord` per line (the raw
+  `evidence.jsonl`); `record_hash = sha256(prev_hash + canonical_json(record minus both hash
+  fields))`, chain genesis `prev_hash = 64 zeros`, `seq === zero-based line number`. Export is a
+  plain byte copy — no reserialization (which would break hashes).
+- **Verification**: `tests/e2e/evidence-export.test.ts` copies only the script + export into a
+  clean directory and runs it as a subprocess; `tests/unit/evidence/verify-standalone.test.ts`
+  covers each tampering mode and algorithm parity.
+
+---
+
 ## Reporting New Issues
 
 1. **Check existing issues**: [GitHub Issues](https://github.com/boyingliu01/llmveto/issues)
@@ -1386,6 +1415,7 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | 0.19.2: #24 external evidence verification — `evidence export` byte-exact copy + zero-dependency standalone verifier (`scripts/verify-evidence-standalone.mjs`), tamper detection with line/seq, offline clean-dir verified; tail-truncation boundary registered |
 | 2026-12-22 | 0.19.1: #23 one-shot opt-in model-identity probe (`fingerprint --identity-probe`), three categories, stale-baseline inconclusive, hashed features no plaintext; patrol default unchanged |
 | 2026-12-22 | 0.19.0: #22 opt-in SWAP reasoning-effort audit (`llmveto audit effort`), sequential e-process false-certification ≤5%, mock relay verifies honest/downgraded/upgraded; active-probe exposure risk registered |
 | 2026-12-22 | 0.18.9: #20 tool-call frames held until merge judgment (zero tool bytes on veto); #21 warn-only cross-request structure baseline (`llmveto audit tool-shape`), observe-only, exit 0, plaintext-free fingerprints; real-corpus replay pending (not in git) |

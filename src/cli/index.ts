@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { type VerifyResult, verifyEvidenceFile } from "../evidence/verify.ts";
@@ -105,7 +105,7 @@ const HANDLERS: Readonly<Record<CliCommand, (ctx: CliCtx, args: readonly string[
   policy: (ctx, args) => cmdPolicy(ctx, args),
   audit: (ctx, args) => dispatchAudit(ctx, args),
   tls: (ctx, args) => cmdTls(ctx, args),
-  evidence: (ctx, args) => cmdEvidence(ctx, args),
+  evidence: (ctx, args) => dispatchEvidence(ctx, args),
 };
 
 /** 命令名从 HANDLERS 的键派生——两处各写一遍时它们必然漂移（见 HANDLERS 注释）。 */
@@ -1212,6 +1212,36 @@ function cmdFingerprint(ctx: CliCtx, args: readonly string[]): CliResult {
 }
 
 /**
+ * #24：`llmveto evidence export <out.jsonl>`
+ *
+ * 把当前证据链按**字节原样**复制到指定路径（不重新序列化，否则哈希链失效）。
+ * 导出文件是自包含的：第三方拿它 + 独立验证器脚本即可离线验证完整性，
+ * 无需项目源码。导出只读，不改原链。
+ */
+function exportEvidence(ctx: CliCtx, args: readonly string[]): CliResult {
+  const out = args[1];
+  if (out === undefined || out.startsWith("-")) {
+    return { exitCode: 2, stdout: "", stderr: "usage: llmveto evidence export <out.jsonl>\n" };
+  }
+  const src = evidenceFile(ctx);
+  if (!existsSync(src)) {
+    return { exitCode: 1, stdout: "", stderr: `evidence file not found: ${src}\n` };
+  }
+  mkdirSync(dirname(out), { recursive: true });
+  copyFileSync(src, out);
+  return {
+    exitCode: 0,
+    stdout: `exported evidence chain to ${out}\nverify offline: node scripts/verify-evidence-standalone.mjs ${out}\n`,
+    stderr: "",
+  };
+}
+
+/** evidence 子动词分派：export 与 archive 分开，避免抬高 cmdEvidence 的 CCN。 */
+function dispatchEvidence(ctx: CliCtx, args: readonly string[]): CliResult | Promise<CliResult> {
+  return args[0] === "export" ? exportEvidence(ctx, args) : cmdEvidence(ctx, args);
+}
+
+/**
  * `llmveto evidence archive`：把当前证据链压缩归档（issue #6）。
  *
  * 只归档、不重建：原文件保持原样，用户自行重启网关以开新链。
@@ -1220,7 +1250,7 @@ function cmdFingerprint(ctx: CliCtx, args: readonly string[]): CliResult {
 async function cmdEvidence(ctx: CliCtx, args: readonly string[]): Promise<CliResult> {
   const sub = args[0];
   if (sub !== "archive") {
-    return { exitCode: 2, stdout: "", stderr: `unknown evidence verb: ${sub ?? "(none)"}\nvalid: archive\n` };
+    return { exitCode: 2, stdout: "", stderr: `unknown evidence verb: ${sub ?? "(none)"}\nvalid: archive, export\n` };
   }
   const path = evidenceFile(ctx);
   if (!existsSync(path)) {

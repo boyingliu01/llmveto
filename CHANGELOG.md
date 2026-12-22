@@ -11,7 +11,7 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
-  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, and `0.19.1` (the current `VERSION`, awaiting its tag).
+  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, and `0.19.2` (the current `VERSION`, awaiting its tag).
   They were written in the CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
@@ -19,6 +19,25 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.19.2] - 2026-12-22
+
+### Added
+
+**Externally verifiable evidence chain (#24).** The evidence already carries a SHA-256 hash chain
+(`record_hash = sha256(prev_hash + canonical_json(record_minus_both_hashes))`), but third parties
+could not verify it without llmveto source. Add `llmveto evidence export <out.jsonl>` — a
+byte-exact copy of the chain (no reserialization, which would break hashes) — and a **zero-dependency
+standalone verifier** `scripts/verify-evidence-standalone.mjs` that runs offline with only Node.js:
+`node verify-evidence-standalone.mjs <evidence.jsonl>`. It reports `OK: N records` or
+`FAIL: <reason> at line X (seq Y)`. Tampering with any record (field rewrite, deletion, renumbering,
+malformed JSON, empty chain) fails with the exact position; its `canonicalJson`/hash algorithm is
+byte-identical to the in-project `verify` (asserted by test). The in-project `verify` guarantees are
+unchanged. Documented boundary: neither verifier detects tail truncation or whole-chain
+recomputation by a same-privilege attacker — that needs external anchoring (witness / RFC3161),
+out of scope. Verified with a clean directory containing only the script + export (no project
+source): `tests/e2e/evidence-export.test.ts`, `tests/unit/evidence/verify-standalone.test.ts`. No
+runtime dependencies added.
 
 ## [0.19.1] - 2026-12-22
 

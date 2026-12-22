@@ -85,3 +85,32 @@ describe("CI workflows（REQ-V2a-09 / AC-V2a-10）", () => {
     expect(wf).toContain("timeout-minutes: 30");
   });
 });
+
+/**
+ * release 工作流的两个幂等/传播缺陷（2026-12-22 实测）：
+ *  - publish-dry-run 在版本已发布时 fail，导致 dispatch 重建 Release 卡死；
+ *  - 发布后 re-check 窗口太短，npm 传播 >3min 时把健康发版误判为失败。
+ * 这里守住修复形状：SKIP 与 ok 分开、窗口足够长且强制在线查询。
+ */
+describe("release.yml 发版幂等与传播守卫", () => {
+  const REL_WF = ".github/workflows/release.yml";
+
+  it("dry-run 的 SKIP 与 ok 分开打印（不得把'无需检查'混成'检查通过'）", () => {
+    const gate = read("scripts/release-gate.mjs");
+    expect(gate).toContain("class GateSkip extends Error");
+    expect(gate).toContain("e instanceof GateSkip");
+    expect(gate).toMatch(/\.\.\. SKIP \(/);
+    // 只有"已发布"的确切措辞才触发 SKIP，其它错误继续 fail-closed
+    expect(gate).toContain("cannot publish over (the )?previously published versions");
+  });
+
+  it("发布后 re-check 窗口 >= 5 分钟且强制在线查询（避免缓存的陈旧 404）", () => {
+    const wf = read(REL_WF);
+    expect(wf).toMatch(/for attempt in \$\(seq 1 (\d+)\)/);
+    const attempts = Number(wf.match(/for attempt in \$\(seq 1 (\d+)\)/)![1]);
+    expect(attempts).toBeGreaterThanOrEqual(20); // 20 * 15s = 5min
+    expect(wf).toContain("--prefer-online");
+    // 保留 fail-closed 结论：窗口耗尽仍要报错，不能默默放行
+    expect(wf).toContain("is NOT on npm after publish");
+  });
+});

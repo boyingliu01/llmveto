@@ -99,15 +99,17 @@ jobs:
           # version ever becoming resolvable (registry propagation, mirror skew). Without this
           # step a tag+CHANGELOG section can exist with no npm version behind it — exactly how
           # 0.17.6/0.17.7/0.17.26/0.17.33/0.17.34 came to be (issue #10).
-          # npm registry propagation can exceed 2 minutes (measured on 0.19.4/5:
-          # publish returned 0, version resolved only after ~2min). 45s was too short and
-          # marked a healthy release as failed (issue #10 inverted).
-          for attempt in $(seq 1 12); do
-            if npm view "llmveto@${VERSION}" version 2>/dev/null; then
+          # npm registry propagation can exceed 3 minutes (v0.19.7: publish returned 0,
+          # version stayed unresolvable the whole 12x15s window, then appeared). A cached
+          # packument can also serve a stale 404, so --prefer-online forces a fresh lookup.
+          # Widen to 40x15s=10min: still fail-closed when a version truly never lands
+          # (issue #10), but no longer flags a slow-but-healthy publish.
+          for attempt in $(seq 1 40); do
+            if npm view "llmveto@${VERSION}" version --prefer-online 2>/dev/null; then
               echo "registry confirms llmveto@${VERSION}"
               exit 0
             fi
-            echo "::warning::llmveto@${VERSION} not resolvable yet (attempt ${attempt}/12); retrying in 15s"
+            echo "::warning::llmveto@${VERSION} not resolvable yet (attempt ${attempt}/40); retrying in 15s"
             sleep 15
           done
           echo "::error::llmveto@${VERSION} is NOT on npm after publish — CHANGELOG, tag and registry disagree (issue #10)"

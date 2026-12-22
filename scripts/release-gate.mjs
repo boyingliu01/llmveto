@@ -60,6 +60,14 @@ const SMOKE_ROWS = [
 
 class GateError extends Error {}
 
+// SKIP 与 PASS 必须分开：版本已在 registry 时（重跑/重建场景），dry-run 无东西可验。
+// 这不是"检查过且没问题"，不能打成 ok。抛出它让 runStepChain 打印 skip 而非 ok。
+class GateSkip extends Error {}
+
+function errorDetail(e) {
+  return e instanceof GateError ? `\n${e.message}` : `\n${e?.stack ?? String(e)}`;
+}
+
 function fail(msg, extra = []) {
   throw new GateError(`[release-gate] FAIL: ${msg}${extra.length ? "\n" + extra.join("\n") : ""}`);
 }
@@ -453,7 +461,25 @@ function publishDryRunStep() {
   const r = run("npm", ["publish", "--dry-run", "--ignore-scripts"], {
     env: { ...process.env, RELEASE_GATE_RUNNING: "1" },
   });
-  if (r.code !== 0) fail("publish-dry-run (npm publish --dry-run)", [tail(r.stdout), tail(r.stderr)]);
+  checkDryRunResult(r);
+}
+
+/** 把 dry-run 的结果判定抽成独立函数，保持 publishDryRunStep 的 CCN 不涨。 */
+function checkDryRunResult(r) {
+  if (r.code === 0) return;
+  // 幂等：版本已在 registry（dispatch 重建 Release / tag 重推）时 npm 必然报
+  // "cannot publish over previously published versions"。这不是 tarball 缺陷，
+  // 恰恰证明该版本已被一次真实 publish 验证过 —— 明确记 SKIP，不混成 ok。
+  // 其它失败照旧 fail-closed（网络 / 权限 / 签名 / tarball 形状）。
+  if (alreadyPublished(r.stderr)) {
+    throw new GateSkip("版本已在 registry，tarball 已由真实 publish 验证（幂等重跑）");
+  }
+  fail("publish-dry-run (npm publish --dry-run)", [tail(r.stdout), tail(r.stderr)]);
+}
+
+/** 只认 npm 关于"版本已发布"的确切措辞；其余错误一律不吞。 */
+function alreadyPublished(stderr) {
+  return /cannot publish over (the )?previously published versions/i.test(String(stderr ?? ""));
 }
 
 /** 尽力而为：清理失败不改变门链结论，但也不吞成静默（调试时可把 BEST_EFFORT_VERBOSE 打开）。 */
@@ -570,7 +596,11 @@ async function runStepChain(steps) {
       await fn();
       console.log(`[gate ${String(i + 1).padStart(2, "0")}/${steps.length}] ${name} ... ok (${Date.now() - t0}ms)`);
     } catch (e) {
-      const extra = e instanceof GateError ? `\n${e.message}` : `\n${e?.stack ?? String(e)}`;
+      if (e instanceof GateSkip) {
+        console.log(`[gate ${String(i + 1).padStart(2, "0")}/${steps.length}] ${name} ... SKIP (${e.message})`);
+        continue;
+      }
+      const extra = errorDetail(e);
       console.error(`\n[release-gate] 首个失败步 = ${name}${extra}`);
       throw e;
     }

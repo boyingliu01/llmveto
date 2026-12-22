@@ -140,6 +140,12 @@ interface StreamState {
   /** 逐帧去重账本：仅观测类 checker 的重复留痕被合并（见 CheckerSpec.dedupeStreamFindings）。 */
   readonly findingLedger: FindingLedger;
   pending: string;
+  /**
+   * #20 有界 hold：含工具调用载荷的帧暂存于此，待判定稳定（[DONE]/EOF）才放行。
+   * 违规时整批丢弃——确保"字节交付前已完成判定"。纯文本帧不入此缓冲。
+   * 有界性由 merger 的 256 KiB / 64 桶上限保证：越顶即 window_overflow 阻断，缓冲随之丢弃。
+   */
+  heldToolFrames: string[];
   deliveredChunks: number;
   /** 本流累计的 checker 实际耗时（毫秒，单调时钟）；请求级预算据此判断是否超限。 */
   scannedMs: number;
@@ -248,6 +254,7 @@ function scanMergedArgs(st: StreamState, threatOf: (id: string) => string | unde
 
 type FrameStep =
   | { readonly kind: "veto"; readonly why: "block" | "budget" }
+  | { readonly kind: "hold"; readonly text: string }
   | { readonly kind: "emit"; readonly text: string; readonly delivers: boolean };
 
 /** 单帧处置：非 `data:` 帧（上游按 body 判模态而回整段 JSON 时即此类）同样先扫描后转发：
@@ -255,10 +262,29 @@ type FrameStep =
  * 该子类的响应侧 checker 全部落空（R2-N1 扫描回归）。 */
 function stepForFrame(st: StreamState, f: SseFrame, threatOf: (id: string) => string | undefined): FrameStep {
   if (f.data === undefined) return stepRawFrame(st, f.raw, threatOf);
-  if (f.data === "[DONE]") return emitStep(f.data, false);
+  if (f.data === "[DONE]") return emitStepWithHeld(st, f.data, false);
   // SL-01：归并增量扫描在交付当前帧之前——跨帧才完整的载荷此刻已可判定
   const veto = vetoReason(st, f.data, threatOf);
-  return veto === null ? emitStep(f.data, true) : { kind: "veto", why: veto };
+  if (veto !== null) return { kind: "veto", why: veto };
+  // #20：含工具调用载荷的帧暂存，待归并判定稳定（[DONE] / EOF）后再放行；
+  // 纯文本帧照常交付，不增加全局延迟。frameHadPayload 由本帧 feed 置位。
+  if (st.argsMerger.frameHadPayload) return { kind: "hold", text: `data: ${f.data}\n\n` };
+  return emitStep(f.data, true);
+}
+
+/** [DONE] 帧：先放行此前暂存的合法工具帧（在终止帧之前），再发 [DONE]。 */
+function emitStepWithHeld(st: StreamState, data: string, delivers: boolean): FrameStep {
+  const held = flushHeld(st);
+  return { kind: "emit", text: held + `data: ${data}\n\n`, delivers };
+}
+
+/** 取出暂存的合法工具帧文本，清空缓冲并计入真实交付数。 */
+function flushHeld(st: StreamState): string {
+  if (st.heldToolFrames.length === 0) return "";
+  const text = st.heldToolFrames.join("");
+  st.deliveredChunks += st.heldToolFrames.length;
+  st.heldToolFrames = [];
+  return text;
 }
 
 /** 交付一帧；`delivers` 表示是否计入已交付内容（尾部终止帧不计）。 */
@@ -301,15 +327,29 @@ interface ByteReader {
  * 从 st.pending 切出一批完整帧并逐帧判定：遇 veto 立即停止（后续帧不再交付），
  * 记录已交付计数。返回值里 texts 是待交给客户端的帧文本。
  */
+/**
+ * 把单帧处置落到交付账本；返回 false 表示 veto（调用方须立即停止并以 veto 收束）。
+ * 从 takeFrames 抽出，让"逐帧循环"与"三类 step 的分派"各自可独立阅读，
+ * 也避免 takeFrames 的 CCN 随 hold 分支增长（棘轮不接受增长）。
+ */
+function applyFrameStep(st: StreamState, step: FrameStep, texts: string[]): boolean {
+  if (step.kind === "veto") return false;
+  if (step.kind === "hold") {
+    st.heldToolFrames.push(step.text);
+    return true;
+  }
+  texts.push(step.text);
+  if (step.delivers) st.deliveredChunks += 1;
+  return true;
+}
+
 function takeFrames(st: StreamState, threatOf: (id: string) => string | undefined): { readonly texts: string[]; readonly veto: boolean } {
   const { frames, rest } = parseSseFrames(st.pending);
   st.pending = rest;
   const texts: string[] = [];
   for (const f of frames) {
     const step = stepForFrame(st, f, threatOf);
-    if (step.kind === "veto") return { texts, veto: true };
-    texts.push(step.text);
-    if (step.delivers) st.deliveredChunks += 1;
+    if (!applyFrameStep(st, step, texts)) return { texts, veto: true };
   }
   return { texts, veto: false };
 }
@@ -343,7 +383,11 @@ async function* streamSseFrames(
  * （SL-01：残尾帧可能补进最后的 arguments 片段）。命中则产 veto 并置 terminated。
  */
 async function* flushStreamTail(st: StreamState, threatOf: (id: string) => string | undefined): AsyncIterable<string> {
-  if (st.pending.length === 0) return;
+  if (st.pending.length === 0) {
+    // 无残尾也要放行暂存的合法工具帧（EOF 即判定稳定点）。
+    yield flushHeld(st);
+    return;
+  }
   if (scanPendingTail(st) !== "continue") {
     yield encodeVetoEvent(st.deliveredChunks, st.budgetExhausted ? "scan_budget_exhausted" : "rule_hit");
     st.terminated = true;
@@ -353,7 +397,10 @@ async function* flushStreamTail(st: StreamState, threatOf: (id: string) => strin
   if (scanMergedArgs(st, threatOf)) {
     yield encodeVetoEvent(st.deliveredChunks, "rule_hit");
     st.terminated = true;
+    return;
   }
+  // 归并判定通过 → 放行暂存的合法工具帧（在流终止前）。
+  yield flushHeld(st);
 }
 
 /** 上游 200 但无响应体：按"零交付 + 场景 3"收束（reason / 降级仍取请求侧结果）。 */
@@ -397,6 +444,7 @@ function initialState(p: StreamParams, reqFindings: readonly EvidenceFinding[]):
     respondedModel: null,
     findingLedger: new Map(),
     pending: "",
+    heldToolFrames: [],
     deliveredChunks: 0,
     // 请求级预算计数：每流从 0 起（跨流共享会让长会话逐渐失能）。
     scannedMs: 0,

@@ -395,8 +395,10 @@ describe("SL-02 integration: AC-V2a-20 终止流幂等（event:error 恰一次�
     const text = await r.text();
     const errs = errorEvents(text);
     expect(errs).toHaveLength(1);
-    expect(text).toContain("echo \\\\u200"); // f1 已交付（JSON 文本里反斜杠转义为 \\\\；转义前半逐帧无可判定内容）
-    expect(text).not.toContain("b.png"); // 归并命中 → f2 起不交付
+    // #20：f1/f2 都是工具载荷帧（tool_calls.arguments），有界 hold 后归并判定命中 → 整批丢弃，
+    // 零工具字节交付。旧契约（f1 已交付）已由 #20 取代，故这里断言两个片段都不出现。
+    expect(text).not.toContain("echo \\\\u200"); // f1 hold 后丢弃
+    expect(text).not.toContain("b.png"); // f2 归并命中 → 丢弃
     expect(text).not.toContain("tail-never");
     expect(text).not.toContain("[DONE]");
     expect(text.trimEnd().endsWith(errs[0]!)).toBe(true);

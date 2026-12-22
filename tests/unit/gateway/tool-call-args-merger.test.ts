@@ -133,6 +133,43 @@ describe("createToolCallArgsMerger: 写入契约", () => {
   });
 });
 
+describe("createToolCallArgsMerger: frameHadPayload（#20 hold 判定信号）", () => {
+  it("chat 工具载荷帧置位，普通文本帧不置位", () => {
+    const m = createToolCallArgsMerger("chat");
+    m.feed({ choices: [{ index: 0, delta: { content: "hello" } }] });
+    expect(m.frameHadPayload).toBe(false);
+    m.feed({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: "t", arguments: '{"k":' } }] } }] });
+    expect(m.frameHadPayload).toBe(true);
+  });
+
+  it("anthropic 工具帧置位、text_delta 不置位", () => {
+    const m = createToolCallArgsMerger("anthropic-messages");
+    m.feed({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "hello" } });
+    expect(m.frameHadPayload).toBe(false);
+    m.feed(anthropicStart("get_weather"));
+    expect(m.frameHadPayload).toBe(true);
+    m.feed(anthropicDelta('{"city":'));
+    expect(m.frameHadPayload).toBe(true);
+  });
+
+  it("responses 工具帧置位、非工具帧不置位", () => {
+    const m = createToolCallArgsMerger("openai-responses");
+    m.feed({ type: "response.created", response: {} });
+    expect(m.frameHadPayload).toBe(false);
+    m.feed(responsesAdded("fc1", "get_weather"));
+    expect(m.frameHadPayload).toBe(true);
+  });
+
+  it("overflow 写入失败不置位（越顶帧不算有效载荷）", () => {
+    const m = createToolCallArgsMerger("anthropic-messages");
+    const half = "a".repeat(256 * 1024 - 1);
+    m.feed(anthropicDelta(half));
+    expect(m.frameHadPayload).toBe(true);
+    m.feed(anthropicDelta("中".repeat(100))); // 越顶（+300 字节）
+    expect(m.frameHadPayload).toBe(false);
+  });
+});
+
 describe("createToolCallArgsMerger: 线格式分派与回落", () => {
   it("chat / 缺席 / unknown 一律走既有 Chat 投影", () => {
     for (const fmt of ["chat", undefined, "bogus"] as const) {

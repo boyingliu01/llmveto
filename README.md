@@ -120,6 +120,11 @@ install needs to know what is protected *now*, not the order things were built i
 - **T1a** — the canary detects *return* of injected material. It cannot detect exfiltration
   of content that never carried a canary.
 - **T2a** — argument shape and known dangerous primitives. Semantic intent is out of scope.
+  Streamed tool-call argument frames are held until the merge judgment is complete, then delivered
+  as one complete call at stream end (plain text frames still stream immediately): this is what
+  prevents a veto after fragments have already reached the agent. The hold is bounded by the
+  256 KiB / 64-bucket argument cap and the 30 s / 20 000-frame scan budget; on veto or overflow
+  the held tool-call bytes are never delivered.
 - **Bypass discovery** — `llmveto audit` compares your declared agent list against gateway
   evidence. It answers "did you forget to point a client at the gateway", not "is someone
   deliberately evading it". Deliberate evasion needs trusted telemetry (kernel audit),

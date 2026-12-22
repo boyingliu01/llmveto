@@ -11,14 +11,36 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
-  `0.18.4`, `0.18.5`, `0.18.6`, and `0.18.7` (the current `VERSION`, awaiting its tag). They were written in the
-  CHANGELOG but the tag / publish step did not happen.
+  `0.18.4`, `0.18.5`, `0.18.6`, and `0.18.7`–`0.18.8` (the current `VERSION`, awaiting its tag).
+  They were written in the CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
   published tarballs.
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.18.8] - 2026-12-22
+
+### Changed
+
+**Tool-call payload frames are now held until the merge judgment is complete (#20).** Previously
+each streamed tool-call argument fragment was delivered to the client as soon as it was scanned,
+while the cross-frame `tool-call-shape` judgment only became decisive on a later frame. When a
+stream was finally vetoed, the earlier fragments had already been delivered (`veto-mid-stream`
+with `delivered_chunks=419` in the first real DSH/whalecloud test) — an agent may already have
+acted on partial arguments. Frames that actually carry tool-call payload (a call name or an
+argument fragment) are now held in a bounded buffer and released only once the judgment is
+stable (`[DONE]`, end-of-stream, or a clean merge); any veto discards the held frames so zero
+tool-call bytes are delivered. Plain text frames are still forwarded immediately — no global
+latency change. The hold is bounded by the existing 64-bucket / 256 KiB argument cap: overflow
+becomes `window_overflow` and is fail-closed, and the existing 30 s / 20 000-frame scan budget
+also ends in a veto. **Latency boundary:** tool-call arguments are delivered once the stream
+finishes rather than fragment-by-fragment; clients that render tool arguments progressively
+will see the complete call at stream end. Evidence: `tests/integration/tool-call-hold.test.ts`
+(real gateway + mock upstream: illegal JSON → zero tool bytes delivered, legal args → full
+delivery before `[DONE]`, plain text unaffected, 256 KiB overflow → fail-closed) and
+`tests/unit/gateway/tool-call-args-merger.test.ts` (`frameHadPayload` signal).
 
 ## [0.18.7] - 2026-12-22
 

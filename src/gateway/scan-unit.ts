@@ -832,6 +832,13 @@ export interface ToolCallArgsMerger {
   readonly toolCallCount: number;
   /** AC-V2a-14：arguments 累积是否越过 256 KiB 硬顶（越顶后不再增长）。 */
   readonly overflowed: boolean;
+  /**
+   * 最近一次 feed 是否真正吸收了工具载荷（名字或参数片段）。
+   * #20 有界 hold 用它判定"本帧是否须暂存到归并判定完成再交付"——
+   * 只有实际写入桶/名字的帧才是危险帧，纯文本帧照常转发。
+   * 每次 feed 开头清空；越顶写入失败不置位（那类帧走 window_overflow 阻断路径）。
+   */
+  readonly frameHadPayload: boolean;
 }
 
 interface MergerState {
@@ -842,13 +849,16 @@ interface MergerState {
   readonly bytesByKey: Map<string, number>;
   /** Responses `…done` 已成功写入的 item_id：后续同键 delta 直接忽略（done 携带完整参数）。 */
   readonly doneKeys: Set<string>;
+  /** 最近一次 feed 是否写入了工具载荷；由 feed() 每次清空，writeBucket/recordName 成功时置位。 */
+  frameHadPayload: boolean;
   bytes: number;
   overflowed: boolean;
 }
 
 export function createToolCallArgsMerger(format?: WireFormat): ToolCallArgsMerger {
   const state: MergerState = {
-    acc: new Map(), names: new Map(), order: [], bytesByKey: new Map(), doneKeys: new Set(), bytes: 0, overflowed: false,
+    acc: new Map(), names: new Map(), order: [], bytesByKey: new Map(), doneKeys: new Set(),
+    frameHadPayload: false, bytes: 0, overflowed: false,
   };
   return {
     get toolCallCount() {
@@ -857,7 +867,11 @@ export function createToolCallArgsMerger(format?: WireFormat): ToolCallArgsMerge
     get overflowed() {
       return state.overflowed;
     },
+    get frameHadPayload() {
+      return state.frameHadPayload;
+    },
     feed(parsed) {
+      state.frameHadPayload = false;
       if (!parsed || typeof parsed !== "object") return;
       feedFrame(state, format, parsed);
     },
@@ -971,6 +985,7 @@ function writeBucket(state: MergerState, key: string, value: unknown, mode: Buck
     return false;
   }
   commitBucket(state, key, candidate, candidateBytes, priorBytes);
+  state.frameHadPayload = true;
   return true;
 }
 
@@ -1003,6 +1018,7 @@ function recordName(state: MergerState, key: string, name: string | null): void 
   if (name === null || name === "" || state.names.has(key)) return;
   state.names.set(key, name);
   noteBucket(state, key);
+  state.frameHadPayload = true;
 }
 
 /** 单条 tool_call 的名字与 arguments 片段入桶（function 包裹 / 扁平两种形态）。 */

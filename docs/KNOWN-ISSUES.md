@@ -307,6 +307,18 @@
   overflow. Evidence: `tests/unit/gateway/tool-call-args-merger.test.ts` (12 cases) and
   `tests/integration/tool-call-shape-stream-formats.test.ts` (real gateway + mock upstream; illegal
   JSON blocks, legal prefixes / nested-object splits / literal newlines / `done` replacement do not).
+- **Fixed in 0.18.8**: the cross-frame `tool-call-shape` verdict only becomes decisive after all
+  argument fragments arrive, but those fragments were delivered to the client as they were scanned.
+  A stream ultimately vetoed for invalid arguments had already handed the agent partial arguments
+  (`veto-mid-stream`, `delivered_chunks=419` in the first real DSH/whalecloud test). Frames carrying
+  tool-call payload (a name or argument fragment, signalled by the merger's `frameHadPayload`) are
+  now held in a bounded buffer and released only when the judgment is stable (`[DONE]` / EOF /
+  clean merge); any veto discards the held frames so zero tool-call bytes are delivered. Plain text
+  frames are still forwarded immediately. **Latency boundary:** tool-call arguments now arrive as
+  one complete call at stream end instead of fragment-by-fragment — clients that render arguments
+  progressively will see them only at the end. The hold is bounded by the same 256 KiB / 64-bucket
+  cap (overflow → `window_overflow` → fail-closed) and the 30 s / 20 000-frame scan budget. Evidence:
+  `tests/integration/tool-call-hold.test.ts` (real gateway + mock upstream).
 - **Not covered**: dangerous-command allowlists, semantic intent judgment, and a request that
   declares no `tools` at all (registered as a known miss in the requirements).
 

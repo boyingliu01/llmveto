@@ -149,6 +149,7 @@ baseURL 指向 `127.0.0.1`——不需要证书，也不需要流量拦截。
 | [docs/delphi-panel.md](docs/delphi-panel.md) | 评审专家团配置（opencode + 三个不同评审模型） |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | 完整环境变量参考——全部变量、默认值、由哪个进程读取 |
 | [docs/supply-chain.md](docs/supply-chain.md) | 供应链卫生：依赖锁定、构建来源、验证发布产物来自这份源码、以及为何拒绝未核验的运行时依赖（`npm run check:supply-chain`） |
+| [docs/signed-envelope-reservation.md](docs/signed-envelope-reservation.md) | 仅观察：预留的已签名响应信封消费位（纯类型、默认关闭）与明确的"不做"清单——不做语义意图判断 / 危险命令 allowlist / embedding 检测 / 默认指纹 patrol / 自研签名-ZK-TEE |
 
 ## 架构（v1）
 

@@ -1420,6 +1420,24 @@ instead of checking what the column was.
 
 ---
 
+## Signed response envelope — observation only (0.19.4)
+
+- **Status**: not implemented, by design. sign-c / VeriRouter / AEGIS require upstream cooperation
+  and none is deployed; implementing signature verification without upstream signatures would
+  create a self-issued trust root that nobody can independently verify — worse than no verification.
+  A type-only reservation (`SignedEnvelopeReservation` in `src/shared/types.ts`) pins the future
+  consumer's shape and stance (`enabled: false`, not parsed, not trusted). **No runtime code, no
+  default change, no dependency.**
+- **Will-not-do list** (user-visible, in `docs/signed-envelope-reservation.md`): no semantic-intent
+  judgment, no dangerous-command allowlist, no embedding detection, no default fingerprint patrol,
+  no self-built signature/ZK/TEE. These are capabilities never acquired, not withdrawn guarantees —
+  existing guarantees and defaults are unchanged.
+- **When it would be implemented**: only when a real upstream offers an independently verifiable
+  response signature AND the user explicitly opts in — then via a new issue. Until then this stays
+  observation-only.
+
+---
+
 ## Reporting New Issues
 
 1. **Check existing issues**: [GitHub Issues](https://github.com/boyingliu01/llmveto/issues)
@@ -1434,6 +1452,7 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | 0.19.4: #26 observation-only — type-only signed-envelope reservation + user-visible will-not-do list (no semantic-intent / dangerous-command allowlist / embedding detection / default fingerprint patrol / self-built signature-ZK-TEE); no runtime change |
 | 2026-12-22 | 0.19.3: #25 supply-chain hygiene — `docs/supply-chain.md` + `npm run check:supply-chain` (runtime-dep whitelist / lockfile sha512 / build output), decision record for not introducing sign-c / VeriRouter / TEE SDK; no runtime deps added |
 | 2026-12-22 | 0.19.2: #24 external evidence verification — `evidence export` byte-exact copy + zero-dependency standalone verifier (`scripts/verify-evidence-standalone.mjs`), tamper detection with line/seq, offline clean-dir verified; tail-truncation boundary registered |
 | 2026-12-22 | 0.19.1: #23 one-shot opt-in model-identity probe (`fingerprint --identity-probe`), three categories, stale-baseline inconclusive, hashed features no plaintext; patrol default unchanged |

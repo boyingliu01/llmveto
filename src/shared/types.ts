@@ -62,6 +62,26 @@ export interface ScanWindow {
   readonly extra?: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * #26 预留位：已签名响应信封的**消费契约**（当前不实现、不消费、不信任）。
+ *
+ * 这是纯类型声明——编译后不产生任何运行时代码，不改默认值、不改行为。
+ * sign-c / VeriRouter / AEGIS 都要求上游配合签名，当前无可用部署；此时自己实现
+ * 签名验证等于自造一个无人验证的信任根，比没有更危险。故只钉住未来消费端的
+ * 形状与默认立场，待上游真正支持时另立 issue 实现。
+ *
+ * 消费契约（未来实现时必须遵守）：
+ *   - enabled 恒为 false，除非上游签名方案经过独立验证且用户显式开启；
+ *   - 默认不解析、不信任——信封字段即使出现在响应里也只是未知数据，
+ *     不得影响 verdict / action / evidence；
+ *   - 验证失败一律 fail-closed（按未知/不可信处理），不得降级为"信了再说"；
+ *   - 不得引入新的运行时依赖（验签优先用 Node 内置 crypto）。
+ */
+export interface SignedEnvelopeReservation {
+  readonly enabled: false;
+  readonly reason: "upstream_signature_not_available";
+}
+
 // ── CheckerResult ───────────────────────────────────────────────
 export interface CheckerResult {
   readonly verdict: Verdict;

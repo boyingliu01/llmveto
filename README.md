@@ -190,6 +190,7 @@ For the full statement see [REQ §v1 residual-risk register](docs/issues/1-req-t
 | [docs/delphi-panel.md](docs/delphi-panel.md) | Review panel configuration (opencode + three distinct reviewer models) |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Complete environment-variable reference — every variable, its default, and which process reads it |
 | [docs/supply-chain.md](docs/supply-chain.md) | Supply-chain hygiene: dependency locking, build provenance, verifying a published artifact came from this source, and why unverified runtime deps are refused (`npm run check:supply-chain`) |
+| [docs/signed-envelope-reservation.md](docs/signed-envelope-reservation.md) | Observation-only: the reserved signed-response-envelope slot (type-only, closed by default) and the explicit "will not do" list — no semantic-intent / dangerous-command allowlist / embedding detection / default fingerprint patrol / self-built signature-ZK-TEE |
 
 ## Architecture (v1)
 

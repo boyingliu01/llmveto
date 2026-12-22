@@ -11,7 +11,7 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
-  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, and `0.19.3` (the current `VERSION`, awaiting its tag).
+  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, `0.19.3`, and `0.19.4` (the current `VERSION`, awaiting its tag).
   They were written in the CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
@@ -19,6 +19,21 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.19.4] - 2026-12-22
+
+### Added
+
+**Observation-only reservation for signed response envelopes (#26).** sign-c / VeriRouter / AEGIS
+require upstream cooperation and none is deployed; implementing signature verification now would
+create a self-issued trust root nobody can independently verify — worse than no verification. Add a
+**type-only** `SignedEnvelopeReservation` in `src/shared/types.ts` that pins the future consumer's
+shape and stance (`enabled: false`, not parsed, not trusted). It compiles to no runtime code and
+changes no default or behavior. Document the user-visible **will-not-do** list with reasons: no
+semantic-intent judgment, no dangerous-command allowlist, no embedding detection, no default
+fingerprint patrol, no self-built signature/ZK/TEE. The consumer will only be implemented when a
+real upstream offers an independently verifiable signature AND the user explicitly opts in — via a
+new issue. No runtime dependencies added.
 
 ## [0.19.3] - 2026-12-22
 

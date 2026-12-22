@@ -1,7 +1,7 @@
 # Known Issues & Limitations
 
 > Transparent disclosure of v1/v2a limitations, residual risks, and known bugs for internal trial users.
-> Last updated: 2026-12-20 (v0.18.4)
+> Last updated: 2026-12-22 (v0.19.4)
 
 ---
 

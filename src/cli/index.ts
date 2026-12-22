@@ -23,6 +23,9 @@ import { startGateway } from "../gateway/server.ts";
 import { coverageDiagnosticsEnabledFromEnv } from "../gateway/coverage-diagnostics.ts";
 import { validateRegistryFile } from "../shared/registry-file-schema.ts";
 import { FingerprintStore } from "../fingerprint/store.ts";
+import { executeIdentityProbe, type IdentityBaseline } from "../fingerprint/identity-probe.ts";
+import { buildProbeBody, PAYLOAD_GENERATION, type ProbeDimension } from "../fingerprint/probe.ts";
+import { sendProbe } from "../fingerprint/http.ts";
 import { doctorFingerprintCheck, trustReport } from "../fingerprint/trust.ts";
 import { Patrol, patrolEnabledFromEnv } from "../fingerprint/patrol.ts";
 import { ProbeScheduler } from "../fingerprint/scheduler.ts";
@@ -98,7 +101,7 @@ const HANDLERS: Readonly<Record<CliCommand, (ctx: CliCtx, args: readonly string[
   doctor: (ctx, args) => cmdDoctor(ctx, args.includes("--write-managed-config")),
   verify: (ctx, args) => cmdVerify(ctx, args),
   canary: (ctx, args) => cmdCanary(ctx, args),
-  fingerprint: (ctx, args) => cmdFingerprint(ctx, args),
+  fingerprint: (ctx, args) => dispatchFingerprint(ctx, args),
   policy: (ctx, args) => cmdPolicy(ctx, args),
   audit: (ctx, args) => dispatchAudit(ctx, args),
   tls: (ctx, args) => cmdTls(ctx, args),
@@ -1109,6 +1112,71 @@ function cmdVerify(ctx: CliCtx, args: readonly string[]): CliResult {
 }
 
 /** canary 子命令分派：未知动词 → exit 2（AC-V2a-08）。 */
+/** fingerprint 分派：one-shot 身份验证走独立路径，不抬高 cmdFingerprint 的 CCN。 */
+function dispatchFingerprint(ctx: CliCtx, args: readonly string[]): CliResult | Promise<CliResult> {
+  return args.includes("--identity-probe") ? cmdFingerprintIdentityProbe(ctx, args) : cmdFingerprint(ctx, args);
+}
+
+/**
+ * #23：`fingerprint --identity-probe <provider> <baseUrl> --model M`
+ *
+ * one-shot opt-in 模型身份验证。与周期 patrol 完全独立：只在这里发一次四维
+ * probe，不读/不改 LLMVETO_FINGERPRINT_PATROL，也不启动后台调度。
+ * 结构化结果写进 FingerprintStore（append-only，text 特征值哈希化不写明文）。
+ * 结果对无法判定一律 inconclusive（不冒充 verified）。
+ */
+async function cmdFingerprintIdentityProbe(ctx: CliCtx, args: readonly string[]): Promise<CliResult> {
+  const idx = args.indexOf("--identity-probe");
+  const provider = args[idx + 1];
+  const baseUrl = args[idx + 2];
+  const modelIdx = args.indexOf("--model");
+  const model = modelIdx >= 0 ? args[modelIdx + 1] : undefined;
+  if (provider === undefined || provider.startsWith("-") || baseUrl === undefined || baseUrl.startsWith("-") || model === undefined) {
+    return { exitCode: 2, stdout: "", stderr: "fingerprint --identity-probe <provider_id> <base_url> --model <model>\n" };
+  }
+  const store = new FingerprintStore(join(stateDir(ctx), "fingerprint.jsonl"));
+  const features = store.forProvider(provider).filter((e) => e.kind === "probe_feature");
+  const baseline: IdentityBaseline = {
+    valueFor: (dim: ProbeDimension) => {
+      for (let i = features.length - 1; i >= 0; i -= 1) {
+        const f = features[i]!;
+        if (f.kind === "probe_feature" && f.dimension === dim) return f.value;
+      }
+      return null;
+    },
+    lastTs: features.length > 0 ? Date.parse(features[features.length - 1]!.ts) : undefined,
+  };
+  const submit = async (dim: ProbeDimension) => {
+    const res = await sendProbe(baseUrl, buildProbeBody(dim, model));
+    return res.ok ? res.body : undefined;
+  };
+  const onEvent = (e: { dim: ProbeDimension; value: number | boolean | string; verdict: "clean" | "finding" | "baseline_pending"; deviation: number }): void => {
+    store.append({
+      kind: "probe_feature",
+      provider_id: provider,
+      dimension: e.dim,
+      generation: PAYLOAD_GENERATION,
+      value: e.value,
+      verdict: e.verdict,
+      deviation: e.deviation,
+      ts: new Date().toISOString(),
+    });
+  };
+  const result = await executeIdentityProbe({
+    providerId: provider,
+    model,
+    submit,
+    baseline,
+    now: Date.now(),
+    onEvent,
+  });
+  return {
+    exitCode: 0,
+    stdout: `${JSON.stringify(result, null, 2)}\n`,
+    stderr: "",
+  };
+}
+
 /**
  * `fingerprint` 子命令：展示 provider 信任分。
  *

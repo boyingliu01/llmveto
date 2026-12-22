@@ -115,6 +115,10 @@ baseURL 指向 `127.0.0.1`——不需要证书，也不需要流量拦截。
   按 paid / control 两种 effort 提交，仅当序贯 e-process 越过 1/α 才认证兑现（任意停止时刻误认证 ≤5%）。
   判定基于已知答案的回答质量，不依赖中转站上报的 usage。**探测会暴露网关存在**，可能被自适应规避（AC-1.b）利用；
   它恒 exit 0，从不阻断流量。5% 上界是检验自身阈值，不是独立校准过的中转站错误率。
+- **模型身份验证** —— `llmveto fingerprint --identity-probe` 是 **one-shot、opt-in** 探针（不同于周期
+  `LLMVETO_FINGERPRINT_PATROL`，其默认行为不变）。它输出三类维度（utility/safety/fingerprint），只把哈希化的特征
+  写入指纹存储——不写响应明文。**探测会暴露网关存在**；周期探测更容易被自适应规避，因此只在显式请求时跑一次。
+  超过 30 天的基线视为过期（商家停业或换模型会让旧基线失效），一律给 `inconclusive` 而非误报 `verified`；证据不足同样如此。
 - **旁路发现** —— `llmveto audit` 对比你声明的 agent 清单与网关 evidence。
   它回答"你是不是忘了把某个客户端指向网关"，不回答"有没有人刻意绕过"。
   刻意绕过需要可信遥测（内核审计），本平台不提供；见 issue #3。
@@ -349,6 +353,7 @@ llmveto verify     # evidence 链完整性 + schema 断言
 llmveto canary rotate  # 轮换 canary（在线经 daemon loopback 控制通道；离线写零字节 canary-rotate.request 哨兵）
 llmveto audit tool-shape <记录文件.json>  # warn-only 跨请求结构基线（#21）
 llmveto audit effort <baseUrl> --model M --paid P --control C --questions F.json  # opt-in SWAP 推理努力审计（#22）；会暴露网关存在
+llmveto fingerprint --identity-probe <provider> <base_url> --model M  # one-shot opt-in 模型身份验证（#23）；会暴露网关存在
 ```
 
 `report`（计费对账）**不做**：官价是会过期的外部事实，内置价格表最终会给出错误的账单告警，而 `usage-reconcile` 已覆盖本网关真正能判定的部分（[ROADMAP](docs/issues/5-roadmap.md) v2b-B）。`doctor` 检查项为**封闭枚举**，v2a 由 4 项扩为 6 项（新增 `doctor.canary-registry` 与 `doctor.coverage-counters`），权威清单见 DESIGN §组件 5；TLS/CA 信任检查项随 TLS 拦截能力（v3）才引入，**不注册恒空检查项**。

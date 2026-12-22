@@ -139,6 +139,13 @@ install needs to know what is protected *now*, not the order things were built i
   gateway's presence** and may be exploited by adaptive evasion (AC-1.b); it always exits 0 and
   never block traffic. The 5% bound is the test's own threshold, not an independently calibrated
   relay error rate.
+- **Model identity** — `llmveto fingerprint --identity-probe` is a **one-shot, opt-in** probe
+  (unlike the periodic `LLMVETO_FINGERPRINT_PATROL`, whose default is unchanged). It emits three
+  categories (utility/safety/fingerprint) and writes only hashed features to the fingerprint
+  store — no response plaintext. **Probing exposes the gateway's presence**; a periodic probe
+  makes adaptive evasion easier, so this runs once only on explicit request. Baselines older than
+  30 days are treated as stale (a defunct provider or a model change invalidates them) and yield
+  `inconclusive` rather than a false `verified`; insufficient evidence does the same.
 - **Bypass discovery** — `llmveto audit` compares your declared agent list against gateway
   evidence. It answers "did you forget to point a client at the gateway", not "is someone
   deliberately evading it". Deliberate evasion needs trusted telemetry (kernel audit),
@@ -393,6 +400,7 @@ llmveto policy renew --rule <id> --days <n>   # re-declare an accepted risk
 llmveto audit                  # which declared agents have no gateway traffic
 llmveto audit tool-shape <records.json>  # warn-only cross-request structure baseline (#21)
 llmveto audit effort <baseUrl> --model M --paid P --control C --questions F.json  # opt-in SWAP effort audit (#22); exposes gateway presence
+llmveto fingerprint --identity-probe <provider> <base_url> --model M  # one-shot opt-in model-identity probe (#23); exposes gateway presence
 llmveto tls init               # generate the local CA for TLS interception
 ```
 

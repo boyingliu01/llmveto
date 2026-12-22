@@ -11,7 +11,7 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
-  `0.18.4`, `0.18.5`, `0.18.6`, and `0.18.7`–`0.19.0` (the current `VERSION`, awaiting its tag).
+  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, and `0.19.1` (the current `VERSION`, awaiting its tag).
   They were written in the CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
@@ -19,6 +19,26 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.19.1] - 2026-12-22
+
+### Added
+
+**One-shot opt-in model-identity verification (#23).** `llmveto fingerprint --identity-probe
+<provider> <base_url> --model M` runs a **single** four-dimension probe and emits a structured
+result grouped into the three dimensions of *Real Money, Fake Models* (CCS 2026): utility (D1
+format, D2 cold-knowledge), safety (D3 refusal), fingerprint (D0 tokenizer). Motivated by the
+finding that 45.83% of fingerprint tests against shadow APIs could not verify the claimed identity;
+T3a label consistency alone is insufficient. Unlike the periodic patrol, this is **explicitly
+opt-in and runs once** — periodic probing makes the gateway easier to identify and adapt against
+(AC-1.b). It does **not** read or change the `LLMVETO_FINGERPRINT_PATROL` default. Observations are
+appended to the FingerprintStore (append-only); text feature values are hashed so **no response
+plaintext is written**. Conservative verdicts: any `finding` → `unverified`; any insufficient
+evidence (`baseline_pending`/`missing`) or a **stale baseline** → `inconclusive` (never a false
+`verified`). Baselines older than 30 days are treated as stale — a defunct provider or a model
+change invalidates the old baseline. Verified with a local mock relay
+(`tests/e2e/identity-probe.test.ts`, `tests/unit/fingerprint/identity-probe.test.ts`). No runtime
+dependencies added.
 
 ## [0.19.0] - 2026-12-22
 

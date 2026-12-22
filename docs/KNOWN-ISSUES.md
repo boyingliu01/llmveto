@@ -1346,6 +1346,32 @@ instead of checking what the column was.
 
 ---
 
+## Model identity — one-shot opt-in probe (0.19.1)
+
+- **What it is**: `llmveto fingerprint --identity-probe <provider> <base_url> --model M` runs one
+  four-dimension probe and emits a structured result grouped into the three categories of *Real
+  Money, Fake Models* (CCS 2026): utility (D1 format, D2 cold knowledge), safety (D3 refusal),
+  fingerprint (D0 tokenizer). A field audit found 45.83% of fingerprint tests against shadow APIs
+  could not verify the claimed identity; T3a label consistency alone is insufficient. This
+  complements — but does not replace — the existing checks.
+- **Why one-shot, not periodic**: the periodic `LLMVETO_FINGERPRINT_PATROL` is easier for a relay
+  to identify and adapt against (AC-1.b). This probe runs **once, only when explicitly invoked**;
+  it does not read or change the patrol's default. **Active probing exposes the gateway's
+  presence** — a relay could behave honestly only during the probe. This is best-effort evidence,
+  not proof of identity.
+- **No plaintext**: observations are appended to the FingerprintStore (append-only); text feature
+  values (e.g. refusal wording) are hashed before writing, and the structured result contains only
+  categories, feature kinds, verdicts and deviations — never response plaintext.
+- **Stale baseline**: baselines older than 30 days are treated as stale — a defunct provider or a
+  model change invalidates the old baseline. A stale baseline, or any dimension with
+  `baseline_pending`/`missing`, yields **`inconclusive`**, never a false `verified`. Only all-clean
+  dimensions produce `verified`; any finding produces `unverified`. This is deliberate fail-closed:
+  "not measured" must not be reported as "measured and fine".
+- **Verification**: local mock relay in `tests/e2e/identity-probe.test.ts`, unit tests in
+  `tests/unit/fingerprint/identity-probe.test.ts`. No runtime dependencies added.
+
+---
+
 ## Reporting New Issues
 
 1. **Check existing issues**: [GitHub Issues](https://github.com/boyingliu01/llmveto/issues)
@@ -1360,6 +1386,7 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | 0.19.1: #23 one-shot opt-in model-identity probe (`fingerprint --identity-probe`), three categories, stale-baseline inconclusive, hashed features no plaintext; patrol default unchanged |
 | 2026-12-22 | 0.19.0: #22 opt-in SWAP reasoning-effort audit (`llmveto audit effort`), sequential e-process false-certification ≤5%, mock relay verifies honest/downgraded/upgraded; active-probe exposure risk registered |
 | 2026-12-22 | 0.18.9: #20 tool-call frames held until merge judgment (zero tool bytes on veto); #21 warn-only cross-request structure baseline (`llmveto audit tool-shape`), observe-only, exit 0, plaintext-free fingerprints; real-corpus replay pending (not in git) |
 | 2026-12-20 | 0.18.4: `Gateway` budget helpers moved out of the class (Gate 4 clean); Windows `check --all` gate blind spots (Gate 1/3/10/13) registered with independent verification and upstream xp-gate#1050; `tool-call-shape` wired to the real gateway path (found: never ran on the response path since 0.3.0; non-Chat streaming tool arguments listed as not covered); evil-relay matrix's fixture-only scope registered; relay simulation report `docs/relay-simulation-2026-12.md` added |

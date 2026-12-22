@@ -11,8 +11,8 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
-  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, `0.19.3`, `0.19.4`, `0.19.5`, `0.19.6`,
-  and `0.19.7` (the current `VERSION`, awaiting its tag).
+  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, `0.19.3`, and `0.19.4`;
+  `0.19.8` (the current `VERSION`) is awaiting its tag.
   They were written in the CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
@@ -20,6 +20,17 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.19.8] - 2026-12-22
+
+### Fixed
+
+**Release workflow verification on the tag-push path.** The v0.19.7 tag was created before
+the CI idempotency fix landed, so its workflow still failed on rebuild and its re-check
+window was too short. This version carries that fix in the tagged tree and exercises the
+tag-push path end to end: the dry-run gate runs against an unpublished version, publish
+succeeds, and the post-publish re-check confirms the version is resolvable within the
+widened 10-minute window with `--prefer-online`. No runtime code changed.
 
 ## [0.19.7] - 2026-12-22
 

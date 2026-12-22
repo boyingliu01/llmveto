@@ -1,7 +1,7 @@
 # Known Issues & Limitations
 
 > Transparent disclosure of v1/v2a limitations, residual risks, and known bugs for internal trial users.
-> Last updated: 2026-12-22 (v0.19.7)
+> Last updated: 2026-12-22 (v0.19.8)
 
 ---
 
@@ -1452,6 +1452,7 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | 0.19.8: tagged tree now carries the CI idempotency fix; exercises the tag-push path (publish + 10min re-check) end to end; no runtime change |
 | 2026-12-22 | CI tooling: release workflow idempotency — `publish-dry-run` now emits an explicit SKIP (not ok) when the version is already on npm, so `workflow_dispatch` rebuilds no longer fail; re-check window widened to 10min with `--prefer-online` so slow registry propagation no longer false-fails a healthy publish. No runtime change. |
 | 2026-12-22 | 0.19.7: release workflow re-check window widened to 3min (npm propagation exceeded 45s, false-failing healthy releases); no runtime change |
 | 2026-12-22 | 0.19.6: republish as v0.19.6 — v0.19.5 publish left a staged-but-uncommitted npm version (E409 on retry); same code, no runtime change |

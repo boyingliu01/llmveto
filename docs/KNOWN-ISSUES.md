@@ -1317,6 +1317,35 @@ instead of checking what the column was.
 
 ---
 
+## Reasoning-effort audit — opt-in SWAP probe (0.19.0)
+
+- **What it is**: `llmveto audit effort <baseUrl> --model M --paid P --control C --questions F.json`
+  runs a paired active probe based on SWAP (arXiv:2611.35912). The same questions are submitted at
+  the paid effort and a lower control effort in random order. If the relay downgrades the paid
+  effort, both responses are exchangeable ("which is better" is a fair coin); only faithful
+  execution makes the paid answer consistently better. A sequential e-process (betting
+  e-variable λ=0.5: W=1.5 / L=0.5 / T=1, null expectation = 1) accumulates evidence pair by pair
+  and stops once it suffices.
+- **False-certification bound**: threshold 1/α = 20 with α=0.05. By Ville's inequality, the
+  probability of certifying a cheating (downgraded) relay is **≤5% at any stopping time**. This 5%
+  is the test's own statistical threshold under the exchangeability null — **not** an independently
+  measured relay error rate. Verdicts: `fulfilled` / `downgraded` / `upgraded` / `inconclusive`.
+- **Not a verdict**: judgement uses the response text against known answers, never the
+  relay-reported usage (which a cheating relay can rewrite). The command always exits 0, never
+  blocks traffic, and is **off unless explicitly invoked** (opt-in).
+- **Risk to state plainly**: active probing **exposes the gateway's presence** to the relay. A relay
+  implementing adaptive evasion (AC-1.b) could detect the probe pattern (paired questions, fixed
+  intervals) and behave honestly only during the audit. This tool cannot defeat that; it is a
+  best-effort check, not proof of honesty. Pair order is randomized to reduce position bias only.
+- **Upgrade detection**: a low/control effort whose answers are consistently correct (≥80% here)
+  is flagged `upgraded` — the relay appears to be running more reasoning than requested. This
+  threshold is an implementation choice, not from SWAP; tune against real corpora before trusting.
+- **Verification**: a local controlled mock relay covers honest / downgraded / upgraded
+  (`tests/integration/effort-audit.test.ts`, `tests/e2e/effort-audit-cli.test.ts`). No runtime
+  dependencies added.
+
+---
+
 ## Reporting New Issues
 
 1. **Check existing issues**: [GitHub Issues](https://github.com/boyingliu01/llmveto/issues)
@@ -1331,6 +1360,7 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | 0.19.0: #22 opt-in SWAP reasoning-effort audit (`llmveto audit effort`), sequential e-process false-certification ≤5%, mock relay verifies honest/downgraded/upgraded; active-probe exposure risk registered |
 | 2026-12-22 | 0.18.9: #20 tool-call frames held until merge judgment (zero tool bytes on veto); #21 warn-only cross-request structure baseline (`llmveto audit tool-shape`), observe-only, exit 0, plaintext-free fingerprints; real-corpus replay pending (not in git) |
 | 2026-12-20 | 0.18.4: `Gateway` budget helpers moved out of the class (Gate 4 clean); Windows `check --all` gate blind spots (Gate 1/3/10/13) registered with independent verification and upstream xp-gate#1050; `tool-call-shape` wired to the real gateway path (found: never ran on the response path since 0.3.0; non-Chat streaming tool arguments listed as not covered); evil-relay matrix's fixture-only scope registered; relay simulation report `docs/relay-simulation-2026-12.md` added |
 | 2026-12-17 | 0.18.3: response re-judgement grades history against the instruction window (#15 fixed); Windows covered in CI (#8) |

@@ -132,6 +132,13 @@ install needs to know what is protected *now*, not the order things were built i
   It is outside the checker/policy path: no finding, no verdict, no `action_taken`, exit 0 even on
   drift. Statistical baselines have false positives — accumulate evidence before any calibration.
   The 11-session DSH replay corpus is not in git; the mechanism is verified with synthetic records.
+- **Reasoning-effort audit** — `llmveto audit effort` (SWAP) is opt-in active probing, never on by
+  default. It submits the same questions at paid vs control effort in random order and certifies
+  fulfillment only when a sequential e-process crosses 1/α (false-certification ≤5% at any stop).
+  It judges answer quality against known answers, not relay-reported usage. **Probing exposes the
+  gateway's presence** and may be exploited by adaptive evasion (AC-1.b); it always exits 0 and
+  never block traffic. The 5% bound is the test's own threshold, not an independently calibrated
+  relay error rate.
 - **Bypass discovery** — `llmveto audit` compares your declared agent list against gateway
   evidence. It answers "did you forget to point a client at the gateway", not "is someone
   deliberately evading it". Deliberate evasion needs trusted telemetry (kernel audit),
@@ -384,6 +391,8 @@ llmveto fingerprint            # provider trust scores (read-only, sends nothing
 llmveto fingerprint --probe <provider>  # request one probe (quota and backoff apply)
 llmveto policy renew --rule <id> --days <n>   # re-declare an accepted risk
 llmveto audit                  # which declared agents have no gateway traffic
+llmveto audit tool-shape <records.json>  # warn-only cross-request structure baseline (#21)
+llmveto audit effort <baseUrl> --model M --paid P --control C --questions F.json  # opt-in SWAP effort audit (#22); exposes gateway presence
 llmveto tls init               # generate the local CA for TLS interception
 ```
 

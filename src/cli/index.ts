@@ -29,6 +29,8 @@ import { ProbeScheduler } from "../fingerprint/scheduler.ts";
 import { loadPolicyConfig, renewPolicyRisk } from "../policy/config.ts";
 import { type CoverageEntry, computeCoverage } from "../audit/coverage.ts";
 import { evaluateToolShapeBaseline, samplesFromToolCalls, type ToolCallRecord } from "../audit/tool-shape-baseline.ts";
+import { probeEffort, type EffortProbeConfig, type EffortQuestion, type EffortSubmission } from "../audit/effort-probe.ts";
+import { EFFORT_DEFAULT_ALPHA } from "../audit/effort-audit.ts";
 import { readEvidenceSamples } from "./evidence-samples.ts";
 import { loadWatchList } from "../audit/watch-list.ts";
 import { ensureCa } from "../tls/ca.ts";
@@ -705,8 +707,10 @@ function cmdTls(ctx: CliCtx, args: readonly string[]): CliResult {
  * `audit` 子命令分发（抽成独立函数，避免给 cmdAudit 增加 CCN 分支）。
  * `tool-shape` = #21 warn-only 跨请求结构基线观察；无子命令 = 既有配置遗漏可见性。
  */
-function dispatchAudit(ctx: CliCtx, args: readonly string[]): CliResult {
-  return args[0] === "tool-shape" ? cmdAuditToolShape(args) : cmdAudit(ctx);
+function dispatchAudit(ctx: CliCtx, args: readonly string[]): CliResult | Promise<CliResult> {
+  if (args[0] === "tool-shape") return cmdAuditToolShape(args);
+  if (args[0] === "effort") return cmdAuditEffort(ctx, args);
+  return cmdAudit(ctx);
 }
 
 /**
@@ -742,6 +746,95 @@ function cmdAuditToolShape(args: readonly string[]): CliResult {
   }
   lines.push("", "统计基线有误报可能；请结合外部证据复核，不要据此自动阻断。");
   return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
+}
+
+/**
+ * #22：`llmveto audit effort <baseUrl> --model M --paid P --control C --questions F [--max-pairs N]`
+ *
+ * opt-in 主动探测：SWAP 成对交换性检验 + 序贯 e-process。默认不运行（用户显式调用才触发）。
+ * **探测会暴露网关存在**——可能被自适应规避（AC-1.b）利用，见 KNOWN-ISSUES。
+ * 退出码恒 0：这是观察/认证报告，不阻断流量。
+ */
+interface EffortCliArgs {
+  readonly baseUrl: string;
+  readonly model: string;
+  readonly paidEffort: string;
+  readonly controlEffort: string;
+  readonly questionsFile: string;
+  readonly maxPairs: number;
+}
+
+/** 从位置参数 + flag 解析出审计配置；缺任一必填项返回 null（调用方给 usage）。 */
+function parseEffortArgs(args: readonly string[]): EffortCliArgs | null {
+  const flag = (name: string): string | undefined => {
+    const i = args.indexOf(name);
+    return i >= 0 ? args[i + 1] : undefined;
+  };
+  const baseUrl = args[1];
+  const model = flag("--model");
+  const paidEffort = flag("--paid");
+  const controlEffort = flag("--control");
+  const questionsFile = flag("--questions");
+  if (baseUrl === undefined || model === undefined || paidEffort === undefined || controlEffort === undefined || questionsFile === undefined) {
+    return null;
+  }
+  return { baseUrl, model, paidEffort, controlEffort, questionsFile, maxPairs: Number(flag("--max-pairs") ?? "20") };
+}
+
+/** 读取探测题文件；失败返回错误消息（调用方转成 exit 1）。 */
+function readEffortQuestions(file: string): { questions?: EffortQuestion[]; error?: string } {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(resolve(file), "utf8"));
+    if (!Array.isArray(parsed)) return { error: "顶层必须是数组" };
+    return { questions: parsed as EffortQuestion[] };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+/** 真实 HTTP 提交闭包：POST /v1/chat/completions，只看响应全文是否命中答案，不读 usage。 */
+function makeEffortSubmit(baseUrl: string, model: string, apiKey: string): (effort: string, question: string) => Promise<EffortSubmission> {
+  return async (effort, question) => {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
+      body: JSON.stringify({ model, reasoning_effort: effort, messages: [{ role: "user", content: question }] }),
+    });
+    return { text: await res.text() };
+  };
+}
+
+/** 审计结果的可读报告；退出码恒 0（观察，不阻断）。 */
+function formatEffortResult(result: Awaited<ReturnType<typeof probeEffort>>, maxPairs: number): CliResult {
+  const lines = [
+    `推理努力审计（SWAP）：${result.verdict}`,
+    `  effort 兑现认证：${result.certified ? "是" : "否"}`,
+    `  累积 e-value：${result.eValue.toFixed(2)}（阈值 ${(1 / EFFORT_DEFAULT_ALPHA).toFixed(0)}，误认证上界 ${(EFFORT_DEFAULT_ALPHA * 100).toFixed(0)}%）`,
+    `  探测对数：${result.pairsUsed} / ${maxPairs}`,
+    `  control 正确率：${(result.controlCorrectRate * 100).toFixed(0)}%`,
+    "",
+    "注意：主动探测会暴露网关存在，可能被自适应规避利用；请结合外部证据复核。",
+  ];
+  return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
+}
+
+async function cmdAuditEffort(ctx: CliCtx, args: readonly string[]): Promise<CliResult> {
+  const parsed = parseEffortArgs(args);
+  if (parsed === null) {
+    return { exitCode: 1, stdout: "", stderr: "usage: llmveto audit effort <baseUrl> --model M --paid P --control C --questions F.json [--max-pairs N]\n" };
+  }
+  const { questions, error } = readEffortQuestions(parsed.questionsFile);
+  if (questions === undefined) return { exitCode: 1, stdout: "", stderr: `读取探测题失败：${error ?? "(unknown)"}\n` };
+  const env = ctx.env ?? (process.env as Record<string, string | undefined>);
+  const submit = makeEffortSubmit(parsed.baseUrl, parsed.model, env.OPENAI_API_KEY ?? "");
+  const config: EffortProbeConfig = {
+    model: parsed.model,
+    paidEffort: parsed.paidEffort,
+    controlEffort: parsed.controlEffort,
+    maxPairs: parsed.maxPairs,
+  };
+  const result = await probeEffort(config, submit, questions);
+  return formatEffortResult(result, parsed.maxPairs);
 }
 
 function cmdAudit(ctx: CliCtx): CliResult {

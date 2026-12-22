@@ -111,6 +111,10 @@ baseURL 指向 `127.0.0.1`——不需要证书，也不需要流量拦截。
   折叠成不含明文的结构指纹（形状 / 类型 / 长度桶的 SHA-256），按 route + tool 分组，把"长期稳定后突变"
   报为 warn 观察。它在 checker / policy 路径之外：不产 finding、不改 verdict / action_taken，即使漂移也 exit 0。
   统计基线天然有误报——先积累证据再校准。11 个 DSH session 语料不在 git，机制用合成记录验证。
+- **推理努力审计** —— `llmveto audit effort`（SWAP）是 opt-in 主动探测，默认从不开启。它以随机顺序把同一问题
+  按 paid / control 两种 effort 提交，仅当序贯 e-process 越过 1/α 才认证兑现（任意停止时刻误认证 ≤5%）。
+  判定基于已知答案的回答质量，不依赖中转站上报的 usage。**探测会暴露网关存在**，可能被自适应规避（AC-1.b）利用；
+  它恒 exit 0，从不阻断流量。5% 上界是检验自身阈值，不是独立校准过的中转站错误率。
 - **旁路发现** —— `llmveto audit` 对比你声明的 agent 清单与网关 evidence。
   它回答"你是不是忘了把某个客户端指向网关"，不回答"有没有人刻意绕过"。
   刻意绕过需要可信遥测（内核审计），本平台不提供；见 issue #3。
@@ -343,6 +347,8 @@ llmveto stop       # 停止后台 daemon
 llmveto doctor     # 受管配置枚举的覆写/漂移断言 + 端口连通 + evidence 链；--write-managed-config 写真实配置（另需 LLMVETO_CONFIRM_MANAGED_WRITE=1)
 llmveto verify     # evidence 链完整性 + schema 断言
 llmveto canary rotate  # 轮换 canary（在线经 daemon loopback 控制通道；离线写零字节 canary-rotate.request 哨兵）
+llmveto audit tool-shape <记录文件.json>  # warn-only 跨请求结构基线（#21）
+llmveto audit effort <baseUrl> --model M --paid P --control C --questions F.json  # opt-in SWAP 推理努力审计（#22）；会暴露网关存在
 ```
 
 `report`（计费对账）**不做**：官价是会过期的外部事实，内置价格表最终会给出错误的账单告警，而 `usage-reconcile` 已覆盖本网关真正能判定的部分（[ROADMAP](docs/issues/5-roadmap.md) v2b-B）。`doctor` 检查项为**封闭枚举**，v2a 由 4 项扩为 6 项（新增 `doctor.canary-registry` 与 `doctor.coverage-counters`），权威清单见 DESIGN §组件 5；TLS/CA 信任检查项随 TLS 拦截能力（v3）才引入，**不注册恒空检查项**。

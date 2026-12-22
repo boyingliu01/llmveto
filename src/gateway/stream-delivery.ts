@@ -12,6 +12,7 @@
 
 import { performance } from "node:perf_hooks";
 import type { ActionTaken, ScanUnit, ScanWindow } from "../shared/types.ts";
+import type { WireFormat } from "./protocols/types.ts";
 import type { EvidenceFinding } from "../evidence/schema.ts";
 import type { PolicyInput } from "../policy/engine.ts";
 import type { CanaryRequestMeta } from "./core.ts";
@@ -78,6 +79,15 @@ export interface StreamHelpers {
 
 /** 逐请求留痕去重账本：checkerId → 已记过的 rule_id。 */
 export type FindingLedger = Map<string, Set<string>>;
+
+/**
+ * 从响应 meta 读线格式：只接受三种已知值，其余（缺席/unknown/脏数据）一律 undefined，
+ * 让归并器回落到既有 Chat 投影路径。窄化在这里单点完成，调用方不碰原值。
+ */
+function wireFormatOf(meta: Readonly<Record<string, unknown>>): WireFormat | undefined {
+  const f = meta.wire_format;
+  return f === "chat" || f === "anthropic-messages" || f === "openai-responses" ? f : undefined;
+}
 
 /**
  * 区间缺席时让键整体不出现（exactOptionalPropertyTypes 下不能用 undefined 赋值）。
@@ -379,7 +389,9 @@ function initialState(p: StreamParams, reqFindings: readonly EvidenceFinding[]):
     responseMeta: p.responseMeta,
     requestInputs: p.requestInputs,
     ...spansProp(p.instructionSpans),
-    argsMerger: createToolCallArgsMerger(),
+    // 线格式由请求侧协议识别一路下传；一条流只认一种格式，三种键空间永不混用。
+    // 缺席/unknown 时传 undefined → 既有 Chat 投影路径（零行为变化）。
+    argsMerger: createToolCallArgsMerger(wireFormatOf(p.responseMeta)),
     cmdDedup: p.cmdDedup,
     allFindings: [...reqFindings],
     respondedModel: null,

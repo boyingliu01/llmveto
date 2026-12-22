@@ -91,7 +91,7 @@ baseURL 指向 `127.0.0.1`——不需要证书，也不需要流量拦截。
 |---|---|---|
 | **T1b** 凭据出境 | **阻断** | `egress-secret-scan` + `credential-file-read` 规则（唯一有阻断权的规则） |
 | **T1a** 数据外泄 | **部分** | `canary-return-scan`：受管路径注入会话 canary，跨会话回流 → 阻断 |
-| **T2a** tool-call 篡改 | **部分** | `tool-call-shape`（阻断：未知工具 / 缺参数 / 非法 JSON）+ `dangerous-command-scan`（告警：下载后执行） |
+| **T2a** tool-call 篡改 | **部分** | `tool-call-shape`（阻断：未知工具 / 缺参数 / 非法 JSON——chat、Anthropic Messages、OpenAI Responses 三种格式的流式与非流式都覆盖）+ `dangerous-command-scan`（告警：下载后执行） |
 | **T2c** 隐形字符追踪 | **阻断** | `invisible-unicode-scan`，原始与转义还原双投影都扫 |
 | **T3a** 模型偷换 | **告警** | `model-label-consistency`（同响应字段）+ 指纹巡检（跨请求漂移） |
 | **T4a** usage 虚报 | **告警** | `usage-reconcile`（本地估算 vs 上游自报） |

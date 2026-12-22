@@ -11,7 +11,7 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
-  `0.18.4`, `0.18.5`, and `0.18.6` (the current `VERSION`, awaiting its tag). They were written in the
+  `0.18.4`, `0.18.5`, `0.18.6`, and `0.18.7` (the current `VERSION`, awaiting its tag). They were written in the
   CHANGELOG but the tag / publish step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
@@ -19,6 +19,25 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.18.7] - 2026-12-22
+
+### Fixed
+
+**Streaming tool arguments are now merged on Anthropic Messages and OpenAI Responses wire
+formats (#19).** Previously the stream merger only reconstructed Chat Completions
+`choices[].delta.tool_calls` / `function_call`; on Anthropic Messages and OpenAI Responses,
+`input_json_delta` and `function_call_arguments.delta` frames were projected and scanned
+frame-by-frame but never merged into one call, so `tool-call-shape` could not judge unknown tool
+names, missing arguments, or invalid JSON across frames (non-stream was already covered for all
+three formats). The merger now dispatches by the response's `wire_format`: Anthropic fragments
+append per `content_block` index, Responses fragments append per `item_id` with
+`function_call_arguments.done` replacing the accumulated arguments with the full value. Missing /
+unknown / `"chat"` formats keep the original Chat path unchanged. The merge is bounded by the
+existing 64-bucket and 256 KiB limits with no partial write on overflow. Chat projection and the
+`invalidJsonOf` proof rules are untouched. Evidence: `tests/unit/gateway/tool-call-args-merger.test.ts`
+(12 cases) and `tests/integration/tool-call-shape-stream-formats.test.ts` (real gateway + mock
+upstream).
 
 ## [0.18.6] - 2026-12-20
 

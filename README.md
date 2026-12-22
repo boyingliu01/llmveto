@@ -107,7 +107,7 @@ install needs to know what is protected *now*, not the order things were built i
 |---|---|---|
 | **T1b** credential exfiltration | **block** | `egress-secret-scan` + `credential-file-read` rule (the only rule with blocking power) |
 | **T1a** data exfiltration | **partial** | `canary-return-scan`: per-session canary injected on managed routes, cross-session return → block |
-| **T2a** tool-call tampering | **partial** | `tool-call-shape` (block: unknown tool, missing args, invalid JSON) + `dangerous-command-scan` (warn: download-and-execute) |
+| **T2a** tool-call tampering | **partial** | `tool-call-shape` (block: unknown tool, missing args, invalid JSON — on chat, Anthropic Messages and OpenAI Responses, streamed and non-streamed) + `dangerous-command-scan` (warn: download-and-execute) |
 | **T2c** invisible-character tracking | **block** | `invisible-unicode-scan`, both raw and unescape-restored projections |
 | **T3a** model substitution | **warn** | `model-label-consistency` (same-response field check) + fingerprint patrol (cross-request drift) |
 | **T4a** usage misreporting | **warn** | `usage-reconcile` (local estimate vs upstream report) |

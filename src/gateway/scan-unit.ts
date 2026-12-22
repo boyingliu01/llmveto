@@ -1,4 +1,5 @@
 import type { ScanUnit, Transport } from "../shared/types.ts";
+import { STREAM_WINDOW_OVERFLOW_LIMIT } from "../shared/types.ts";
 import type { Projection, WireFormat, WireProtocol } from "./protocols/types.ts";
 import { protocolFor } from "./protocols/table.ts";
 import { exceedsWindowOverflowLimit } from "./window-store.ts";
@@ -837,12 +838,18 @@ interface MergerState {
   readonly acc: Map<string, string>;
   readonly names: Map<string, string>;
   readonly order: string[];
+  /** 每桶当前累积的 UTF-8 字节数；REPLACE 时用 priorBytes 从总量中扣回旧值。 */
+  readonly bytesByKey: Map<string, number>;
+  /** Responses `…done` 已成功写入的 item_id：后续同键 delta 直接忽略（done 携带完整参数）。 */
+  readonly doneKeys: Set<string>;
   bytes: number;
   overflowed: boolean;
 }
 
-export function createToolCallArgsMerger(): ToolCallArgsMerger {
-  const state: MergerState = { acc: new Map(), names: new Map(), order: [], bytes: 0, overflowed: false };
+export function createToolCallArgsMerger(format?: WireFormat): ToolCallArgsMerger {
+  const state: MergerState = {
+    acc: new Map(), names: new Map(), order: [], bytesByKey: new Map(), doneKeys: new Set(), bytes: 0, overflowed: false,
+  };
   return {
     get toolCallCount() {
       return state.acc.size;
@@ -852,9 +859,7 @@ export function createToolCallArgsMerger(): ToolCallArgsMerger {
     },
     feed(parsed) {
       if (!parsed || typeof parsed !== "object") return;
-      const choices = parsed.choices;
-      if (!Array.isArray(choices)) return;
-      for (let ci = 0; ci < choices.length; ci++) feedChoiceDelta(state, ci, choices[ci]);
+      feedFrame(state, format, parsed);
     },
     mergedText() {
       let out = "";
@@ -871,6 +876,110 @@ export function createToolCallArgsMerger(): ToolCallArgsMerger {
       return out;
     },
   };
+}
+
+/**
+ * 单帧按线格式分派到对应的 delta 吸收器。
+ *
+ * 线格式由请求侧协议识别经 declaredToolsMeta → responseMeta 一路下传，一条流只认一种格式，
+ * 三种键空间（chat `ci:ti` / anthropic `index` / responses `item_id`）永不混用。
+ * 缺席/unknown/`"chat"` 一律走既有 Chat 投影（不新增阻断行为）。
+ */
+function feedFrame(state: MergerState, format: WireFormat | undefined, parsed: Record<string, unknown>): void {
+  if (format === "anthropic-messages") {
+    feedAnthropicFrame(state, parsed);
+    return;
+  }
+  if (format === "openai-responses") {
+    feedResponsesFrame(state, parsed);
+    return;
+  }
+  const choices = parsed.choices;
+  if (!Array.isArray(choices)) return;
+  for (let ci = 0; ci < choices.length; ci++) feedChoiceDelta(state, ci, choices[ci]);
+}
+
+/** Anthropic Messages 流式帧：`content_block_start`（带 name）与 `content_block_delta.partial_json`。 */
+function feedAnthropicFrame(state: MergerState, parsed: Record<string, unknown>): void {
+  if (parsed.type === "content_block_start") {
+    const block = objectField(parsed, "content_block");
+    if (block === undefined || block.type !== "tool_use") return;
+    const key = `a:${parsed.index ?? 0}`;
+    recordName(state, key, typeof block.name === "string" ? block.name : null);
+    return;
+  }
+  if (parsed.type !== "content_block_delta") return;
+  const delta = objectField(parsed, "delta");
+  if (delta === undefined || delta.type !== "input_json_delta") return;
+  writeBucket(state, `a:${parsed.index ?? 0}`, delta.partial_json, "append");
+}
+
+/** OpenAI Responses 流式帧：按 type 分发到三类轻量处理器（各自 CCN 低于阻断阈值）。 */
+function feedResponsesFrame(state: MergerState, parsed: Record<string, unknown>): void {
+  const type = parsed.type;
+  if (type === "response.output_item.added") {
+    responsesAdded(state, parsed);
+    return;
+  }
+  if (type === "response.function_call_arguments.done") {
+    responsesDone(state, parsed);
+    return;
+  }
+  if (type === "response.function_call_arguments.delta") responsesDelta(state, parsed);
+}
+
+function responsesAdded(state: MergerState, parsed: Record<string, unknown>): void {
+  const item = objectField(parsed, "output_item");
+  if (item === undefined) return;
+  const key = `r:${item.id ?? 0}`;
+  recordName(state, key, typeof item.name === "string" ? item.name : null);
+}
+
+function responsesDone(state: MergerState, parsed: Record<string, unknown>): void {
+  const key = `r:${parsed.item_id ?? 0}`;
+  const written = writeBucket(state, key, parsed.arguments, "replace");
+  // done 携带完整参数：只有成功写入（未越顶）才封键；失败则 overflowed 已置位，整体阻断。
+  if (written) state.doneKeys.add(key);
+}
+
+function responsesDelta(state: MergerState, parsed: Record<string, unknown>): void {
+  const key = `r:${parsed.item_id ?? 0}`;
+  // done 已封键后到达的迟到 delta 是重复片段（完成帧带全量），直接忽略，避免二次拼接。
+  if (state.doneKeys.has(key)) return;
+  writeBucket(state, key, parsed.delta, "append");
+}
+
+type BucketMode = "append" | "replace";
+
+/**
+ * 单桶写入：check-then-write 在同一同步块内完成，无 await，无部分写回。
+ *
+ * 越顶（桶数硬上限 64 或全流 256KiB）时置 `overflowed` 并原样返回 false，
+ * `acc` / `bytesByKey` / `bytes` 均不变；`overflowed` 是粘性标志，由 scanMergedArgs
+ * 唯一消费（报 window_overflow 并阻断）。成功路径只经 commitBucket 一次落三处状态。
+ */
+function writeBucket(state: MergerState, key: string, value: unknown, mode: BucketMode): boolean {
+  if (state.overflowed) return false;
+  if (typeof value !== "string") return false;
+  const candidate = mode === "append" ? (state.acc.get(key) ?? "") + value : value;
+  const candidateBytes = Buffer.byteLength(candidate, "utf8");
+  const priorBytes = state.bytesByKey.get(key) ?? 0;
+  const isNewKey = !state.acc.has(key);
+  const wouldExceed = isNewKey && state.acc.size >= 64;
+  if (wouldExceed || state.bytes - priorBytes + candidateBytes > STREAM_WINDOW_OVERFLOW_LIMIT) {
+    state.overflowed = true;
+    return false;
+  }
+  commitBucket(state, key, candidate, candidateBytes, priorBytes);
+  return true;
+}
+
+/** 三处状态一次落地，消除"校验后、写入中"的部分写回窗口。 */
+function commitBucket(state: MergerState, key: string, candidate: string, candidateBytes: number, priorBytes: number): void {
+  state.acc.set(key, candidate);
+  state.bytesByKey.set(key, candidateBytes);
+  state.bytes = state.bytes - priorBytes + candidateBytes;
+  noteBucket(state, key);
 }
 
 /** 桶键 = choice 序 + tool_call index（协议字段；缺省退化为帧内数组位）——

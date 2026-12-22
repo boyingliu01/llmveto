@@ -295,18 +295,20 @@
   capability gap as structurally invalid JSON. Streaming now blocks only when the scanner proves
   the value structurally impossible; non-stream stays `JSON.parse`-authoritative. Structural
   invalids (`{"city":}`, trailing garbage), Rules 1/2 and the `}` timing guard are unchanged.
-- **Not covered**: dangerous-command allowlists, semantic intent judgment, a request that declares
-  no `tools` at all (registered as a known miss in the requirements), and **streaming tool
-  arguments on Anthropic Messages / OpenAI Responses wire formats**. The stream merger only
-  reconstructs Chat Completions `choices[].delta.tool_calls` / `function_call`; Anthropic
-  `input_json_delta` and Responses `function_call_arguments.delta` frames are projected and
-  scanned frame-by-frame but never merged into one call, so `tool-call-shape` (and cross-frame
-  escape reconstruction inside tool arguments) does not judge those two streamed formats. Non-stream
-  responses are covered for all three formats. Why not done now: the stream merger predates the
-  v2b-A formats, and adding per-format delta accumulators changes the merger's keying and its
-  window/overflow accounting — a separate change with its own tests, not part of restoring the
-  unwired path. The README capability table says `tool-call-shape` blocks; on those two streamed
-  formats it does not see the call.
+- **Fixed in 0.18.7**: streaming tool arguments on Anthropic Messages and OpenAI Responses wire
+  formats were projected and scanned frame-by-frame but never merged into one call, so
+  `tool-call-shape` could not judge unknown tool names / missing arguments / invalid JSON across
+  frames on those two formats (non-stream was already covered for all three). The stream merger now
+  dispatches by the response's `wire_format`: Anthropic `input_json_delta` fragments are appended
+  per `content_block` index, and Responses `function_call_arguments.delta` fragments are appended
+  per `item_id` with `function_call_arguments.done` replacing the accumulated arguments with the
+  full value. Missing/unknown/`"chat"` formats keep the original Chat path unchanged. The merge is
+  bounded by the same 64-bucket cap and 256 KiB byte limit as Chat, with no partial write on
+  overflow. Evidence: `tests/unit/gateway/tool-call-args-merger.test.ts` (12 cases) and
+  `tests/integration/tool-call-shape-stream-formats.test.ts` (real gateway + mock upstream; illegal
+  JSON blocks, legal prefixes / nested-object splits / literal newlines / `done` replacement do not).
+- **Not covered**: dangerous-command allowlists, semantic intent judgment, and a request that
+  declares no `tools` at all (registered as a known miss in the requirements).
 
 #### `dangerous-command-scan` now covers the request side, with rule-level action grading (0.6.0)
 

@@ -1,7 +1,7 @@
 # Known Issues & Limitations
 
 > Transparent disclosure of v1/v2a limitations, residual risks, and known bugs for internal trial users.
-> Last updated: 2026-12-22 (v0.19.4)
+> Last updated: 2026-12-22 (v0.19.5)
 
 ---
 
@@ -1452,6 +1452,7 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
+| 2026-12-22 | 0.19.5: release metadata freshness — KNOWN-ISSUES header stamp synced to package.json; v0.19.4 tag was protected and its release failed at docs-freshness, so this fix republishes the same code as v0.19.5; no runtime change |
 | 2026-12-22 | 0.19.4: #26 observation-only — type-only signed-envelope reservation + user-visible will-not-do list (no semantic-intent / dangerous-command allowlist / embedding detection / default fingerprint patrol / self-built signature-ZK-TEE); no runtime change |
 | 2026-12-22 | 0.19.3: #25 supply-chain hygiene — `docs/supply-chain.md` + `npm run check:supply-chain` (runtime-dep whitelist / lockfile sha512 / build output), decision record for not introducing sign-c / VeriRouter / TEE SDK; no runtime deps added |
 | 2026-12-22 | 0.19.2: #24 external evidence verification — `evidence export` byte-exact copy + zero-dependency standalone verifier (`scripts/verify-evidence-standalone.mjs`), tamper detection with line/seq, offline clean-dir verified; tail-truncation boundary registered |

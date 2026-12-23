@@ -12,14 +12,49 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
   `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, `0.19.3`, and `0.19.4`;
-  `0.19.8` and `0.20.0` (the current `VERSION`) are awaiting their tags.
-  They were written in the CHANGELOG but the tag / publish step did not happen.
+  `0.20.1` (the current `VERSION`) is awaiting its tag. (`0.19.8` and `0.20.0` have since been
+  tagged and published.) They were written in the CHANGELOG but the tag / publish step did not
+  happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
   published tarballs.
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.20.1] - 2026-12-23
+
+### Fixed
+
+- **#31** QUICKSTART no longer tells users to probe `curl .../health`: the gateway has no `/health`
+  route (an unmatched path returns 404 or `llmveto:no-upstream-route`). The connectivity check is
+  now `llmveto status` plus one request from a configured AI client, then looking for a new
+  evidence record.
+- **#29** TLS `openssl` availability probe is retried once on a transient failure and only treats
+  missing / non-executable binaries as definitive. An `openssl_missing` caused by a 5 s timeout
+  under load no longer fails CA generation. The intentional priority difference between
+  `ensureCa` (openssl first) and `inspectCa` (CA first) is documented and pinned, and TLS state
+  tests assert CA creation failure details instead of masking them.
+- **#28** `egress-secret-scan` is the single source for the credential-rule prefix list:
+  `SECRET_SCAN_RULES` carries each rule's prefix, `mayContainCredentialPrefix` is derived from it,
+  and rules / fast-path predicate / sync tests share one list instead of a hand-kept mirror. The
+  documented failure mode is missed detection, not a slow path.
+- Internal quality: biome clean (two useless ternaries removed); Gate 4 principles 0 errors and
+  0 warnings in `src`/`scripts`/`bench` (the 17 findings from the quality audit fixed), and the 3
+  warnings in the touched test files cleared. Options object for `shapeVerdict`, `judgeShape` moved
+  to the protocol outcome module, CLI audit / fingerprint commands and shared CLI context/types
+  split out, identity types and instruction spans moved to their own modules, IO helpers in
+  bench/scripts. Remaining Gate 4 info-level magic-number notes in bench tests and pre-existing
+  warnings/info in untouched test files are non-blocking. Gate 3 ratchet kept.
+
+### Tests
+
+- Cross-check tests iterate every secret-scan rule and assert its sample matches the rule and the
+  fast prefix predicate; TLS priority / CA creation diagnostics assertions; `shapeVerdict` callers
+  migrated to the options object.
+- Manual Gate 10 SAST verification (Windows `check --all` exceeds the command-line length limit):
+  `semgrep scan --config="$HOME/.cache/xp-gate/semgrep-rules/p_security-audit.yml" --disable-version-check --metrics=off src tests scripts bench`
+  ran 23 rules on 142 files with 0 findings.
 
 ## [0.20.0] - 2026-12-22
 

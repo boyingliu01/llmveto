@@ -1,7 +1,7 @@
 # Known Issues & Limitations
 
 > Transparent disclosure of v1/v2a limitations, residual risks, and known bugs for internal trial users.
-> Last updated: 2026-12-22 (v0.20.0)
+> Last updated: 2026-12-23 (v0.20.1)
 
 ---
 
@@ -1496,6 +1496,7 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 
 | Date | Change |
 |------|--------|
+| 2026-12-23 | 0.20.1: external quality fixes #31/#29/#28 (QUICKSTART connectivity no longer points at nonexistent `/health`; TLS openssl probe retry + CA failure diagnostics; single-source credential-rule prefix predicate) and internal quality refactor (Gate 4 0 errors/warnings in `src`/`scripts`/`bench`, touched-test warnings cleared, biome clean, CLI/fingerprint/gateway module splits, Gate 3 ratchet kept; pre-existing Gate 4 info/warnings in untouched tests remain non-blocking) |
 | 2026-12-22 | 0.20.0: opt-in rolling JSONL coverage-gap diagnostics (`LLMVETO_COVERAGE_DIAGNOSTICS=1`) — per-process `gateway.diagnostics.<pid>.jsonl` with KEEP=3/5MB rotation, 15-field redacted records (`json_path`, proportional `hit_prefix`), sync-write failure breaker; default behavior unchanged |
 | 2026-12-22 | 0.19.8: tagged tree now carries the CI idempotency fix; exercises the tag-push path (publish + 10min re-check) end to end; no runtime change |
 | 2026-12-22 | CI tooling: release workflow idempotency — `publish-dry-run` now emits an explicit SKIP (not ok) when the version is already on npm, so `workflow_dispatch` rebuilds no longer fail; re-check window widened to 10min with `--prefer-online` so slow registry propagation no longer false-fails a healthy publish. No runtime change. |

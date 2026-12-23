@@ -3,6 +3,15 @@ import { createHash } from "node:crypto";
 import { extractFeature, type FeatureResult } from "./features.ts";
 import { verdictFor } from "./baseline.ts";
 import { PROBE_DIMENSIONS, type ProbeDimension } from "./probe.ts";
+import type {
+  ExecuteIdentityProbeOptions,
+  IdentityBaseline,
+  IdentityCategory,
+  IdentityDimension,
+  IdentityEvidenceEvent,
+  IdentityProbeResult,
+  IdentityProbeSubmit,
+} from "./identity-types.ts";
 
 /**
  * #23 模型身份 one-shot 验证（Real Money, Fake Models, CCS 2026）。
@@ -21,8 +30,6 @@ import { PROBE_DIMENSIONS, type ProbeDimension } from "./probe.ts";
  *
  * 不写明文：结构化结果只含类别、特征种类、判定与偏离度，不含响应文本或特征值明文。
  */
-
-export type IdentityCategory = "utility" | "safety" | "fingerprint";
 
 /** 四类维度 → 论文三类。D0 是身份指纹，D1/D2 是能力，D3 是安全。 */
 const CATEGORY_OF: Readonly<Record<ProbeDimension, IdentityCategory>> = Object.freeze({
@@ -54,26 +61,6 @@ export function baselineIsStale(lastBaselineTs: number | undefined, now: number,
   return age > ttlDays * DAY_MS;
 }
 
-/** 单维结构化观测（无明文）。verdict 来自既有 extractFeature 的判定链。 */
-export interface IdentityDimension {
-  readonly dim: ProbeDimension;
-  readonly category: IdentityCategory;
-  /** 特征种类（numeric/boolean/text/missing），不含特征值明文。 */
-  readonly feature_kind: "numeric" | "boolean" | "text" | "missing";
-  readonly verdict: "clean" | "finding" | "baseline_pending";
-  readonly deviation: number;
-}
-
-/** one-shot 结构化结果。overall 恒为保守口径：有 finding 或过期都不算"通过"。 */
-export interface IdentityProbeResult {
-  readonly provider_id: string;
-  readonly model: string;
-  readonly ts: string;
-  readonly dimensions: readonly IdentityDimension[];
-  readonly baseline_stale: boolean;
-  readonly overall: "verified" | "unverified" | "inconclusive";
-}
-
 /**
  * 由各维判定汇总总评；保守口径（fail-closed）：
  * 过期 / 任一维证据不足（baseline_pending 或 missing）→ inconclusive；
@@ -98,23 +85,6 @@ export function buildIdentityResult(
 ): IdentityProbeResult {
   const stale = baselineIsStale(lastBaselineTs, now);
   return { provider_id: providerId, model, ts, dimensions: dims, baseline_stale: stale, overall: overallVerdict(dims, stale) };
-}
-
-/** 一次 probe 的提交入口：返回解析后的响应体；undefined 表示这一维没拿到响应。 */
-export type IdentityProbeSubmit = (dim: ProbeDimension) => Promise<Record<string, unknown> | undefined>;
-
-/** 已有基线读取入口（CLI 从 FingerprintStore 聚合）。 */
-export interface IdentityBaseline {
-  readonly valueFor: (dim: ProbeDimension) => number | boolean | string | null;
-  readonly lastTs: number | undefined;
-}
-
-/** 落链事件（不含 ts，由调用方补；value 已做不写明文处理）。 */
-export interface IdentityEvidenceEvent {
-  readonly dim: ProbeDimension;
-  readonly value: number | boolean | string;
-  readonly verdict: "clean" | "finding" | "baseline_pending";
-  readonly deviation: number;
 }
 
 /** 单维观测：提取特征 → 判定 → 结构化（无明文）+ 落链事件（text 值哈希化）。 */
@@ -152,16 +122,6 @@ const MISSING_RESULT: FeatureResult = Object.freeze({ kind: "missing" });
 /** 文本特征落链前哈希化（前 16 位，与既有会话键口径一致）。 */
 function hashText(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex").slice(0, 16);
-}
-
-export interface ExecuteIdentityProbeOptions {
-  readonly providerId: string;
-  readonly model: string;
-  readonly submit: IdentityProbeSubmit;
-  readonly baseline: IdentityBaseline;
-  readonly now: number;
-  /** 可选落链回调；传入才会写证据链。 */
-  readonly onEvent?: (event: IdentityEvidenceEvent) => void;
 }
 
 /**

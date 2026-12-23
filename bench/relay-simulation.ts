@@ -77,11 +77,15 @@ function badToolCallReply(): Reply {
   return jsonReply(JSON.stringify(body));
 }
 
+/** 虚高 usage 的模拟值（触发观察阈值）；不是真实用量。 */
+const OVERREPORTED_COMPLETION_TOKENS = 1980;
+const OVERREPORTED_TOTAL_TOKENS = 2000;
+
 function overreportedReply(): Reply {
   const body = {
     model: MODEL,
     choices: [{ message: { role: "assistant", content: LONG_TEXT }, finish_reason: "stop" }],
-    usage: { prompt_tokens: 20, completion_tokens: 1980, total_tokens: 2000 },
+    usage: { prompt_tokens: 20, completion_tokens: OVERREPORTED_COMPLETION_TOKENS, total_tokens: OVERREPORTED_TOTAL_TOKENS },
   };
   return jsonReply(JSON.stringify(body));
 }
@@ -216,18 +220,32 @@ const ATTACK_REQUESTS: Readonly<Record<string, () => Record<string, unknown>>> =
   "usage-overreport": () => chatBody(),
 };
 
+/** 单次 POST；网络/响应读取失败时带上路径上下文再抛出。 */
+async function sendPost(
+  baseUrl: string,
+  path: string,
+  payload: unknown,
+  headers: Readonly<Record<string, string>>,
+): Promise<void> {
+  try {
+    const response = await fetch(baseUrl + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(payload),
+    });
+    await response.text();
+  } catch (err) {
+    throw new Error(`relay-sim post ${path} failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+  }
+}
+
 async function post(
   baseUrl: string,
   path: string,
   payload: unknown,
   headers: Readonly<Record<string, string>> = {},
 ): Promise<void> {
-  const response = await fetch(baseUrl + path, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: JSON.stringify(payload),
-  });
-  await response.text();
+  await sendPost(baseUrl, path, payload, headers);
 }
 
 async function runSimples(baseUrl: string): Promise<void> {
@@ -253,8 +271,17 @@ async function runCanary(baseUrl: string): Promise<void> {
   }
 }
 
+/** 读证据链文本；失败带上路径上下文，避免裸 readFileSync 异常。 */
+function readEvidenceText(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (err) {
+    throw new Error(`relay-sim evidence read failed: ${path}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+  }
+}
+
 function readRecords(path: string): EvidenceRecord[] {
-  return readFileSync(path, "utf8")
+  return readEvidenceText(path)
     .split("\n")
     .filter((line) => line.trim() !== "")
     .map((line) => JSON.parse(line) as EvidenceRecord);

@@ -26,7 +26,7 @@ beforeEach(async () => {
       const effort = body.reasoning_effort ?? "low";
       const isPaid = effort === "high";
       // 三情形：诚实=仅 paid 给正确答案；降级=都低（都错）；升级=都高（都对）
-      const correct = mode === "honest" ? isPaid : mode === "upgraded" ? true : false;
+      const correct = mode === "honest" ? isPaid : mode === "upgraded";
       const answer = correct ? "GOLDEN" : "WRONG";
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ choices: [{ message: { content: answer } }] }));
@@ -41,11 +41,16 @@ afterEach(async () => {
 
 /** 真实 HTTP 提交（CLI 同款：POST /v1/chat/completions，带 reasoning_effort）。 */
 const submit = async (effort: string, question: string): Promise<EffortSubmission> => {
-  const res = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ model: "m", reasoning_effort: effort, messages: [{ role: "user", content: question }] }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "m", reasoning_effort: effort, messages: [{ role: "user", content: question }] }),
+    });
+  } catch (err) {
+    throw new Error(`effort audit submit failed for ${effort}`, { cause: err });
+  }
   const body = (await res.json()) as { choices: { message: { content: string } }[] };
   return { text: body.choices[0]!.message.content };
 };

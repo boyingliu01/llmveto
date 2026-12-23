@@ -26,8 +26,17 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // docs/supply-chain.md 的核验记录，否则本检查失败。
 const ALLOWED_RUNTIME_DEPS = Object.freeze({ "smol-toml": "1.9.1" });
 
+/** 读文本文件；失败时带上文件用途与路径上下文。 */
+function readText(path, what) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (err) {
+    throw new Error(`读取 ${what} 失败（${path}）：${err instanceof Error ? err.message : String(err)}`, { cause: err });
+  }
+}
+
 function readJson(path) {
-  return JSON.parse(readFileSync(path, "utf8"));
+  return JSON.parse(readText(path, "JSON 文件"));
 }
 
 /** 去掉 JSONC 尾随逗号，使 bun.lock 可被 JSON.parse 读取。 */
@@ -67,6 +76,15 @@ function checkLockIntegrity(pkg, lock) {
   return problems;
 }
 
+/** dist/ 是否存在且非空；读取失败按缺失报告，而不是让脚本裸崩。 */
+function distHasEntries(dist) {
+  try {
+    return existsSync(dist) && readdirSync(dist).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** 检查 3：构建产物入口存在。 */
 function checkBuildOutput(pkg) {
   const problems = [];
@@ -77,7 +95,7 @@ function checkBuildOutput(pkg) {
   }
   if (!existsSync(join(ROOT, bin))) problems.push(`bin entry not built: ${bin} (run bun run build)`);
   const dist = join(ROOT, "dist");
-  if (!existsSync(dist) || readdirSync(dist).length === 0) problems.push("dist/ empty or missing");
+  if (!distHasEntries(dist)) problems.push("dist/ empty or missing");
   return problems;
 }
 
@@ -88,7 +106,7 @@ function main() {
     process.stdout.write("FAIL: bun.lock missing — dependencies are not locked\n");
     process.exit(1);
   }
-  const lock = JSON.parse(stripTrailingCommas(readFileSync(lockPath, "utf8")));
+  const lock = JSON.parse(stripTrailingCommas(readText(lockPath, "bun.lock")));
   const checks = [
     ["runtime dependency whitelist", checkRuntimeDeps(pkg)],
     ["dependency lockfile integrity", checkLockIntegrity(pkg, lock)],

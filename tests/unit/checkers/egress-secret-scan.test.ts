@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { egressSecretScan } from "../../../src/checkers/egress-secret-scan.ts";
+import { egressSecretScan, mayContainCredentialPrefix, SECRET_SCAN_RULES } from "../../../src/checkers/egress-secret-scan.ts";
 import type { ScanUnit } from "../../../src/shared/types.ts";
 
 // @test REQ-VETO-003
@@ -160,5 +160,33 @@ describe("egress-secret-scan (REQ-VETO-003)", () => {
   it("AC-VETO-003-01: 短 sk-（<20 尾字符）不命中（缩窄 FP）", () => {
     const r = egressSecretScan(req("prefix sk-short123 suffix"));
     expect(r.verdict).toBe("clean");
+  });
+});
+
+describe("快速前缀与规则集单源同步（#28）", () => {
+  // 最小匹配样例与规则 ID 一一对应；拆分拼接避免测试源码本身出现完整凭据字面量
+  const samples: Readonly<Record<string, string>> = {
+    "openai-sk": "s" + "k-" + "a".repeat(20),
+    "anthropic-sk-ant": "s" + "k-" + "ant-" + "a".repeat(20),
+    "github-ghp": "gh" + "p_" + "a".repeat(36),
+    "aws-akia": "AK" + "IA" + "A".repeat(16),
+    "pem-private-key": "-----BEGIN " + "RSA PRIVATE KEY-----",
+  };
+
+  it("每条规则都有最小匹配样例，且样例前缀被快速前置识别（新增规则漏配 prefix 会红）", () => {
+    for (const rule of SECRET_SCAN_RULES) {
+      const sample = samples[rule.id];
+      expect(sample, `为规则 ${rule.id} 添加最小匹配样例`).toBeDefined();
+      expect(rule.re.test(sample!)).toBe(true);
+      rule.re.lastIndex = 0;
+      expect(rule.prefix.length, `规则 ${rule.id} 缺少 prefix`).toBeGreaterThan(0);
+      expect(sample!.startsWith(rule.prefix), `规则 ${rule.id} 的 prefix 不是命中样例的前缀`).toBe(true);
+      expect(mayContainCredentialPrefix(sample!), `规则 ${rule.id} 的前缀未被快速前置识别（漏检）`).toBe(true);
+    }
+  });
+
+  it("规则与样例双向齐全（新增/删除规则而样例未同步会红）；无前缀文本不误判", () => {
+    expect(Object.keys(samples).sort()).toEqual(SECRET_SCAN_RULES.map((r) => r.id).sort());
+    expect(mayContainCredentialPrefix("hello world, no credential shapes here")).toBe(false);
   });
 });

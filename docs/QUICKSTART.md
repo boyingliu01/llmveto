@@ -236,11 +236,11 @@ llmveto start --verbose
 # 检查配置是否生效
 llmveto doctor
 
-# 检查网关是否运行
+# 检查网关是否运行（读取运行时状态并确认进程存活）
 llmveto status
 
-# 手动测试连通性
-curl http://127.0.0.1:8787/health
+# 验证连通性：网关没有 /health 路由（未匹配的路径会返回 404 或 llmveto:no-upstream-route）；
+# 从已接入的 AI 客户端发一条请求，再查看 evidence 是否出现新记录。
 ```
 
 ### 问题 3：请求被阻断

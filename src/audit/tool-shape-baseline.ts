@@ -44,11 +44,14 @@ export interface BaselineOptions {
   readonly minSamples?: number;
 }
 
+/** 短文本分桶上界（含），与下方分桶标签一致。 */
+const SHORT_TEXT_MAX_LENGTH = 32;
+
 /** 字符串长度分桶：只记录量级，不记录长度精确值，更不记录原文。 */
 function lengthBucket(n: number): string {
   if (n === 0) return "0";
   if (n <= 8) return "1-8";
-  if (n <= 32) return "9-32";
+  if (n <= SHORT_TEXT_MAX_LENGTH) return "9-32";
   if (n <= 128) return "33-128";
   if (n <= 512) return "129-512";
   return "512+";

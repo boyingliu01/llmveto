@@ -22,7 +22,7 @@ beforeEach(async () => {
     req.on("end", () => {
       const body = JSON.parse(raw) as { reasoning_effort?: string };
       const isPaid = (body.reasoning_effort ?? "low") === "high";
-      const correct = mode === "honest" ? isPaid : mode === "upgraded" ? true : false;
+      const correct = mode === "honest" ? isPaid : mode === "upgraded";
       res.writeHead(200, { "content-type": "application/json" });
       // 刻意不含 usage 字段——判定不依赖中转站上报
       res.end(JSON.stringify({ choices: [{ message: { content: correct ? "GOLDEN" : "WRONG" } }] }));
@@ -38,7 +38,11 @@ afterEach(async () => {
 
 function questionsFile(): string {
   const p = join(dir, "questions.json");
-  writeFileSync(p, JSON.stringify([{ question: "q1", answer: "GOLDEN" }]));
+  try {
+    writeFileSync(p, JSON.stringify([{ question: "q1", answer: "GOLDEN" }]));
+  } catch (err) {
+    throw new Error(`questions file write failed: ${p}`, { cause: err });
+  }
   return p;
 }
 

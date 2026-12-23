@@ -111,6 +111,15 @@ describe("openssl 缺失（AC8）", () => {
     const r = ensureCa(tempDir(), { opensslPath: "/nonexistent/openssl" });
     expect(r.status).toBe("openssl_missing");
   });
+
+  it("同一输入下 ensureCa 与 inspectCa 的优先级有意不同：生成先判依赖，探测先判 CA", () => {
+    const dir = tempDir();
+    const opts = { opensslPath: "/nonexistent/openssl" };
+    // ensureCa 要生成/复用 CA，openssl 缺失时无法完成，先报依赖缺失（带可行动作）
+    expect(ensureCa(dir, opts).status).toBe("openssl_missing");
+    // inspectCa/doctor 只读判定：CA 不存在先引导用户去生成，而不是先报依赖缺失
+    expect(inspectCa(dir, opts).status).toBe("absent");
+  });
 });
 
 describe("目录符号链接漏洞（2026-11-30 走查发现，已修）", () => {

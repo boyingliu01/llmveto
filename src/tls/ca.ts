@@ -48,17 +48,40 @@ export interface EnsureOptions {
   readonly opensslPath?: string;
 }
 
-/** 探测 openssl 是否可用。 */
 /** `openssl version` 的探活上限：本机二进制，5s 已远超正常耗时，超时即判不可用。 */
 const OPENSSL_PROBE_TIMEOUT_MS = 5_000;
+/** 探活尝试次数：超时/瞬态失败在高负载下会误报不可用，重试一次；确定性缺失（ENOENT 等）不重试。 */
+const OPENSSL_PROBE_ATTEMPTS = 2;
 
-function opensslAvailable(bin: string): boolean {
+interface OpensslProbe {
+  readonly ok: boolean;
+  /** 失败是否为确定性结论（二进制不存在/无执行权限/不可执行）；否则视为瞬态。 */
+  readonly definitive: boolean;
+}
+
+function probeOpensslOnce(bin: string): OpensslProbe {
   try {
     execFileSync(bin, ["version"], { stdio: "pipe", timeout: OPENSSL_PROBE_TIMEOUT_MS });
-    return true;
-  } catch {
-    return false;
+    return { ok: true, definitive: true };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    const definitive = code === "ENOENT" || code === "EACCES" || code === "ENOEXEC";
+    return { ok: false, definitive };
   }
+}
+
+function probeOpensslWithRetry(bin: string): boolean {
+  for (let attempt = 0; attempt < OPENSSL_PROBE_ATTEMPTS; attempt += 1) {
+    const probe = probeOpensslOnce(bin);
+    if (probe.ok) return true;
+    if (probe.definitive) return false;
+  }
+  return false;
+}
+
+/** 探测 openssl 是否可用（瞬态探活失败重试一次，见 probeOpensslWithRetry）。 */
+function opensslAvailable(bin: string): boolean {
+  return probeOpensslWithRetry(bin);
 }
 
 /** 计算证书的 SHA-256 指纹（openssl 输出形如 `SHA256 Fingerprint=AB:CD:...`）。 */
@@ -75,6 +98,11 @@ function fingerprintOf(certPath: string, bin: string): string {
  *
  * 私钥先生成到**同目录的临时文件**再 rename：跨分区 rename 不原子，
  * 而一个半写的私钥比没有私钥更糟。
+ *
+ * 判定优先级与 `inspectCa` 有意不同：`ensureCa` 先查 openssl（要生成/复用 CA，
+ * 依赖缺失时无法完成，先报 `openssl_missing` 给可行动作）；`inspectCa`/doctor
+ * 先查 CA 文件（只读判定，CA 不存在先报 `absent`/`ca_missing` 引导用户去生成，
+ * 而不是先报依赖缺失）。两者由 tests/unit/tls/ca.test.ts 与 state.test.ts 钉住。
  */
 export function ensureCa(dir: string, opts: EnsureOptions = {}): CaInfo {
   const bin = opts.opensslPath ?? "openssl";

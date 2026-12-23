@@ -9,8 +9,8 @@ import {
   executeIdentityProbe,
   IDENTITY_BASELINE_TTL_DAYS,
   overallVerdict,
-  type IdentityDimension,
 } from "../../../src/fingerprint/identity-probe.ts";
+import type { IdentityDimension } from "../../../src/fingerprint/identity-types.ts";
 import type { ProbeDimension } from "../../../src/fingerprint/probe.ts";
 
 const DAY = 24 * 60 * 60 * 1000;

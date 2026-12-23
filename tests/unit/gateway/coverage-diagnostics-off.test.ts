@@ -65,7 +65,7 @@ describe("coverage diagnostics three states", () => {
   it("off: no stderr, no record, no hash, no sink call", () => {
     const sink = vi.fn();
     const raw = rawWithHit();
-    const verdict = shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, false, { ...context, sink });
+    const verdict = shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, { coverageDiagnostics: false, diagnostic: { ...context, sink } });
     expect(verdict.reason).toBe("shape_partial_coverage");
     expect(sink).not.toHaveBeenCalled();
     expect(spies.builds).toBe(0);
@@ -75,7 +75,7 @@ describe("coverage diagnostics three states", () => {
 
   it("on without sink: stderr only, no record, no hash", () => {
     const raw = rawWithHit();
-    shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, true);
+    shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, { coverageDiagnostics: true });
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("[llmveto] shape_partial_coverage request/scan#0@");
     expect(spies.builds).toBe(0);
@@ -84,7 +84,7 @@ describe("coverage diagnostics three states", () => {
 
   it("on with undefined sink: stderr only, no record, no hash", () => {
     const raw = rawWithHit();
-    shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, true, { ...context, sink: undefined });
+    shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, { coverageDiagnostics: true, diagnostic: { ...context, sink: undefined } });
     expect(errors).toHaveLength(1);
     expect(spies.builds).toBe(0);
     expect(spies.hashes).toBe(0);
@@ -93,7 +93,7 @@ describe("coverage diagnostics three states", () => {
   it("on with sink: stderr plus exactly one redacted record", () => {
     const sink = vi.fn();
     const raw = rawWithHit();
-    shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, true, { ...context, sink });
+    shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, { coverageDiagnostics: true, diagnostic: { ...context, sink } });
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("hit=sk-ant-a…");
     expect(spies.builds).toBe(1);
@@ -118,7 +118,7 @@ describe("coverage diagnostics three states", () => {
     const sink = vi.fn();
     const second = ["ghp_", "b".repeat(36)].join("");
     const raw = JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }], metadata: { note: `${ruleHit()} ${second}` } });
-    shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, true, { ...context, sink });
+    shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, { coverageDiagnostics: true, diagnostic: { ...context, sink } });
     expect(sink).toHaveBeenCalledTimes(1);
     const record = JSON.parse(sink.mock.calls[0]?.[0] as string);
     expect(record.projection_status).toBe("no");
@@ -129,11 +129,11 @@ describe("coverage diagnostics three states", () => {
     const sink = vi.fn();
     const hit = ruleHit();
     const asciiRaw = JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }], metadata: { note: hit } });
-    shapeVerdict("request", JSON.parse(asciiRaw), "claude/anthropic", true, asciiRaw, true, { ...context, sink });
+    shapeVerdict("request", JSON.parse(asciiRaw), "claude/anthropic", true, asciiRaw, { coverageDiagnostics: true, diagnostic: { ...context, sink } });
     const asciiRecord = JSON.parse(sink.mock.calls[0]?.[0] as string);
     sink.mockClear();
     const wideRaw = JSON.stringify({ model: "m", messages: [{ role: "user", content: "😀hi" }], metadata: { note: `😀${hit}` } });
-    shapeVerdict("request", JSON.parse(wideRaw), "claude/anthropic", true, wideRaw, true, { ...context, sink });
+    shapeVerdict("request", JSON.parse(wideRaw), "claude/anthropic", true, wideRaw, { coverageDiagnostics: true, diagnostic: { ...context, sink } });
     const wideRecord = JSON.parse(sink.mock.calls[0]?.[0] as string);
     expect(wideRecord.offset).toBe(wideRaw.indexOf(hit));
     expect(wideRecord.offset).toBe(asciiRecord.offset + 4);

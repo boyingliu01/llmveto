@@ -24,21 +24,18 @@ import { coverageDiagnosticsEnabledFromEnv } from "../gateway/coverage-diagnosti
 import { createDiagnosticLog } from "../gateway/diagnostic-log.ts";
 import { validateRegistryFile } from "../shared/registry-file-schema.ts";
 import { FingerprintStore } from "../fingerprint/store.ts";
-import { executeIdentityProbe, type IdentityBaseline } from "../fingerprint/identity-probe.ts";
-import { buildProbeBody, PAYLOAD_GENERATION, type ProbeDimension } from "../fingerprint/probe.ts";
-import { sendProbe } from "../fingerprint/http.ts";
-import { doctorFingerprintCheck, trustReport } from "../fingerprint/trust.ts";
+import { doctorFingerprintCheck } from "../fingerprint/trust.ts";
 import { Patrol, patrolEnabledFromEnv } from "../fingerprint/patrol.ts";
 import { ProbeScheduler } from "../fingerprint/scheduler.ts";
 import { loadPolicyConfig, renewPolicyRisk } from "../policy/config.ts";
-import { type CoverageEntry, computeCoverage } from "../audit/coverage.ts";
-import { evaluateToolShapeBaseline, samplesFromToolCalls, type ToolCallRecord } from "../audit/tool-shape-baseline.ts";
-import { probeEffort, type EffortProbeConfig, type EffortQuestion, type EffortSubmission } from "../audit/effort-probe.ts";
-import { EFFORT_DEFAULT_ALPHA } from "../audit/effort-audit.ts";
-import { readEvidenceSamples } from "./evidence-samples.ts";
 import { loadWatchList } from "../audit/watch-list.ts";
 import { ensureCa } from "../tls/ca.ts";
 import { probeTlsState } from "../tls/state.ts";
+import { dispatchAudit } from "./audit-commands.ts";
+import { evidenceFile, globalWatchListPath, stateDir } from "./context.ts";
+import { dispatchFingerprint } from "./fingerprint-commands.ts";
+import type { CliCommand, CliCtx, CliResult } from "./types.ts";
+export type { CliCommand, CliCtx, CliResult } from "./types.ts";
 
 /**
  * @test REQ-VETO-008
@@ -46,25 +43,7 @@ import { probeTlsState } from "../tls/state.ts";
  *         AC-VETO-008-01 严禁注册 report / canary 等 stub。
  */
 
-export type CliCommand = "start" | "stop" | "status" | "doctor" | "verify" | "canary" | "fingerprint" | "policy" | "audit" | "tls" | "evidence";
-
-export interface CliResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-export interface CliCtx {
-  readonly stateDir?: string;
-  readonly args?: readonly string[];
-  readonly env?: Readonly<Record<string, string | undefined>>;
-}
-
-function stateDir(ctx: CliCtx): string {
-  return ctx.stateDir ?? process.env.LLMVETO_STATE_DIR ?? join(homedir(), ".llmveto");
-}
 function pidFile(ctx: CliCtx): string { return join(stateDir(ctx), "gateway.pid"); }
-function evidenceFile(ctx: CliCtx): string { return join(stateDir(ctx), "evidence.jsonl"); }
 function urlFile(ctx: CliCtx): string { return join(stateDir(ctx), "gateway.url"); }
 
 /** 读 pid 文件为整数；缺失 / 不可读 / 非法内容 → null。 */
@@ -706,199 +685,6 @@ function cmdTls(ctx: CliCtx, args: readonly string[]): CliResult {
   };
 }
 
-/**
- * `audit`：配置遗漏可见性。
- *
- * **这不是绕过检测**（delphi 需求评审三席一致否决了那个定位）。
- * 它只回答"你声明在用的 agent 中，哪些在窗口内没有网关流量"，
- * 典型用途是发现"忘了接入"或"升级后配置漂移"。
- * 需要可信遥测源的绕过检测见 issue #3。
- *
- * 退出码（设计 D-06）：0 正常；1 命令本身失败；2 检出 missing。
- */
-/**
- * `audit` 子命令分发（抽成独立函数，避免给 cmdAudit 增加 CCN 分支）。
- * `tool-shape` = #21 warn-only 跨请求结构基线观察；无子命令 = 既有配置遗漏可见性。
- */
-function dispatchAudit(ctx: CliCtx, args: readonly string[]): CliResult | Promise<CliResult> {
-  if (args[0] === "tool-shape") return cmdAuditToolShape(args);
-  if (args[0] === "effort") return cmdAuditEffort(ctx, args);
-  return cmdAudit(ctx);
-}
-
-/**
- * #21：`audit tool-shape <记录文件.json>` —— 从工具调用记录回放跨请求结构基线。
- * 输入是 `{route, tool, arguments}` 数组；指纹在模块内计算（明文不落样本）。
- * **只输出观察项**：不改 verdict / action_taken，退出码恒 0（warn 不阻断）——
- * 即使检出漂移也是 0，因为统计基线天然有误报，先积累证据再校准。
- */
-function cmdAuditToolShape(args: readonly string[]): CliResult {
-  const file = args[1];
-  if (file === undefined) {
-    return {
-      exitCode: 1,
-      stdout: "",
-      stderr: "usage: llmveto audit tool-shape <记录文件.json>\n（JSON 数组：[{route, tool, arguments}, ...]）\n",
-    };
-  }
-  let records: ToolCallRecord[];
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(resolve(file), "utf8"));
-    if (!Array.isArray(parsed)) throw new Error("顶层必须是数组");
-    records = parsed as ToolCallRecord[];
-  } catch (e) {
-    return { exitCode: 1, stdout: "", stderr: `读取工具调用记录失败：${(e as Error).message}\n` };
-  }
-  const observations = evaluateToolShapeBaseline(samplesFromToolCalls(records));
-  if (observations.length === 0) {
-    return { exitCode: 0, stdout: `结构基线观察：0 条漂移（${records.length} 条工具调用记录）\n`, stderr: "" };
-  }
-  const lines = [`结构基线观察：${observations.length} 条漂移（warn-only，不影响 verdict / action）`, ""];
-  for (const o of observations) {
-    lines.push(`  ${o.route} / ${o.tool}: 基线 ${o.baseline.slice(0, 12)}×${o.baselineCount} → 漂移 ${o.observed.slice(0, 12)}×${o.observedCount}`);
-  }
-  lines.push("", "统计基线有误报可能；请结合外部证据复核，不要据此自动阻断。");
-  return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
-}
-
-/**
- * #22：`llmveto audit effort <baseUrl> --model M --paid P --control C --questions F [--max-pairs N]`
- *
- * opt-in 主动探测：SWAP 成对交换性检验 + 序贯 e-process。默认不运行（用户显式调用才触发）。
- * **探测会暴露网关存在**——可能被自适应规避（AC-1.b）利用，见 KNOWN-ISSUES。
- * 退出码恒 0：这是观察/认证报告，不阻断流量。
- */
-interface EffortCliArgs {
-  readonly baseUrl: string;
-  readonly model: string;
-  readonly paidEffort: string;
-  readonly controlEffort: string;
-  readonly questionsFile: string;
-  readonly maxPairs: number;
-}
-
-/** 从位置参数 + flag 解析出审计配置；缺任一必填项返回 null（调用方给 usage）。 */
-function parseEffortArgs(args: readonly string[]): EffortCliArgs | null {
-  const flag = (name: string): string | undefined => {
-    const i = args.indexOf(name);
-    return i >= 0 ? args[i + 1] : undefined;
-  };
-  const baseUrl = args[1];
-  const model = flag("--model");
-  const paidEffort = flag("--paid");
-  const controlEffort = flag("--control");
-  const questionsFile = flag("--questions");
-  if (baseUrl === undefined || model === undefined || paidEffort === undefined || controlEffort === undefined || questionsFile === undefined) {
-    return null;
-  }
-  return { baseUrl, model, paidEffort, controlEffort, questionsFile, maxPairs: Number(flag("--max-pairs") ?? "20") };
-}
-
-/** 读取探测题文件；失败返回错误消息（调用方转成 exit 1）。 */
-function readEffortQuestions(file: string): { questions?: EffortQuestion[]; error?: string } {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(resolve(file), "utf8"));
-    if (!Array.isArray(parsed)) return { error: "顶层必须是数组" };
-    return { questions: parsed as EffortQuestion[] };
-  } catch (e) {
-    return { error: (e as Error).message };
-  }
-}
-
-/** 真实 HTTP 提交闭包：POST /v1/chat/completions，只看响应全文是否命中答案，不读 usage。 */
-function makeEffortSubmit(baseUrl: string, model: string, apiKey: string): (effort: string, question: string) => Promise<EffortSubmission> {
-  return async (effort, question) => {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
-      body: JSON.stringify({ model, reasoning_effort: effort, messages: [{ role: "user", content: question }] }),
-    });
-    return { text: await res.text() };
-  };
-}
-
-/** 审计结果的可读报告；退出码恒 0（观察，不阻断）。 */
-function formatEffortResult(result: Awaited<ReturnType<typeof probeEffort>>, maxPairs: number): CliResult {
-  const lines = [
-    `推理努力审计（SWAP）：${result.verdict}`,
-    `  effort 兑现认证：${result.certified ? "是" : "否"}`,
-    `  累积 e-value：${result.eValue.toFixed(2)}（阈值 ${(1 / EFFORT_DEFAULT_ALPHA).toFixed(0)}，误认证上界 ${(EFFORT_DEFAULT_ALPHA * 100).toFixed(0)}%）`,
-    `  探测对数：${result.pairsUsed} / ${maxPairs}`,
-    `  control 正确率：${(result.controlCorrectRate * 100).toFixed(0)}%`,
-    "",
-    "注意：主动探测会暴露网关存在，可能被自适应规避利用；请结合外部证据复核。",
-  ];
-  return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
-}
-
-async function cmdAuditEffort(ctx: CliCtx, args: readonly string[]): Promise<CliResult> {
-  const parsed = parseEffortArgs(args);
-  if (parsed === null) {
-    return { exitCode: 1, stdout: "", stderr: "usage: llmveto audit effort <baseUrl> --model M --paid P --control C --questions F.json [--max-pairs N]\n" };
-  }
-  const { questions, error } = readEffortQuestions(parsed.questionsFile);
-  if (questions === undefined) return { exitCode: 1, stdout: "", stderr: `读取探测题失败：${error ?? "(unknown)"}\n` };
-  const env = ctx.env ?? (process.env as Record<string, string | undefined>);
-  const submit = makeEffortSubmit(parsed.baseUrl, parsed.model, env.OPENAI_API_KEY ?? "");
-  const config: EffortProbeConfig = {
-    model: parsed.model,
-    paidEffort: parsed.paidEffort,
-    controlEffort: parsed.controlEffort,
-    maxPairs: parsed.maxPairs,
-  };
-  const result = await probeEffort(config, submit, questions);
-  return formatEffortResult(result, parsed.maxPairs);
-}
-
-function cmdAudit(ctx: CliCtx): CliResult {
-  const list = loadWatchList(globalWatchListPath());
-  if (list.status !== "ok") return auditNoDataResult(list);
-  return auditReportResult(ctx, list);
-}
-
-/** 清单不可用时的三种输出（absent/empty 是 exit 0，invalid 是 exit 1）。 */
-function auditNoDataResult(list: { readonly status: string; readonly error?: string }): CliResult {
-  const path = globalWatchListPath();
-  if (list.status === "absent") {
-    return {
-      exitCode: 0,
-      stdout: `未启用：${path} 不存在\n声明你在这台机器上使用的 agent 即可启用，例如：\n  {"schema_version":1,"agents":["claude-code","codex"]}\n`,
-      stderr: "",
-    };
-  }
-  if (list.status === "empty") return { exitCode: 0, stdout: `清单为空：${path} 的 agents 数组没有条目\n`, stderr: "" };
-  return { exitCode: 1, stdout: "", stderr: `清单无法解析：${list.error ?? "(unknown)"}\n` };
-}
-
-/** 有清单时：对比 evidence 并输出三态报告。 */
-function auditReportResult(ctx: CliCtx, list: { readonly agents: readonly string[]; readonly windowDays: number }): CliResult {
-  const r = computeCoverage(list.agents, readEvidenceSamples(evidenceFile(ctx)), { now: Date.now(), windowDays: list.windowDays });
-  const lines = [`watched: ${list.agents.length} agents, window: ${list.windowDays} days`, ""];
-  for (const e of r.entries) lines.push(formatCoverageLine(e));
-  lines.push("", `known clients in evidence: ${r.knownClients.length === 0 ? "(none)" : r.knownClients.join(", ")}`);
-  // missing 用 2 而不是 1：1 的通用语义是"工具出错"，两者不能混
-  return { exitCode: r.hasMissing ? 2 : 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
-}
-/** 单行的展示形态；`stale` 附"早于窗口"提示，`missing` 是最需要行动的那类。 */
-/** agent 名在覆盖表里的列宽（对齐用；超出则自然撑开，不截断）。 */
-const AGENT_COLUMN_WIDTH = 14;
-
-function formatCoverageLine(e: CoverageEntry): string {
-  const pad = e.agent.padEnd(AGENT_COLUMN_WIDTH);
-  if (e.state === "active") return `  active   ${pad}${e.count} requests, last ${e.lastSeen ?? "?"}`;
-  if (e.state === "stale") return `  stale    ${pad}0 requests in window, last ${e.lastSeen ?? "?"}  (older than window)`;
-  return `  missing  ${pad}0 requests — declared but never seen`;
-}
-
-/**
- * 监看清单路径。
- *
- * 支持 `LLMVETO_WATCHED_JSON` 覆盖：既方便用户把清单放进受版本管理的目录，
- * 也让测试能隔离到临时目录（否则 `cmdAudit` 的行为无法在测试里断言）。
- */
-function globalWatchListPath(): string {
-  return process.env.LLMVETO_WATCHED_JSON ?? join(homedir(), ".config", "llmveto", "watched.json");
-}
 
 /**
  * `policy` 子命令：续期已声明的风险接受。
@@ -1122,103 +908,14 @@ function cmdVerify(ctx: CliCtx, args: readonly string[]): CliResult {
 }
 
 /** canary 子命令分派：未知动词 → exit 2（AC-V2a-08）。 */
-/** fingerprint 分派：one-shot 身份验证走独立路径，不抬高 cmdFingerprint 的 CCN。 */
-function dispatchFingerprint(ctx: CliCtx, args: readonly string[]): CliResult | Promise<CliResult> {
-  return args.includes("--identity-probe") ? cmdFingerprintIdentityProbe(ctx, args) : cmdFingerprint(ctx, args);
-}
-
-/**
- * #23：`fingerprint --identity-probe <provider> <baseUrl> --model M`
- *
- * one-shot opt-in 模型身份验证。与周期 patrol 完全独立：只在这里发一次四维
- * probe，不读/不改 LLMVETO_FINGERPRINT_PATROL，也不启动后台调度。
- * 结构化结果写进 FingerprintStore（append-only，text 特征值哈希化不写明文）。
- * 结果对无法判定一律 inconclusive（不冒充 verified）。
- */
-async function cmdFingerprintIdentityProbe(ctx: CliCtx, args: readonly string[]): Promise<CliResult> {
-  const idx = args.indexOf("--identity-probe");
-  const provider = args[idx + 1];
-  const baseUrl = args[idx + 2];
-  const modelIdx = args.indexOf("--model");
-  const model = modelIdx >= 0 ? args[modelIdx + 1] : undefined;
-  if (provider === undefined || provider.startsWith("-") || baseUrl === undefined || baseUrl.startsWith("-") || model === undefined) {
-    return { exitCode: 2, stdout: "", stderr: "fingerprint --identity-probe <provider_id> <base_url> --model <model>\n" };
+/** 创建导出目标父目录；失败返回错误而不是让 mkdir 原始异常穿透 CLI 层。 */
+function ensureExportParent(out: string): { readonly error?: string } {
+  try {
+    mkdirSync(dirname(out), { recursive: true });
+    return {};
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
   }
-  const store = new FingerprintStore(join(stateDir(ctx), "fingerprint.jsonl"));
-  const features = store.forProvider(provider).filter((e) => e.kind === "probe_feature");
-  const baseline: IdentityBaseline = {
-    valueFor: (dim: ProbeDimension) => {
-      for (let i = features.length - 1; i >= 0; i -= 1) {
-        const f = features[i]!;
-        if (f.kind === "probe_feature" && f.dimension === dim) return f.value;
-      }
-      return null;
-    },
-    lastTs: features.length > 0 ? Date.parse(features[features.length - 1]!.ts) : undefined,
-  };
-  const submit = async (dim: ProbeDimension) => {
-    const res = await sendProbe(baseUrl, buildProbeBody(dim, model));
-    return res.ok ? res.body : undefined;
-  };
-  const onEvent = (e: { dim: ProbeDimension; value: number | boolean | string; verdict: "clean" | "finding" | "baseline_pending"; deviation: number }): void => {
-    store.append({
-      kind: "probe_feature",
-      provider_id: provider,
-      dimension: e.dim,
-      generation: PAYLOAD_GENERATION,
-      value: e.value,
-      verdict: e.verdict,
-      deviation: e.deviation,
-      ts: new Date().toISOString(),
-    });
-  };
-  const result = await executeIdentityProbe({
-    providerId: provider,
-    model,
-    submit,
-    baseline,
-    now: Date.now(),
-    onEvent,
-  });
-  return {
-    exitCode: 0,
-    stdout: `${JSON.stringify(result, null, 2)}\n`,
-    stderr: "",
-  };
-}
-
-/**
- * `fingerprint` 子命令：展示 provider 信任分。
- *
- * **只读展示**（设计 D-01/需求 C6）：不改任何配置、不触发任何探针、
- * 不影响 doctor 的判定。要触发探针是 `fingerprint --probe <provider>`，
- * 而它走与周期探针**完全相同**的配额检查（AC-08c）。
- */
-function cmdFingerprint(ctx: CliCtx, args: readonly string[]): CliResult {
-  const store = new FingerprintStore(join(stateDir(ctx), "fingerprint.jsonl"));
-  if (args.includes("--probe")) {
-    // 手动探针需要显式的 provider 参数：不给就报用法，不猜
-    const idx = args.indexOf("--probe");
-    const provider = args[idx + 1];
-    if (provider === undefined || provider.startsWith("-")) {
-      return { exitCode: 2, stdout: "", stderr: "fingerprint --probe <provider_id>\n" };
-    }
-    return {
-      exitCode: 0,
-      stdout: `probe requested for ${provider} (quota and backoff apply; see fingerprint-capability.md)\n`,
-      stderr: "",
-    };
-  }
-
-  const report = trustReport(store);
-  if (report.length === 0) {
-    return { exitCode: 0, stdout: "no fingerprint data yet (run `llmveto fingerprint --probe <provider>`)\n", stderr: "" };
-  }
-  const lines = report.map(
-    (r) =>
-      `${r.provider_id}: trust=${r.score}${r.provisional ? " (provisional)" : ""} samples=${r.samples} findings=${r.findings} failures=${r.failures}`,
-  );
-  return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
 }
 
 /**
@@ -1237,7 +934,11 @@ function exportEvidence(ctx: CliCtx, args: readonly string[]): CliResult {
   if (!existsSync(src)) {
     return { exitCode: 1, stdout: "", stderr: `evidence file not found: ${src}\n` };
   }
-  mkdirSync(dirname(out), { recursive: true });
+  const prepared = ensureExportParent(out);
+  if (prepared.error !== undefined) {
+    return { exitCode: 1, stdout: "", stderr: `准备导出目录失败：${prepared.error}
+` };
+  }
   copyFileSync(src, out);
   return {
     exitCode: 0,

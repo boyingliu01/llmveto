@@ -22,21 +22,48 @@ import { scanTexts } from "../shared/types.ts";
 interface Rule {
   readonly id: string;
   readonly re: RegExp;
+  /**
+   * 快速前置所需的最短字面前缀；与 `re` 同源于本条规则，由单源派生前置集合。
+   * 新增规则缺 `prefix` 时类型检查与同步用例（tests/unit/checkers/egress-secret-scan.test.ts）都会拦截。
+   */
+  readonly prefix: string;
 }
 
 /**
  * v1 冻结规则集（top-5 高置信凭据模式）。
  * 每条 regex 都必须带 `g` 标志以支持多处命中；实现内会 `.lastIndex = 0` 保证纯函数性。
+ * `prefix` 必须是命中串的公共字面前缀：网关侧常量级快速前置正则由这些前缀派生。
  */
-const RULES: readonly Rule[] = [
-  { id: "openai-sk",           re: /sk-[A-Za-z0-9]{20,}/g },
-  { id: "anthropic-sk-ant",    re: /sk-ant-[A-Za-z0-9_-]{20,}/g },
-  { id: "github-ghp",          re: /ghp_[A-Za-z0-9]{36}/g },
-  { id: "aws-akia",            re: /AKIA[0-9A-Z]{16}/g },
+export const SECRET_SCAN_RULES: readonly Rule[] = [
+  { id: "openai-sk",           prefix: "sk-",          re: /sk-[A-Za-z0-9]{20,}/g },
+  { id: "anthropic-sk-ant",    prefix: "sk-ant-",      re: /sk-ant-[A-Za-z0-9_-]{20,}/g },
+  { id: "github-ghp",          prefix: "ghp_",         re: /ghp_[A-Za-z0-9]{36}/g },
+  { id: "aws-akia",            prefix: "AKIA",         re: /AKIA[0-9A-Z]{16}/g },
   // PEM 私钥：头部 + **主体** 双条件（见 hasPemBody 的立节理由）。
   // 只认头部会把「讨论 PEM 格式的任何文本」判成凭据出境——本仓库自己的夹具就是反例。
-  { id: "pem-private-key",     re: /-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/g },
+  { id: "pem-private-key",     prefix: "-----BEGIN",   re: /-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/g },
 ];
+
+/** 转义正则元字符，用于把规则前缀安全拼进快速前置正则。 */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** 全部规则前缀拼成的快速匹配正则（无 `g` 标志，`.test` 不持游标）。 */
+const ANY_RULE_PREFIX = new RegExp(
+  SECRET_SCAN_RULES.map((rule) => escapeRegExp(rule.prefix)).join("|"),
+);
+
+/**
+ * 常数级前置：文本里不含任何规则前缀时，扫描器必然无命中。
+ *
+ * 前缀由 `SECRET_SCAN_RULES` 单源派生，网关不再手工维护第二份镜像表。
+ * 失败模式是**漏检**（文本被跳过 → 凭据未扫到），不是"慢"：因此同步用例遍历
+ * 全部规则验证"每条规则的最小命中样例都能让本函数返回 true"。
+ */
+export function mayContainCredentialPrefix(text: string): boolean {
+  return ANY_RULE_PREFIX.test(text);
+}
 
 /**
  * 厂商官方文档里的**示例值**白名单（精确匹配，不做模式推断）。
@@ -183,8 +210,13 @@ function payloadOf(matchedText: string): string {
   return sep === -1 ? matchedText : matchedText.slice(sep + 1);
 }
 
-/** 各规则的前缀（与 RULES 的正则前缀保持一致）。 */
-const KNOWN_PREFIXES: readonly string[] = Object.freeze(["AKIA", "sk-ant-", "ghp_", "sk-"]);
+/**
+ * 各规则的前缀（与 `SECRET_SCAN_RULES` 同源，长前缀优先以免 `sk-` 先截断 `sk-ant-`）。
+ * 用于 placeholder 判定剥前缀；不再手工维护第二份。
+ */
+const KNOWN_PREFIXES: readonly string[] = Object.freeze(
+  SECRET_SCAN_RULES.map((rule) => rule.prefix).sort((a, b) => b.length - a.length),
+);
 
 /** 连续同字符的最短长度：低于此不视为占位。 */
 const PLACEHOLDER_MIN_RUN = 16;
@@ -234,7 +266,7 @@ export const egressSecretScan: NonStreamChecker = (unit: ScanUnit): CheckerResul
   // 多投影：原始文本 + 转义还原文本（编码层对抗）。凭据可被 `sk-\u0061…` 这类
   // 转义写法拆散以规避朴素匹配，故两份都扫；同一 rule 只报一条（取先命中的投影）。
   const texts = scanTexts(unit);
-  const findings = RULES
+  const findings = SECRET_SCAN_RULES
     .map((rule) => findingFor(rule, scanProjections(rule, texts)))
     .filter((f): f is Finding => f !== null);
 

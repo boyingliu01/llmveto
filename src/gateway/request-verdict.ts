@@ -9,7 +9,7 @@
 import type { EvidenceFinding } from "../evidence/schema.ts";
 import { decide } from "../policy/engine.ts";
 import type { PolicyInput } from "../policy/engine.ts";
-import { instructionSpansOf } from "./scan-unit.ts";
+import { instructionSpansOf } from "./instruction-spans.ts";
 
 /** 请求侧判定的产出：声明面、命中列表、降级标记，以及（可选）立即返回的阻断结果。 */
 export interface RequestVerdict<T> {

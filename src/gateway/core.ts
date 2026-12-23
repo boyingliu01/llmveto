@@ -5,14 +5,13 @@ import { handleStreaming } from "./stream-delivery.ts";
 import { HTTP_STATUS } from "../shared/http-status.ts";
 import { budgetFor, g3BudgetForBodyBytes, runStreamWithBudget, runWithBudget, streamBudgetFor } from "./budget.ts";
 import { initialWindow, isWindowStore, recombineWindow, type WindowStore } from "./window-store.ts";
-import {
-  buildRequestScanUnit, buildResponseScanUnit, declaredToolsMeta, instructionSpansOf,
-} from "./scan-unit.ts";
+import { buildRequestScanUnit, buildResponseScanUnit, declaredToolsMeta } from "./scan-unit.ts";
+import { instructionSpansOf } from "./instruction-spans.ts";
 import { judgeRequest } from "./request-verdict.ts";
 import { tryParseJson } from "./sse-tee.ts";
 import type { WireFormat } from "./protocols/types.ts";
 import { protocolFor } from "./protocols/table.ts";
-import { shapeVerdict } from "./protocols/outcome.ts";
+import { judgeShape, shapeVerdict } from "./protocols/outcome.ts";
 import { type PolicyDecision, decideRequestAndResponse, pickTopReasonFromErrorFindings, type BehaviorScenario } from "../policy/engine.ts";
 import type { PolicyInput } from "../policy/engine.ts";
 import { resolveActionTaken } from "../policy/mapping.ts";
@@ -587,13 +586,6 @@ function gatewayReasonsOf(canaryReason: string | undefined, shapeReason: string 
   return out.length === 0 ? undefined : out;
 }
 
-/** 非受管路由的形状判定占位（不识别、不记 reason、不阻断）。 */
-const NOTHING_SHAPE = Object.freeze({ format: null, reason: null, block: false }) as {
-  readonly format: null;
-  readonly reason: null;
-  readonly block: false;
-};
-
 /** 阻断的 action 序列（block 恒胜；degraded 仅作附加事实）。 */
 function blockActions(degraded: boolean): readonly ("blocked_before_forward" | "degraded_observational")[] {
   return degraded ? ["blocked_before_forward", "degraded_observational"] : ["blocked_before_forward"];
@@ -845,39 +837,6 @@ async function postToUpstream(url: string, forwardedBody: string, authorization:
  * 端到端 handler：接收 req（HTTP），向 upstream 转发 + 扫描 + 落 evidence。
  * 该函数是 gateway 层的"骨架"，测试通过 mock-upstream 集成。
  */
-/**
- * 请求侧形状判定及其处置（REQ-V2bA-14/15）。
- *
- * 两个出口必须分开表达，因为它们的分权不同：**受管**路由上覆盖降级直接阻断；
- * **非受管**路由上只记录 reason（不阻断，但要可查）。把两者塞进同一个 `if`
- * 里，正是"非受管路径静默放行"那次缺陷的形态。
- *
- * 形状判定只在受管路由上做（用户决定，取舍见 KNOWN-ISSUES）：非受管路由上它的
- * 唯一产物是记录用的 reason，成本却随 body 线性增长（CI 实测 512KB 档 p50
- * 1.8ms → 4.5ms，超相对门）。
- */
-function judgeShape(
-  req: {
-    readonly body: string;
-    readonly routePrefix?: string | null;
-    readonly managedRoute?: boolean;
-    readonly coverageDiagnostics?: boolean;
-    readonly coverageDiagnostic?: import("./coverage-diagnostics.ts").CoverageDiagnosticContext | undefined;
-  },
-  reqParsed: Record<string, unknown> | null,
-): {
-  readonly shape: ReturnType<typeof shapeVerdict>;
-  readonly blockReason?: string;
-  readonly degradedReason?: string;
-} {
-  if (req.managedRoute !== true) return { shape: NOTHING_SHAPE };
-  const shape = shapeVerdict("request", reqParsed, req.routePrefix ?? null, true, req.body, req.coverageDiagnostics === true, req.coverageDiagnostic);
-  if (shape.reason === null) return { shape };
-  if (shape.block) return { shape, blockReason: shape.reason };
-  // 非受管路径的覆盖降级：不阻断，但必须可查——挂到 outcome.reason 上落链。
-  return { shape, degradedReason: shape.reason };
-}
-
 /**
  * 形状阻断 outcome：仅覆盖缺口阻断（`shape_partial_coverage`，唯一会写诊断记录的阻断）在诊断开启时
  * 携带已算出的 request_body_sha256，供 evidence 写入复用；其余形状阻断不为此多算一次 hash。

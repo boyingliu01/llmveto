@@ -1,6 +1,6 @@
 // @no-test-required: 测试在 tests/integration/protocol-outcome.test.ts（本项目测试布局为 tests/ 目录；Gate 5a 仅识别同目录/根 tests/ 六种路径）
 import { coverageReason, presentPaths } from "./coverage.ts";
-import { egressSecretScan } from "../../checkers/egress-secret-scan.ts";
+import { egressSecretScan, mayContainCredentialPrefix } from "../../checkers/egress-secret-scan.ts";
 import { isAuthHeader } from "../scan-unit.ts";
 import { protocolFor, recognize } from "./registry.ts";
 import type { CoverageReason, Direction, RecognizedFormat, WireFormat, WireProtocol } from "./types.ts";
@@ -41,6 +41,8 @@ const NOTHING: ShapeVerdict = Object.freeze({ format: null, reason: null, block:
  * @param parsed 已解析 JSON；不可解析传 null（不可解析的 body 由调用方按既有 malformed 路径处理）
  * @param routePrefix 路由前缀（受管前缀即权威）
  * @param consoleManaged 该路由是否受管（受管才 fail-closed；非受管只记录）
+ * @param rawBodyText 原始请求体文本（缺省用 body 的 JSON 序列化）
+ * @param diagnostics 覆盖诊断开关与上下文（合并成一个可选参数，避免参数表继续膨胀）
  */
 export function shapeVerdict(
   direction: Direction,
@@ -48,14 +50,24 @@ export function shapeVerdict(
   routePrefix: string | null | undefined,
   consoleManaged: boolean,
   rawBodyText?: string,
-  coverageDiagnostics = false,
-  diagnostic?: CoverageDiagnosticContext,
+  diagnostics?: {
+    readonly coverageDiagnostics?: boolean;
+    readonly diagnostic?: CoverageDiagnosticContext | undefined;
+  },
 ): ShapeVerdict {
   const body = asBody(parsed);
   if (body === null) return NOTHING;
   const recognized = recognize(direction, body, routePrefix);
   if (isUnrecognizable(direction, body, recognized)) return unrecognized(recognized, consoleManaged);
-  return judgedShape(recognized, direction, body, consoleManaged, rawBodyText ?? JSON.stringify(body), coverageDiagnostics, diagnostic);
+  return judgedShape(
+    recognized,
+    direction,
+    body,
+    consoleManaged,
+    rawBodyText ?? JSON.stringify(body),
+    diagnostics?.coverageDiagnostics === true,
+    diagnostics?.diagnostic,
+  );
 }
 
 /**
@@ -127,15 +139,16 @@ function coverageShape(direction: Direction, body: Record<string, unknown>, prot
  * 判据就是扫描器自己的规则集，与真正拦截时用的是同一套，不需要猜"哪些字符串像载荷"。
  */
 /**
- * 快速前置：文本里**没有任何**凭据形状的前缀时，三趟正则扫描必然全部为空。
+ * 快速前置：文本里**没有任何**凭据形状的前缀时，正则扫描必然全部为空。
  *
  * 这不是判据，是判据之前的短路——第 6 轮实测：三趟全量扫描让 G2 512KB 档的
  * p50 从 1.8ms 涨到 4.1ms（超出门的 1.2× 与 2ms 双重阈值）。正则首字符扫描是
  * 常数级的，能挡掉绝大多数正常流量。
  *
- * 前缀集合与扫描器的规则集同源；漏掉一种的后果只是回落到全量扫描（慢但不漏）。
+ * 前缀集合由扫描器的 `SECRET_SCAN_RULES` 单源派生（`mayContainCredentialPrefix`），
+ * 不再在网关侧手工镜像。镜像漏掉一种前缀的失败模式是**漏检**（candidate 被跳过，
+ * 凭据未扫到），不是"回落到全量扫描（慢但不漏）"。
  */
-const CREDENTIAL_PREFIX = /sk-|sk_|ghp_|gho_|ghs_|ghu_|github_pat_|AKIA|ASIA|xox[abps]-|sk-ant-|-----BEGIN|AIza|glpat-|npm_|pypi-|SG\./;
 
 function unseenSecret(
   body: Record<string, unknown>,
@@ -229,10 +242,10 @@ interface UnseenFinding {
  * 原文没有 `sk-`，解码后才有），所以有转义时才不得不构造解码形态。
  */
 function mayContainSecret(body: Record<string, unknown>, rawText: string): boolean {
-  if (CREDENTIAL_PREFIX.test(rawText)) return true;
+  if (mayContainCredentialPrefix(rawText)) return true;
   const mayHideInEscapes = rawText.includes("\\u") || rawText.includes("%");
   if (!mayHideInEscapes) return false;
-  return CREDENTIAL_PREFIX.test(decodeVariants(body));
+  return mayContainCredentialPrefix(decodeVariants(body));
 }
 
 /**
@@ -494,4 +507,40 @@ function presentFor(direction: Direction, body: Record<string, unknown>, proto: 
 /** 某方向下协议投影器的产物。 */
 function projectionFor(direction: Direction, body: Record<string, unknown>, proto: WireProtocol) {
   return direction === "request" ? proto.projectRequest(body) : proto.projectResponse(body, null);
+}
+
+/**
+ * 请求侧形状判定及其处置（REQ-V2bA-14/15）。
+ *
+ * 两个出口必须分开表达，因为它们的分权不同：**受管**路由上覆盖降级直接阻断；
+ * **非受管**路由上只记录 reason（不阻断，但要可查）。把两者塞进同一个 `if`
+ * 里，正是"非受管路径静默放行"那次缺陷的形态。
+ *
+ * 形状判定只在受管路由上做（用户决定，取舍见 KNOWN-ISSUES）：非受管路由上它的
+ * 唯一产物是记录用的 reason，成本却随 body 线性增长（CI 实测 512KB 档 p50
+ * 1.8ms → 4.5ms，超相对门）。
+ */
+export function judgeShape(
+  req: {
+    readonly body: string;
+    readonly routePrefix?: string | null;
+    readonly managedRoute?: boolean;
+    readonly coverageDiagnostics?: boolean;
+    readonly coverageDiagnostic?: CoverageDiagnosticContext | undefined;
+  },
+  reqParsed: Record<string, unknown> | null,
+): {
+  readonly shape: ShapeVerdict;
+  readonly blockReason?: string;
+  readonly degradedReason?: string;
+} {
+  if (req.managedRoute !== true) return { shape: NOTHING };
+  const shape = shapeVerdict("request", reqParsed, req.routePrefix ?? null, true, req.body, {
+    coverageDiagnostics: req.coverageDiagnostics === true,
+    diagnostic: req.coverageDiagnostic,
+  });
+  if (shape.reason === null) return { shape };
+  if (shape.block) return { shape, blockReason: shape.reason };
+  // 非受管路径的覆盖降级：不阻断，但必须可查——挂到 outcome.reason 上落链。
+  return { shape, degradedReason: shape.reason };
 }

@@ -446,8 +446,12 @@ describe("README 有可跟随的「如何自己验证」一节（issue #12）", 
     });
   }
 
-  it("两份 README 都自我披露：仓库里没有来自真实中转站的数字", () => {
-    expect(README_EN).toMatch(/not a single number in this repo comes from a real relay/i);
-    expect(README_ZH).toMatch(/没有任何一个数字来自真实中转站/);
+  it("两份 README 都区分自证与真实流量证据，并给出可复现的离线回放入口（#12/#30）", () => {
+    for (const doc of [README_EN, README_ZH]) {
+      expect(doc).toMatch(/self-verification|自证/i);
+      expect(doc).toContain("audit tool-shape --from-dsh");
+      expect(doc).toContain("issue #27");
+      expect(doc).not.toMatch(/nobody has done that yet|没有任何人跑过/);
+    }
   });
 });

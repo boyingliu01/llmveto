@@ -1,7 +1,8 @@
 // @no-test-required: 测试在 tests/e2e/tool-shape-audit.test.ts（audit 各子命令经 tests/e2e/effort-audit-cli.test.ts、tests/unit/cli/cli.test.ts 端到端覆盖）
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { computeCoverage, type CoverageEntry } from "../audit/coverage.ts";
+import { exportDshToolShapes } from "../audit/dsh-session-export.ts";
 import { probeEffort, type EffortProbeConfig, type EffortQuestion, type EffortSubmission } from "../audit/effort-probe.ts";
 import { EFFORT_DEFAULT_ALPHA } from "../audit/effort-audit.ts";
 import { evaluateToolShapeBaseline, samplesFromToolCalls, type ToolCallRecord } from "../audit/tool-shape-baseline.ts";
@@ -25,44 +26,91 @@ import type { CliCtx, CliResult } from "./types.ts";
  * `tool-shape` = #21 warn-only 跨请求结构基线观察；无子命令 = 既有配置遗漏可见性。
  */
 export function dispatchAudit(ctx: CliCtx, args: readonly string[]): CliResult | Promise<CliResult> {
-  if (args[0] === "tool-shape") return cmdAuditToolShape(args);
+  if (args[0] === "tool-shape") return cmdAuditToolShape(ctx, args);
   if (args[0] === "effort") return cmdAuditEffort(ctx, args);
   return cmdAudit(ctx);
 }
 
-/**
- * #21：`audit tool-shape <记录文件.json>` —— 从工具调用记录回放跨请求结构基线。
- * 输入是 `{route, tool, arguments}` 数组；指纹在模块内计算（明文不落样本）。
- * **只输出观察项**：不改 verdict / action_taken，退出码恒 0（warn 不阻断）——
- * 即使检出漂移也是 0，因为统计基线天然有误报，先积累证据再校准。
- */
-function cmdAuditToolShape(args: readonly string[]): CliResult {
-  const file = args[1];
-  if (file === undefined) {
-    return {
-      exitCode: 1,
-      stdout: "",
-      stderr: "usage: llmveto audit tool-shape <记录文件.json>\n（JSON 数组：[{route, tool, arguments}, ...]）\n",
-    };
+const TOOL_SHAPE_USAGE =
+  "usage: llmveto audit tool-shape <记录文件.json> | --from-dsh [--sessions-dir DIR | --dsh-home DIR] [--out FILE]\n" +
+  "（JSON 数组：[{route, tool, arguments | fingerprint}, ...]；--from-dsh 离线读本机 DSH 会话，只导出脱敏指纹）\n";
+
+/** 校验记录数组：每条需 route/tool 字符串，且 arguments 或 fingerprint 至少有一个字符串。 */
+function parseToolShapeRecords(parsed: unknown): ToolCallRecord[] {
+  if (!Array.isArray(parsed)) throw new Error("顶层必须是数组");
+  for (const r of parsed) {
+    if (typeof r !== "object" || r === null) throw new Error("每条记录必须是对象");
+    const rec = r as Record<string, unknown>;
+    if (typeof rec.route !== "string" || typeof rec.tool !== "string") throw new Error("route / tool 必须是字符串");
+    if (typeof rec.arguments !== "string" && typeof rec.fingerprint !== "string") {
+      throw new Error("arguments / fingerprint 至少须有一个字符串");
+    }
   }
-  let records: ToolCallRecord[];
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(resolve(file), "utf8"));
-    if (!Array.isArray(parsed)) throw new Error("顶层必须是数组");
-    records = parsed as ToolCallRecord[];
-  } catch (e) {
-    return { exitCode: 1, stdout: "", stderr: `读取工具调用记录失败：${(e as Error).message}\n` };
-  }
+  return parsed as ToolCallRecord[];
+}
+
+/** 从文件读记录；失败抛错给 cmdAuditToolShape 转成 exit 1。 */
+function readToolShapeFile(file: string): ToolCallRecord[] {
+  return parseToolShapeRecords(JSON.parse(readFileSync(resolve(file), "utf8")) as unknown);
+}
+
+/** 组装 warn-only 观察报告（退出码恒 0）；header 用于标注真实语料来源。 */
+function formatToolShapeResult(records: readonly ToolCallRecord[], header?: string): CliResult {
   const observations = evaluateToolShapeBaseline(samplesFromToolCalls(records));
+  const lines = header === undefined ? [] : [header];
   if (observations.length === 0) {
-    return { exitCode: 0, stdout: `结构基线观察：0 条漂移（${records.length} 条工具调用记录）\n`, stderr: "" };
+    lines.push(`结构基线观察：0 条漂移（${records.length} 条工具调用记录）`);
+    return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
   }
-  const lines = [`结构基线观察：${observations.length} 条漂移（warn-only，不影响 verdict / action）`, ""];
+  lines.push(`结构基线观察：${observations.length} 条漂移（warn-only，不影响 verdict / action）`, "");
   for (const o of observations) {
     lines.push(`  ${o.route} / ${o.tool}: 基线 ${o.baseline.slice(0, 12)}×${o.baselineCount} → 漂移 ${o.observed.slice(0, 12)}×${o.observedCount}`);
   }
   lines.push("", "统计基线有误报可能；请结合外部证据复核，不要据此自动阻断。");
   return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr: "" };
+}
+
+/** 按 flag 取参数值；未知 flag 报错由调用方处理。 */
+function shapeFlag(args: readonly string[], name: string): string | undefined {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+
+/** 导出脱敏结构记录（即使输入含明文 arguments，落盘也只保留 fingerprint）。 */
+function writeSanitizedRecords(records: readonly ToolCallRecord[], outFile: string): void {
+  const sanitized = samplesFromToolCalls(records).map((s) => ({ route: s.route, tool: s.tool, fingerprint: s.fingerprint }));
+  writeFileSync(resolve(outFile), `${JSON.stringify(sanitized)}\n`, "utf8");
+}
+
+/**
+ * #21 / #30：`audit tool-shape` —— 从工具调用记录或本机 DSH 会话离线回放跨请求结构基线。
+ * 输入是 `{route, tool, arguments}` 或 `{route, tool, fingerprint}` 数组；
+ * `--from-dsh` 从 `$DSH_HOME/sessions` 只读导出脱敏指纹，不触碰流量路径。
+ * **只输出观察项**：不改 verdict / action_taken，退出码恒 0（warn 不阻断）——
+ * 即使检出漂移也是 0，因为统计基线天然有误报，先积累证据再校准。
+ */
+function cmdAuditToolShape(ctx: CliCtx, args: readonly string[]): CliResult {
+  const fromDsh = args.includes("--from-dsh");
+  const out = shapeFlag(args, "--out");
+  const sessionsDir = shapeFlag(args, "--sessions-dir");
+  const dshHome = shapeFlag(args, "--dsh-home") ?? ctx.env?.DSH_HOME;
+  let records: readonly ToolCallRecord[];
+  let header: string | undefined;
+  try {
+    if (fromDsh) {
+      const exported = exportDshToolShapes({ sessionsDir, dshHome });
+      records = exported.records;
+      header = `DSH 会话离线导出：${exported.files.length} 个会话文件，${records.length} 条工具调用（脱敏结构指纹，无明文）`;
+    } else {
+      const file = args[1];
+      if (file === undefined || file.startsWith("--")) return { exitCode: 1, stdout: "", stderr: TOOL_SHAPE_USAGE };
+      records = readToolShapeFile(file);
+    }
+    if (out !== undefined) writeSanitizedRecords(records, out);
+  } catch (e) {
+    return { exitCode: 1, stdout: "", stderr: `读取工具调用记录失败：${(e as Error).message}\n` };
+  }
+  return formatToolShapeResult(records, header);
 }
 
 /**

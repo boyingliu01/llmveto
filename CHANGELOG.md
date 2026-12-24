@@ -11,16 +11,33 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
-  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, `0.19.3`, and `0.19.4`;
-  `0.20.1` (the current `VERSION`) is awaiting its tag. (`0.19.8` and `0.20.0` have since been
-  tagged and published.) They were written in the CHANGELOG but the tag / publish step did not
-  happen.
+  `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, `0.19.3`, `0.19.4`,
+  and `0.20.1`; `0.20.2` (the current `VERSION`) is awaiting its tag. (`0.19.8` and `0.20.0`
+  have since been tagged and published.) They were written in the CHANGELOG but the tag / publish
+  step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
   published tarballs.
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.20.2] - 2026-12-24
+
+### Added
+
+- **#30 (Option A) offline DSH-session exporter for `audit tool-shape`.** `llmveto audit tool-shape --from-dsh [--sessions-dir DIR | --dsh-home DIR] [--out FILE]` reads
+  `$DSH_HOME/sessions/**/session.v4.jsonl.zstd` (concatenated multi-frame zstd), associates each
+  `tool/call` with the route from the preceding `request/header`, and emits sanitized
+  `{route, tool, fingerprint}` records — no plaintext arguments, commands or paths leave the
+  exporter. `audit tool-shape` accepts both plaintext `arguments` and pre-folded `fingerprint`
+  records; `--out` always writes fingerprint-only records. Still warn-only, outside the
+  checker/policy path, exit code 0 even on drift.
+- **Real-corpus replay completed.** On 321 local DSH session files (174,388 tool calls, 402
+  route/tool groups), the replay produced 873 drift observations (exit 0), including 12,945
+  calls on `whalecloud/best-free` (13 `bash` + 15 `edit` drift observations). The dominant
+  drift groups (`ask_user_question` 145, `todo_write` 25) are benign optional-field variants,
+  which confirms the warn-only/no-auto-block decision; no evidence of adaptive evasion was found.
 
 ## [0.20.1] - 2026-12-23
 

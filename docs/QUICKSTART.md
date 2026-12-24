@@ -271,6 +271,19 @@ EOF
 llmveto audit          # 声明了但没流量的会标 missing
 ```
 
+### 跨请求结构基线（只读离线回放，永不阻断）
+
+从本机 DSH 会话（`~/.dsh/sessions`）导出脱敏的工具调用结构指纹，回放"稳定基线后结构突变"：
+
+```bash
+llmveto audit tool-shape --from-dsh --out /tmp/dsh-tool-shapes.json
+# 或回放已有记录：llmveto audit tool-shape <records.json>
+```
+
+导出物只有 `{route, tool, fingerprint}`，不含参数明文、命令或路径；可安全分享。
+**只观察，不拦截**：不产 finding、不改 verdict / action_taken，即使检出漂移也 exit 0。
+统计基线有误报（可选字段变化就会触发），需结合外部证据复核，不要据此自动阻断。
+
 ### 指纹巡检（会向中转站发探针）
 
 周期探测 provider 是否被偷换成低档模型。**默认关闭**，因为探针本身会暴露

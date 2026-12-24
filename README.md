@@ -130,9 +130,12 @@ install needs to know what is protected *now*, not the order things were built i
 - **AC-1.b** — structure drift only, never semantic intent. `llmveto audit tool-shape <records.json>`
   folds tool-call arguments into a plaintext-free structure fingerprint (SHA-256 of shape/types/
   length-buckets), groups by route + tool, and reports "stable then drift" as a warn observation.
-  It is outside the checker/policy path: no finding, no verdict, no `action_taken`, exit 0 even on
-  drift. Statistical baselines have false positives — accumulate evidence before any calibration.
-  The 11-session DSH replay corpus is not in git; the mechanism is verified with synthetic records.
+  `llmveto audit tool-shape --from-dsh [--out FILE]` exports sanitized `{route, tool, fingerprint}`
+  records directly from local DSH sessions (`$DSH_HOME/sessions`) for offline replay — no plaintext
+  arguments leave the exporter. It is outside the checker/policy path: no finding, no verdict, no
+  `action_taken`, exit 0 even on drift. Statistical baselines have false positives — accumulate
+  evidence before any calibration. Real-corpus replay on 321 local DSH sessions (174,388 calls)
+  observed 873 warn-only drift observations, dominated by benign optional-field variants.
 - **Reasoning-effort audit** — `llmveto audit effort` (SWAP) is opt-in active probing, never on by
   default. It submits the same questions at paid vs control effort in random order and certifies
   fulfillment only when a sequential e-process crosses 1/α (false-certification ≤5% at any stop).
@@ -347,11 +350,13 @@ mode `600`); `LLMVETO_UPSTREAMS` carries provider endpoints and must not be comm
 
 ## How to verify yourself
 
-**One thing first: not a single number in this repo comes from a real relay.** Every step below
-runs against this repo's own mocks and fixtures; `bench/*`, the detection matrix and the
-false-positive matrix are **self-verification** — they show the detection logic implements the
-spec, not that it measures correctly against some real relay. The one real-network step is #3; it
-needs your own key, and **nobody has run it yet**.
+**Separate self-verification from real-traffic evidence.** Steps 1–2 and 4–5 below run against
+this repo's own mocks and fixtures; `bench/*`, the detection matrix and the false-positive matrix
+are **self-verification** — they show the detection logic implements the spec, not that it measures
+correctly against some real relay. Step 3 needs your own key. Real-traffic evidence exists now:
+see [KNOWN-ISSUES §AC-1.b](docs/KNOWN-ISSUES.md#ac-1b--cross-request-structure-baseline-observe-only-0189)
+and the closing evidence on issues #12, #27 and #30; none of those numbers come from the mock
+suite.
 
 1. **Self-verification in the repo (mock upstream).** `bun install && bun run test` runs the full
    suite; `bun run test:coverage` adds the coverage gate (lines / functions / branches / statements,
@@ -385,9 +390,10 @@ To get **detection numbers from a real relay** (detection rate / false-positive 
 ready-made harness here: step 2 cannot be pointed at one (it never sends a request) and step 3
 measures latency, not detection. The path is to run the gateway in front of the relay you actually
 use (`llmveto start`, point your agent at it, let real traffic through) and read the findings out of
-`~/.llmveto/evidence.jsonl` (or `$LLMVETO_STATE_DIR/evidence.jsonl`). Nobody has done that yet, and
-no such numbers exist in this repo or in issue #12 — if you do it, paste the commands and the raw
-counts there.
+`~/.llmveto/evidence.jsonl` (or `$LLMVETO_STATE_DIR/evidence.jsonl`). Real-traffic counts from
+that path were recorded in issue #27, and real-session tool-shape replay is reproducible with
+`llmveto audit tool-shape --from-dsh` (issue #30); neither is a third-party detection-rate
+benchmark.
 
 ## CLI
 
@@ -410,6 +416,7 @@ llmveto fingerprint --probe <provider>  # request one probe (quota and backoff a
 llmveto policy renew --rule <id> --days <n>   # re-declare an accepted risk
 llmveto audit                  # which declared agents have no gateway traffic
 llmveto audit tool-shape <records.json>  # warn-only cross-request structure baseline (#21)
+llmveto audit tool-shape --from-dsh [--out FILE]  # offline sanitized export/replay from local DSH sessions (#30)
 llmveto audit effort <baseUrl> --model M --paid P --control C --questions F.json  # opt-in SWAP effort audit (#22); exposes gateway presence
 llmveto fingerprint --identity-probe <provider> <base_url> --model M  # one-shot opt-in model-identity probe (#23); exposes gateway presence
 llmveto tls init               # generate the local CA for TLS interception

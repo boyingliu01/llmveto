@@ -110,8 +110,11 @@ baseURL 指向 `127.0.0.1`——不需要证书，也不需要流量拦截。
   一旦 veto 或越顶，暂存的工具调用字节永不交付。
 - **AC-1.b** —— 只判结构漂移，绝不判语义意图。`llmveto audit tool-shape <记录文件.json>` 把工具调用参数
   折叠成不含明文的结构指纹（形状 / 类型 / 长度桶的 SHA-256），按 route + tool 分组，把"长期稳定后突变"
-  报为 warn 观察。它在 checker / policy 路径之外：不产 finding、不改 verdict / action_taken，即使漂移也 exit 0。
-  统计基线天然有误报——先积累证据再校准。11 个 DSH session 语料不在 git，机制用合成记录验证。
+  报为 warn 观察。`llmveto audit tool-shape --from-dsh [--out FILE]` 可从本机 DSH 会话
+  （`$DSH_HOME/sessions`）离线导出脱敏的 `{route, tool, fingerprint}` 记录并回放，参数明文不会离开导出器。
+  它在 checker / policy 路径之外：不产 finding、不改 verdict / action_taken，即使漂移也 exit 0。
+  统计基线天然有误报——先积累证据再校准。本机 321 个 DSH 会话（174,388 次工具调用）真实语料回放得到
+  873 条 warn-only 漂移，主要是可选字段变化这类良性误报。
 - **推理努力审计** —— `llmveto audit effort`（SWAP）是 opt-in 主动探测，默认从不开启。它以随机顺序把同一问题
   按 paid / control 两种 effort 提交，仅当序贯 e-process 越过 1/α 才认证兑现（任意停止时刻误认证 ≤5%）。
   判定基于已知答案的回答质量，不依赖中转站上报的 usage。**探测会暴露网关存在**，可能被自适应规避（AC-1.b）利用；
@@ -297,10 +300,11 @@ llmveto stop
 
 ## 如何自己验证
 
-**先说清一件事：仓库里没有任何一个数字来自真实中转站。** 本章的每一步都跑在本仓库自己的
-mock / fixture 上；`bench/*`、detection 矩阵与 false-positive 矩阵都是**自证**——它们证明
-检测逻辑实现了规范，不证明它在某个真实中转站上测得准。真实网络的那一步在第 3 条，需要
-你自己有 key，且当前**没有任何人跑过**。
+**把自证与真实流量证据分开。** 本章第 1–2、4–5 条都跑在本仓库自己的 mock / fixture 上；
+`bench/*`、detection 矩阵与 false-positive 矩阵都是**自证**——它们证明检测逻辑实现了规范，
+不证明它在某个真实中转站上测得准。第 3 条需要你自己的 key。真实流量证据已经存在：见
+[KNOWN-ISSUES §AC-1.b](docs/KNOWN-ISSUES.md#ac-1b--cross-request-structure-baseline-observe-only-0189)
+以及 issue #12 / #27 / #30 的关闭证据；这些数字不来自 mock 套件。
 
 1. **仓库内自证（mock 上游）。** `bun install && bun run test` 跑全量测试；
    `bun run test:coverage` 加上覆盖率门禁（lines / functions / branches / statements 各 80%，
@@ -330,8 +334,9 @@ mock / fixture 上；`bench/*`、detection 矩阵与 false-positive 矩阵都是
 要得到**真实中转站上的检测数字**（检出率 / 误报率），这里没有现成的工具：第 2 条没法指向真实
 中转站（它从不发请求），第 3 条测的是延迟不是检测。可行路径是把网关架在你实际用的中转站前面
 （`llmveto start`，把 agent 指过来，让它跑真实流量），然后从 `~/.llmveto/evidence.jsonl`
-（或 `$LLMVETO_STATE_DIR/evidence.jsonl`）里读 findings。目前没有任何人做过这件事，仓库和 issue #12
-里都没有这样的数字——如果你做了，请把命令与原始计数贴到 issue #12。
+（或 `$LLMVETO_STATE_DIR/evidence.jsonl`）里读 findings。该路径的真实计数已记录在 issue #27，
+真实会话的 tool-shape 回放可用 `llmveto audit tool-shape --from-dsh` 复现（issue #30）；
+两者都不是第三方中转站上的检出率基准。
 
 ## CLI
 
@@ -361,6 +366,7 @@ llmveto evidence export <out.jsonl>   # 字节原样导出证据链，供第三�
   # 离线验证：node scripts/verify-evidence-standalone.mjs <out.jsonl>（零依赖）
 llmveto canary rotate  # 轮换 canary（在线经 daemon loopback 控制通道；离线写零字节 canary-rotate.request 哨兵）
 llmveto audit tool-shape <记录文件.json>  # warn-only 跨请求结构基线（#21）
+llmveto audit tool-shape --from-dsh [--out FILE]  # 从本机 DSH 会话离线导出脱敏记录并回放（#30）
 llmveto audit effort <baseUrl> --model M --paid P --control C --questions F.json  # opt-in SWAP 推理努力审计（#22）；会暴露网关存在
 llmveto fingerprint --identity-probe <provider> <base_url> --model M  # one-shot opt-in 模型身份验证（#23）；会暴露网关存在
 ```

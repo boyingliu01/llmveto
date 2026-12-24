@@ -94,22 +94,23 @@ export function structureFingerprint(args: string): string {
   return createHash("sha256").update(describe(parsed)).digest("hex");
 }
 
-/** 一条工具调用记录（录制/回放侧的原始输入：参数以明文 JSON 字符串给出）。 */
+/** 一条工具调用记录：要么给明文 `arguments`（现场算指纹），要么给脱敏 `fingerprint`（离线导出）。 */
 export interface ToolCallRecord {
   readonly route: string;
   readonly tool: string;
-  readonly arguments: string;
+  readonly arguments?: string;
+  readonly fingerprint?: string;
 }
 
 /**
- * 把工具调用记录转成结构观测样本：计算指纹（明文不落样本），用序号作 ts 保证顺序稳定。
- * 调用方（录制回放 / 未来网关旁路）只提供原始记录，指纹计算集中在此模块。
+ * 把工具调用记录转成结构观测样本：明文不落样本，用序号作 ts 保证顺序稳定。
+ * 有 `fingerprint` 时直接采用（离线导出侧已折叠）；否则由 `arguments` 集中计算指纹。
  */
 export function samplesFromToolCalls(records: readonly ToolCallRecord[]): ToolShapeSample[] {
   return records.map((r, i) => ({
     route: r.route,
     tool: r.tool,
-    fingerprint: structureFingerprint(r.arguments),
+    fingerprint: r.fingerprint ?? structureFingerprint(r.arguments ?? ""),
     ts: i,
   }));
 }

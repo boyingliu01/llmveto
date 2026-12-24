@@ -1,7 +1,7 @@
 # Known Issues & Limitations
 
 > Transparent disclosure of v1/v2a limitations, residual risks, and known bugs for internal trial users.
-> Last updated: 2026-12-23 (v0.20.1)
+> Last updated: 2026-12-24 (v0.20.2)
 
 ---
 
@@ -1354,10 +1354,18 @@ instead of checking what the column was.
   T2b "no semantic judgement" decision. It cannot prove an attack, only flag a shape change worth
   human review. High-frequency alternate structures are treated as a second stable shape, not a
   one-off drift.
-- **Verification gap**: the acceptance criterion calls for replaying the 11 DSH session recordings
-  (`scripts/canary-replay.mjs` corpus), but `var/canary-replay/` is not in git. The mechanism is
-  verified with synthetic records (`tests/e2e/tool-shape-audit.test.ts`,
-  `tests/unit/audit/tool-shape-baseline.test.ts`); real-corpus replay is pending the recordings.
+- **Real-corpus replay (0.20.2, #30 Option A)**: `llmveto audit tool-shape --from-dsh` reads
+  `$DSH_HOME/sessions/**/session.v4.jsonl.zstd` offline (multi-frame zstd), derives the route from
+  the preceding `request/header`, and emits sanitized `{route, tool, fingerprint}` records — no
+  plaintext arguments, commands or paths. `--out FILE` writes that sanitized corpus, which
+  `audit tool-shape` can replay directly. Measured on 321 local DSH session files: **174,388 tool
+  calls, 402 route/tool groups, 873 drift observations, exit 0** (including 12,945 calls on
+  `whalecloud/best-free`, with 13 `bash` + 15 `edit` drift observations). The largest drift groups
+  (`ask_user_question` 145, `todo_write` 25) are benign optional-field variants — statistical
+  baselines have real false positives, so warn-only / no auto-block remains the deliberate design.
+  The original `var/canary-replay/` 11-session corpus is still not in git; synthetic records
+  (`tests/e2e/tool-shape-audit.test.ts`, `tests/unit/audit/dsh-session-export.test.ts`) cover the
+  portable regression path.
 
 ---
 
@@ -1508,7 +1516,8 @@ For security vulnerabilities, contact @boyingliu01 directly (do not post publicl
 | 2026-12-22 | 0.19.2: #24 external evidence verification — `evidence export` byte-exact copy + zero-dependency standalone verifier (`scripts/verify-evidence-standalone.mjs`), tamper detection with line/seq, offline clean-dir verified; tail-truncation boundary registered |
 | 2026-12-22 | 0.19.1: #23 one-shot opt-in model-identity probe (`fingerprint --identity-probe`), three categories, stale-baseline inconclusive, hashed features no plaintext; patrol default unchanged |
 | 2026-12-22 | 0.19.0: #22 opt-in SWAP reasoning-effort audit (`llmveto audit effort`), sequential e-process false-certification ≤5%, mock relay verifies honest/downgraded/upgraded; active-probe exposure risk registered |
-| 2026-12-22 | 0.18.9: #20 tool-call frames held until merge judgment (zero tool bytes on veto); #21 warn-only cross-request structure baseline (`llmveto audit tool-shape`), observe-only, exit 0, plaintext-free fingerprints; real-corpus replay pending (not in git) |
+| 2026-12-22 | 0.18.9: #20 tool-call frames held until merge judgment (zero tool bytes on veto); #21 warn-only cross-request structure baseline (`llmveto audit tool-shape`), observe-only, exit 0, plaintext-free fingerprints (real-corpus replay later delivered in 0.20.2) |
+| 2026-12-24 | 0.20.2: #30 offline DSH-session exporter (`audit tool-shape --from-dsh [--out FILE]`), sanitized fingerprint-only records, multi-frame zstd; real-corpus replay 321 sessions / 174,388 calls / 873 warn-only drift observations |
 | 2026-12-20 | 0.18.4: `Gateway` budget helpers moved out of the class (Gate 4 clean); Windows `check --all` gate blind spots (Gate 1/3/10/13) registered with independent verification and upstream xp-gate#1050; `tool-call-shape` wired to the real gateway path (found: never ran on the response path since 0.3.0; non-Chat streaming tool arguments listed as not covered); evil-relay matrix's fixture-only scope registered; relay simulation report `docs/relay-simulation-2026-12.md` added |
 | 2026-12-17 | 0.18.3: response re-judgement grades history against the instruction window (#15 fixed); Windows covered in CI (#8) |
 | 2026-12-14 | Canary injection contradicts its own spec for requests with no user message (found); retracted the lizard-misattribution claim again |

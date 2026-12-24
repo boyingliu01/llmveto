@@ -1,6 +1,6 @@
 # Frequently Asked Questions (FAQ)
 
-> For users of llmveto. Last updated: 2026-12-20
+> For users of llmveto. Last updated: 2026-12-24
 
 ---
 
@@ -260,7 +260,7 @@ See [ROADMAP](issues/5-roadmap.md) for full timeline.
 
 ### Q: Should I install the current release or an older v0.3.0?
 
-**A**: Install the current release (0.18.x). It includes everything in the table above through v2b-A and v2b-C; v0.3.0 is kept only as a historical baseline. What is **not** planned is automated billing reconciliation: official prices are an
+**A**: Install the current release (see [`VERSION`](../VERSION) or `npm view llmveto version`). It includes everything in the table above through v2b-A and v2b-C; v0.3.0 is kept only as a historical baseline. What is **not** planned is automated billing reconciliation: official prices are an
 external fact that expires, and a stale price table would produce false over-billing warnings —
 a new false-signal source in a security tool. `usage-reconcile` already compares the relay's
 reported token counts against a local estimate, which is the part this gateway can judge.

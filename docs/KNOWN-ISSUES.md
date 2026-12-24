@@ -902,8 +902,8 @@ to the upstream, and evidence shows `client="unknown"`.
 
 ## Documentation Gaps
 
-No documentation item is open (as of 2026-12-20). The four items previously listed here were
-resolved in v0.18.4:
+No documentation item is open (as of 2026-12-24, v0.20.2). The four items previously listed here
+were resolved in v0.18.4:
 
 - **Advanced configuration reference** → [CONFIGURATION.md](CONFIGURATION.md) lists every
   environment variable, its default and which process reads it; the README table stays as the

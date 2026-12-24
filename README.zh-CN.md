@@ -340,7 +340,7 @@ llmveto stop
 
 ## CLI
 
-v2a 将命令集由 5 扩为 6（新增 `llmveto canary rotate`；未实现的命令仍不留 stub）。分发物为 `dist/cli/index.js`（`llmveto`）；开发态用 `bun run llmveto <cmd>` 或 `bun run src/cli/index.ts <cmd>`：
+命令集共 11 个，无 stub——每个命令都做它声明的事，或如实报出不能用。分发物为 `dist/cli/index.js`（`llmveto`）；开发态用 `bun run llmveto <cmd>` 或 `bun run src/cli/index.ts <cmd>`：
 
 **首次运行**：先 `llmveto start`，再 `LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config`。
 不做第二步的话，`doctor` 会对每个受管配置报 drift 并返回非零——那是检查在工作，不是坏了。

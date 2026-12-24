@@ -256,7 +256,7 @@ llmveto status
 
 ## 10. 可选能力（按需启用）
 
-四项默认关闭的能力，装完不影响使用，需要时再开。
+五项可选能力：其中配置遗漏可见性与结构基线都是只读离线检查；指纹巡检、TLS 拦截、覆盖缺口诊断默认关闭，装完不影响使用，需要时再开。
 
 ### 配置遗漏可见性（推荐，零风险）
 
@@ -349,7 +349,7 @@ for f in $(ls -t ~/.llmveto/gateway.diagnostics.*.jsonl 2>/dev/null); do grep -v
 遇到问题或有改进建议？请：
 
 1. **GitHub Issues**：https://github.com/boyingliu01/llmveto/issues
-2. **内部反馈表**：[填写在线表单](TODO: 插入内部反馈表链接)
+2. **内部反馈渠道**：按团队约定提交
 3. **直接联系**：@boyingliu01（GitHub / 企业微信）
 
 **反馈时请提供**：

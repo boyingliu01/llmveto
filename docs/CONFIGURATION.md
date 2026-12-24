@@ -18,7 +18,7 @@ too (e.g. `LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config
 | `LLMVETO_UPSTREAMS` | — | Path routing table as a JSON object keyed by `"client/provider"` or `"client/*"` (values are upstream base URLs). Parse failure → fail-fast at startup. |
 | `LLMVETO_MODELS_SNAPSHOT` | — | OpenCode model-catalog snapshot file; when set, `GET /opencode/models` is served locally and the models URL is locked (P1 mitigation). |
 | `LLMVETO_CANARY_ROUTES` | built-in routes only | Extra route keys (`client/provider`, comma-separated) that get canary injection — needed when a provider has its own route instead of a shared one (e.g. DSH per-provider `/dsh/<id>`). |
-| `LLMVETO_COVERAGE_DIAGNOSTICS` | off | Set to `1` or `true` to emit bounded, redacted `shape_partial_coverage` diagnostics to `<state-dir>/gateway.stderr.log`. Never written to evidence or returned to clients. |
+| `LLMVETO_COVERAGE_DIAGNOSTICS` | off | Set to `1` or `true` to emit bounded, redacted `shape_partial_coverage` diagnostics to `<state-dir>/gateway.stderr.log` and a rotating per-process JSONL (`<state-dir>/gateway.diagnostics.<pid>.jsonl`, archives `.1`–`.3`, 5 MB cap). The 15-field record includes `rule_id`, `hit_prefix`, `hit_sha256`, `offset`, `json_path`, `request_body_sha256`; never written to evidence or returned to clients, and never contains the full matched value. |
 | `LLMVETO_DAEMON_CHILD` | — | Internal marker set to `1` by `llmveto start` on the child process it spawns, making that child hold the server in the foreground. Do not set it by hand. |
 
 ## Managed clients (`doctor` / `--write-managed-config`)

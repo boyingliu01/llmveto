@@ -397,7 +397,7 @@ benchmark.
 
 ## CLI
 
-Ten commands, no stubs — every one does what it says or reports that it cannot.
+Eleven commands, no stubs — every one does what it says or reports that it cannot.
 
 ```bash
 llmveto start                  # start the gateway daemon (loopback only)

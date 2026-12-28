@@ -28,6 +28,10 @@ useDefault = true
   description = "detect-secrets 基线文件按设计内含已登记的秘密片段"
   paths = [
     '''^\.secrets\.baseline$''',
+    # Sprint worktrees are gitignored copies of the same tree; their baseline and
+    # test fixtures are not new secrets. Scanning them only re-reports the main
+    # tree's allowlisted material under a different path.
+    '''^\.worktrees/''',
   ]
 
   # ── 0.6.1：PEM 测试样例（逐字豁免，不放行目录）──

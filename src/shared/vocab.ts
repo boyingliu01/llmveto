@@ -18,6 +18,8 @@ export {
   ruleHitReason,
 } from "./rule-hit-reason.ts";
 
+import type { HitDigest } from "./hit-digest.ts";
+
 export type Verdict = "clean" | "finding" | "error";
 
 // ── action 域（policy 产出） ────────────────────────────────────
@@ -45,6 +47,11 @@ export interface Finding {
   readonly severity?: "low" | "medium" | "high" | "critical";
   readonly offsets?: readonly number[];
   readonly rule_id?: string;
+  /**
+   * 阻断型内容命中的脱敏摘要（REQ-ESC-002）：仅 checker → 502 归因链使用，
+   * `toEvidenceFinding` 不转发该字段（evidence findings 不落命中摘要）。
+   */
+  readonly hit?: HitDigest;
   /**
    * 命中来源的归属标识（P1-2）：目前仅 canary-return-scan 使用，记录**串入的会话键**
    * （canary 所属会话），使证据从「检测到串流」升级为「谁串进了谁」。

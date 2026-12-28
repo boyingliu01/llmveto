@@ -9,9 +9,9 @@ import { COMMANDS, assertNoV2Stubs, runCli } from "../../../src/cli/index.ts";
 // @covers AC-V2a-08 AC-V2a-19③
 
 describe("SL-12 canary rotate (AC-V2a-08)", () => {
-  it("COMMANDS 含 canary / fingerprint / policy / audit / tls / evidence（v3 9→10，证据轮转 10→11）", () => {
-    for (const c of ["canary", "fingerprint", "policy", "audit", "tls", "evidence"]) expect(COMMANDS).toContain(c);
-    expect(COMMANDS.length).toBe(11);
+  it("COMMANDS 含 canary / fingerprint / policy / audit / tls / evidence / allow-once（v3 9→10，证据轮转 10→11，逃生 11→12）", () => {
+    for (const c of ["canary", "fingerprint", "policy", "audit", "tls", "evidence", "allow-once"]) expect(COMMANDS).toContain(c);
+    expect(COMMANDS.length).toBe(12);
   });
 
   it("assertNoV2Stubs 允许 canary，仍禁 report", () => {

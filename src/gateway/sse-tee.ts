@@ -73,9 +73,18 @@ export function tryParseJson(s: string): Record<string, unknown> | null {
  */
 export type VetoReason = "rule_hit" | "scan_budget_exhausted";
 
-export function encodeVetoEvent(deliveredChunks: number, reason: VetoReason): string {
+function ruleIdProp(reason: VetoReason, ruleId: string | undefined): { rule_id?: string } {
+  return reason === "rule_hit" && ruleId !== undefined ? { rule_id: ruleId } : {};
+}
+
+export function encodeVetoEvent(deliveredChunks: number, reason: VetoReason, ruleId?: string): string {
   const payload = JSON.stringify({
-    error: { code: "llmveto:veto-mid-stream", delivered_chunks: deliveredChunks, reason },
+    error: {
+      code: "llmveto:veto-mid-stream",
+      delivered_chunks: deliveredChunks,
+      reason,
+      ...ruleIdProp(reason, ruleId),
+    },
   });
   return `event: error\ndata: ${payload}\n\n`;
 }

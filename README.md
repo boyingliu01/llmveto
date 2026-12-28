@@ -46,6 +46,7 @@ It runs on loopback, you point your agent at it instead of at the relay, and it:
 | **Warns** | dependency-targeted injection — install hooks forced on, or inline code loading a package you did not ask for |
 | **Records** | every request and response into an append-only hash chain you can `llmveto verify` |
 | **Diagnoses** | opt-in, bounded, redacted coverage-gap diagnostics (`LLMVETO_COVERAGE_DIAGNOSTICS=1`): a stderr line plus a rotating per-process JSONL file; the full matched value is never written |
+| **Explains & escapes** | every pre-forward 502 names the blocking rule/checker/offsets, a redacted hit digest, concrete remediation and same-body retry status; when escape is enabled it offers a human-confirmed single-use grant (`llmveto allow-once`) — see [docs/plans/2026-12-24-502-contract.md](docs/plans/2026-12-24-502-contract.md) |
 
 **3 of the 8 checkers can block on a finding**: `egress-secret-scan`, `invisible-unicode-scan`,
 and `tool-call-shape`. The other five only warn. Two rules inside warn-level checkers can still
@@ -54,10 +55,15 @@ escalate to block when they match: `credential-file-read` (in `dangerous-command
 [`src/policy/mapping.ts`](src/policy/mapping.ts) for the authoritative map.
 
 It is **fail-closed** on the blocked paths: a checker that crashes or times out blocks
-rather than letting the request through. When the gateway blocks a request, its error body
-also gives a static category and next step (for example, that a credential rule matched).
-It never echoes the matched text. The explanation is category-level; detailed correlation
-and evidence lookup are not part of this release.
+rather than letting the request through. When the gateway blocks a request before forwarding,
+the 502 error body is self-contained: it names the actual blocking rule and checker (never a
+warn-only rule that happened to appear first), gives offsets and a redacted hit digest
+(short prefix, length, SHA-256 — never the full matched text), says whether the identical body
+will be blocked again, and lists concrete remediation. When escape is enabled (the default for
+`llmveto start`), it also offers `llmveto allow-once`: a local-terminal, human-confirmed,
+single-use, time-limited grant for exactly that pre-forward block, recorded in evidence.
+Response-side and mid-stream blocks are still enforced and have no escape path. The field-by-field
+contract and examples are in [docs/plans/2026-12-24-502-contract.md](docs/plans/2026-12-24-502-contract.md).
 
 ## What it does not do
 
@@ -194,6 +200,7 @@ For the full statement see [REQ §v1 residual-risk register](docs/issues/1-req-t
 | [docs/delphi-panel.md](docs/delphi-panel.md) | Review panel configuration (opencode + three distinct reviewer models) |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Complete environment-variable reference — every variable, its default, and which process reads it |
 | [docs/supply-chain.md](docs/supply-chain.md) | Supply-chain hygiene: dependency locking, build provenance, verifying a published artifact came from this source, and why unverified runtime deps are refused (`npm run check:supply-chain`) |
+| [docs/plans/2026-12-24-502-contract.md](docs/plans/2026-12-24-502-contract.md) | Structured 502 contract: field table, content-rule and coverage-gap examples, retry/escape semantics, and DSH rendering guidance (DSH implementation is out of scope) |
 | [docs/signed-envelope-reservation.md](docs/signed-envelope-reservation.md) | Observation-only: the reserved signed-response-envelope slot (type-only, closed by default) and the explicit "will not do" list — no semantic-intent / dangerous-command allowlist / embedding detection / default fingerprint patrol / self-built signature-ZK-TEE |
 
 ## Architecture (v1)
@@ -397,7 +404,7 @@ benchmark.
 
 ## CLI
 
-Eleven commands, no stubs — every one does what it says or reports that it cannot.
+Twelve commands, no stubs — every one does what it says or reports that it cannot.
 
 ```bash
 llmveto start                  # start the gateway daemon (loopback only)
@@ -419,6 +426,7 @@ llmveto audit tool-shape <records.json>  # warn-only cross-request structure bas
 llmveto audit tool-shape --from-dsh [--out FILE]  # offline sanitized export/replay from local DSH sessions (#30)
 llmveto audit effort <baseUrl> --model M --paid P --control C --questions F.json  # opt-in SWAP effort audit (#22); exposes gateway presence
 llmveto fingerprint --identity-probe <provider> <base_url> --model M  # one-shot opt-in model-identity probe (#23); exposes gateway presence
+llmveto allow-once [--ttl <seconds>] [--seq <n>]  # interactive single-use escape grant for one pre-forward block (local TTY only)
 llmveto tls init               # generate the local CA for TLS interception
 ```
 

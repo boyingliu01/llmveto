@@ -1,4 +1,6 @@
 import { isRuleHitReason } from "../shared/rule-hit-reason.ts";
+import type { HitDigest } from "../shared/hit-digest.ts";
+import { buildGuidance } from "./rejection-guidance.ts";
 
 export const DIAGNOSIS_TABLE = Object.freeze({
   content_rule_hit: "A content rule matched. Review the request before retrying; matched text is not shown.",
@@ -42,7 +44,67 @@ function diagnosisType(reason: unknown): DiagnosisType {
   return REASON_TYPES.get(reason) ?? "unknown";
 }
 
-export function renderRejectionBody(reason: unknown): string {
-  const diagnosis = diagnose(reason);
-  return JSON.stringify({ error: { code: "llmveto:rejected", ...diagnosis } });
+/** REQ-ESC-002：pre-forward 502 的结构化详情（纯数据，命中摘要已脱敏）。 */
+export interface BlockDetail {
+  readonly type: DiagnosisType;
+  readonly reason: string;
+  readonly requestBodySha256: string;
+  readonly ruleId?: string;
+  readonly checker?: string;
+  readonly offsets?: readonly number[];
+  readonly hit?: HitDigest;
+  readonly jsonPath?: string | null;
+  readonly projectionStatus?: "no";
+  readonly blockingRules: readonly string[];
+  readonly retrySameBody: boolean;
+  readonly escapeAvailable: boolean;
+  readonly escapeNote?: string;
+}
+
+export function renderRejectionBody(reason: unknown, detail?: BlockDetail): string {
+  if (detail === undefined) {
+    const diagnosis = diagnose(reason);
+    return JSON.stringify({ error: { code: "llmveto:rejected", ...diagnosis } });
+  }
+  const guidance = buildGuidance({
+    type: detail.type,
+    reason: detail.reason,
+    ...(detail.ruleId !== undefined ? { ruleId: detail.ruleId } : {}),
+    ...(detail.checker !== undefined ? { checker: detail.checker } : {}),
+    ...(detail.offsets !== undefined ? { offsets: detail.offsets } : {}),
+    ...(detail.hit !== undefined ? { hit: detail.hit } : {}),
+    retrySameBody: detail.retrySameBody,
+    escapeAvailable: detail.escapeAvailable,
+  });
+  return JSON.stringify({ error: renderError(detail, guidance) });
+}
+
+function renderError(detail: BlockDetail, guidance: { readonly message: string; readonly remediation: readonly string[] }): Record<string, unknown> {
+  return {
+    code: "llmveto:rejected",
+    type: detail.type,
+    message: guidance.message,
+    reason: detail.reason,
+    request_body_sha256: detail.requestBodySha256,
+    ...(detail.ruleId !== undefined ? { rule_id: detail.ruleId } : {}),
+    ...(detail.checker !== undefined ? { checker: detail.checker } : {}),
+    ...(detail.offsets !== undefined ? { offsets: detail.offsets } : {}),
+    ...(detail.hit !== undefined ? { hit: detail.hit } : {}),
+    blocking_rules: detail.blockingRules,
+    ...(detail.jsonPath !== undefined ? { json_path: detail.jsonPath } : {}),
+    ...(detail.projectionStatus !== undefined ? { projection_status: detail.projectionStatus } : {}),
+    retry: { same_body: detail.retrySameBody },
+    remediation: guidance.remediation,
+    escape: escapeView(detail),
+  };
+}
+
+function escapeView(detail: BlockDetail): Record<string, unknown> {
+  if (!detail.escapeAvailable) return { available: false };
+  return {
+    available: true,
+    command: "llmveto allow-once",
+    requires_tty: true,
+    ...(detail.escapeNote !== undefined ? { note: detail.escapeNote } : {}),
+  };
 }

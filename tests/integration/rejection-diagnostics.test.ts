@@ -49,9 +49,18 @@ it("explains an unsupported encoding without forwarding", async () => {
     body: JSON.stringify({ model: "test", messages: [{ role: "user", content: "hello" }] }),
   });
   expect(response.status).toBe(502);
-  expect(JSON.parse(await response.text()).error).toStrictEqual({
-    code: "llmveto:rejected", type: "encoding", message: "The request encoding is unsupported and could not be inspected.",
+  const error = JSON.parse(await response.text()).error;
+  expect(error).toMatchObject({
+    code: "llmveto:rejected",
+    type: "encoding",
+    reason: "unsupported_content_encoding",
+    blocking_rules: [],
+    retry: { same_body: false },
+    escape: { available: false },
   });
+  expect(error.message).toContain("The request was not forwarded upstream.");
+  expect(error.remediation.length).toBeGreaterThan(0);
+  expect(error.request_body_sha256).toMatch(/^[0-9a-f]{64}$/);
   expect(upstream.requests).toHaveLength(0);
 });
 
@@ -78,8 +87,23 @@ it("explains a content block without exposing matched text", async () => {
   });
   const text = await response.text();
   expect(response.status).toBe(502);
-  expect(JSON.parse(text).error).toStrictEqual({ code: "llmveto:rejected", type: "content_rule_hit", message: "A content rule matched. Review the request before retrying; matched text is not shown." });
+  const error = JSON.parse(text).error;
+  expect(error).toMatchObject({
+    code: "llmveto:rejected",
+    type: "content_rule_hit",
+    reason: "rule_hit:openai-sk",
+    rule_id: "openai-sk",
+    checker: "egress-secret-scan",
+    blocking_rules: ["openai-sk"],
+    retry: { same_body: false },
+    escape: { available: false },
+  });
+  expect(error.hit).toMatchObject({ prefix: "sk-abcde…", len: 29 });
+  expect(error.hit.sha256).toMatch(/^[0-9a-f]{64}$/);
+  expect(error.message).toContain("egress-secret-scan/openai-sk");
+  expect(error.remediation.length).toBeGreaterThan(0);
   expect(text).not.toContain(marker);
+  expect(text).not.toContain("matched text is not shown");
   const record = JSON.parse(readFileSync(path, "utf8").trim());
   expect(record.response_body_sha256).toBe(sha256Hex(text));
   expect(record.action_taken).toBe("blocked_before_forward");

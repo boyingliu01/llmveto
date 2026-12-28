@@ -858,7 +858,7 @@ specification:
     - id: AC-DIAG-005c
       given: 'shape 命中'
       when: '返回 502 响应'
-      then: '响应体不含 rule_id'
+      then: '响应体包含脱敏结构化字段（rule_id/checker/offsets/hit 摘要/json_path 等，见 REQ-ESC-002），但不含完整命中串；该字段不依赖诊断开关'
     - id: AC-DIAG-005d
       given: '诊断开启'
       when: '输出 stderr 行'
@@ -884,6 +884,302 @@ specification:
       given: 'VERSION 与 package.json'
       when: '比较'
       then: '一致'
+  - id: REQ-ESC-001
+    title: 真实阻断归因
+    description: 502 的 reason/rule_id/checker/blocking_rules 与 mid-stream veto 的 rule_id 只来自真正 action=block 的 finding（与 decide 同一阻断映射、policy 输入顺序 + finding 顺序）；warn-only 规则不进入归因。
+    priority: P0
+    acceptance_criteria:
+    - id: AC-ESC-001a
+      given: '夹具中 warn-only remote-pipe-exec 先于 egress openai-sk 出现'
+      when: '返回 pre-forward 502'
+      then: 'reason=rule_hit:openai-sk，rule_id=openai-sk，checker=egress-secret-scan，remote-pipe-exec 不在 blocking_rules'
+    - id: AC-ESC-001b
+      given: '同一夹具经真实 startGateway + mock upstream socket'
+      when: '请求被阻断'
+      then: '502 的 rule_id/checker/blocking_rules 与单元夹具一致'
+    - id: AC-ESC-001c
+      given: 'warn-only 危险规则命中（如 remote-pipe-exec 单独命中）'
+      when: '请求被判定'
+      then: '不产生 block，不出现 502'
+    - id: AC-ESC-001d
+      given: '流式响应触发 rule_hit 或 scan_budget_exhausted'
+      when: '写出 veto 事件'
+      then: 'rule_hit 带 rule_id（来自真正阻断 finding），scan_budget_exhausted 不带 rule_id，旧字段不变'
+    - id: AC-ESC-001e
+      given: '单一 finding 的阻断夹具'
+      when: '返回 502'
+      then: '与既有 reason/type 行为一致'
+    - id: AC-ESC-001f
+      given: '同一多阻断夹具'
+      when: '重复运行 3 次'
+      then: 'rule_id 与 blocking_rules 顺序完全一致（policy input 顺序 + finding 顺序，不按字典序/严重度/完成时序）'
+    - id: AC-ESC-001g
+      given: 'blockingCauseOf 收到 reasons 与 inputs 长度不匹配的畸形 decision'
+      when: '计算归因'
+      then: '不抛异常、不 500；返回空 cause，由既有 ruleHitFindingReason 回退，请求仍被阻断'
+  - id: REQ-ESC-002
+    title: 结构化 502 详情
+    description: 所有 pre-forward 502 的 error 增加 reason、request_body_sha256、条件性 rule_id/checker/offsets/hit、blocking_rules、条件性 json_path/projection_status、retry、remediation、escape；hit 为脱敏摘要（前缀+长度+sha256），不含完整命中串；独立于诊断开关。
+    priority: P0
+    acceptance_criteria:
+    - id: AC-ESC-002a
+      given: 'coverage_gap 型请求（未投影字段含合成 sk- 串）'
+      when: '返回 502'
+      then: 'type=coverage_gap，reason=shape_partial_coverage，rule_id=openai-sk，checker=egress-secret-scan，offsets、hit.prefix=sk-abcde…、hit.len=36、hit.sha256、json_path/projection_status=no、blocking_rules=[]、escape.available=true、command=llmveto allow-once'
+    - id: AC-ESC-002b
+      given: 'content_rule_hit 型请求（消息含 sk-abcdefghijklmnopqrstuvwxyz…）'
+      when: '返回 502'
+      then: '含 rule_id=openai-sk、checker、offsets、hit 三字段、blocking_rules 含 openai-sk、escape.available=true'
+    - id: AC-ESC-002c
+      given: '任意 502'
+      when: '检查响应 JSON'
+      then: '不出现完整命中串（len>=20 的命中原文）或长请求体子串；只出现按比例限制的前缀'
+    - id: AC-ESC-002d
+      given: '同一阻断请求'
+      when: '比较 502 与 evidence 记录'
+      then: 'request_body_sha256 相等（同一 UTF-8 文本哈希）；hit.sha256 只与诊断 JSONL 的 hit_sha256 比较，不写入 evidence findings'
+    - id: AC-ESC-002e
+      given: 'url_secret/checker error/shape_unrecognized 等不可逃生阻断'
+      when: '返回 502'
+      then: '有 code/type/message/reason/request_body_sha256/blocking_rules([])/retry/remediation；无 rule_id/checker/offsets/hit/json_path/projection_status；无 null 占位；escape.available=false'
+    - id: AC-ESC-002f
+      given: '同一请求在 LLMVETO_COVERAGE_DIAGNOSTICS 关闭与开启下'
+      when: '比较 502'
+      then: '字段完全一致；关闭时零诊断文件/stderr 写入；开启时 JSONL 的 hit_prefix/len/sha 与 502 hit 相等'
+    - id: AC-ESC-002g
+      given: '长度 1/2/20/23/24/36 的命中串'
+      when: '计算 hit'
+      then: 'prefix 与既有比例规则一致（len<=2 为空串），len 为码点数，sha256 为小写 hex64'
+    - id: AC-ESC-002h
+      given: '含非 BMP 字符的命中串'
+      when: '计算 prefix 与 len'
+      then: '按 Unicode 码点而非 UTF-16 单元计数'
+    - id: AC-ESC-002i
+      given: '任一 502 响应'
+      when: '解析 JSON 并往返序列化'
+      then: '键集合与 REQ 定义精确一致，无多余字段；JSON 可往返'
+    - id: AC-ESC-002j
+      given: '内容型阻断规则命中夹具（egress 五规则、credential-file-read、invisible-unicode 双规则）与结构型阻断（tool-call-shape）/url_secret/checker error/shape_unrecognized'
+      when: '返回 502'
+      then: '内容型必有 hit 三字段；结构型与非规则阻断无 hit；注册表守卫测试保证新增内容型阻断规则必须附摘要'
+    - id: AC-ESC-002k
+      given: 'startGateway 未配置 escapeGrantDir 与已配置 escapeGrantDir 的两次运行'
+      when: '对 rule_hit 与 shape_partial_coverage 请求返回 502'
+      then: '未配置时 escape.available=false、无 command/requires_tty、message/remediation 不出现 llmveto allow-once；已配置时 available=true 且 command 出现'
+  - id: REQ-ESC-003
+    title: 同 body 重试提示
+    description: 网关进程内 LRU 窗口记录 pre-forward 502 阻断的 request_body_sha256（≤1024 条、TTL 600000ms、确保重启清空、不落盘、不改 evidence）；retry.same_body 表示本次之前窗口内是否出现过同 sha；逃生/放行请求既不查询也不记录。
+    priority: P1
+    acceptance_criteria:
+    - id: AC-ESC-003a
+      given: '同 body 首次被阻断'
+      when: '返回 502'
+      then: 'retry.same_body=false'
+    - id: AC-ESC-003b
+      given: '同 body 第二次/第三次被阻断'
+      when: '返回 502'
+      then: 'retry.same_body=true（含 TTL 内任意原因）'
+    - id: AC-ESC-003c
+      given: '同规则但 body 不同'
+      when: '返回 502'
+      then: 'retry.same_body=false'
+    - id: AC-ESC-003d
+      given: '窗口写入 1025 个不同 sha（注入时钟）'
+      when: '再次阻断'
+      then: '按 LRU（最近一次记录/刷新）淘汰最久未出现项；最新项仍命中；测试断言精确淘汰对象'
+    - id: AC-ESC-003e
+      given: '同 body 阻断在 TTL（600000ms）之后再次发生'
+      when: '返回 502'
+      then: 'retry.same_body=false；message 不含 will be blocked again'
+    - id: AC-ESC-003f
+      given: '同 body 经 allow-once 逃生成功'
+      when: '后续同 body 再次被规则阻断'
+      then: '逃生请求不查询也不记录窗口；retry.same_body 为 false'
+    - id: AC-ESC-003g
+      given: '同 body 第二次阻断且原因不可逃生（url_secret/window_overflow）或逃生未启用'
+      when: '检查 502 message'
+      then: '包含固定短语 will be blocked again，且不包含 llmveto allow-once'
+  - id: REQ-ESC-004
+    title: 消息与处置建议
+    description: message 自包含回答原因、规则/覆盖身份、未转发、下一步，≤1024 字符；remediation 按 (type,checker,rule,escape 可用性) 确定性生成、≥1 条；allow-once 仅当 escape.available=true 时出现；不出现 matched text is not shown 死胡同。
+    priority: P1
+    acceptance_criteria:
+    - id: AC-ESC-004a
+      given: 'escape 已启用的 openai-sk 阻断'
+      when: '检查 message 与 remediation'
+      then: 'message 含 openai-sk 与 llmveto allow-once；remediation 给出移除/替换凭据形示例或 allow-once'
+    - id: AC-ESC-004b
+      given: 'escape 未启用的 502'
+      when: '检查 message 与 remediation'
+      then: '均不出现 llmveto allow-once，仍给出修复指引'
+    - id: AC-ESC-004c
+      given: '所有类型/checker/retry/escape 组合'
+      when: '生成 message'
+      then: '长度 ≤1024；确定性（同输入同输出）；不含完整命中串'
+    - id: AC-ESC-004d
+      given: 'escape 未配置时 gateway 库调用'
+      when: '返回 502'
+      then: '内容/覆盖阻断的 remediation 仍包含移除建议，不承诺逃生'
+  - id: REQ-ESC-005
+    title: llmveto allow-once CLI
+    description: 读取当前 evidence.jsonl（流式逐行；默认尾部查找最后一条 blocked_before_forward，--seq 精确选择），仅对可逃生 reason 生成 grant；TTY 且 CI 非 1/true，精确 yes 确认；文件 0600、目录 0700、原子写；--ttl 默认 300、范围 1..1800。
+    priority: P0
+    acceptance_criteria:
+    - id: AC-ESC-005a
+      given: 'TTY 交互输入 yes 的 rule_hit 阻断记录'
+      when: '执行 allow-once'
+      then: '创建 10 字段 grant 文件（grant_id/created_at/expires_at/rules/reasons/original_reason/evidence_seq/request_body_sha256/source=cli-allow-once/confirmed=true），mode 0600，expires_at-created_at=ttl 秒'
+    - id: AC-ESC-005b
+      given: '非 TTY（含 stdin 已写 yes）'
+      when: '执行 allow-once'
+      then: 'exit 1，stderr 提示 allow-once requires an interactive terminal，不创建文件'
+    - id: AC-ESC-005c
+      given: 'TTY 但输入 y/空/EOF/no'
+      when: '执行 allow-once'
+      then: 'exit 1，不创建文件'
+    - id: AC-ESC-005d
+      given: 'TTY 且 CI=true 或 CI=1'
+      when: '执行 allow-once'
+      then: 'exit 1，不创建文件'
+    - id: AC-ESC-005e
+      given: '--ttl 0/1801/非整数/负数'
+      when: '执行 allow-once'
+      then: 'exit 1，不创建文件'
+    - id: AC-ESC-005f
+      given: '最近记录 reason=url_secret 或 checker error'
+      when: '执行 allow-once'
+      then: 'exit 1 说明 reason 不可逃生，不创建文件'
+    - id: AC-ESC-005g
+      given: 'evidence 最后一条 blocked_before_forward 含多个阻断规则（其中 warn-only 规则也存在）'
+      when: '执行 allow-once'
+      then: 'grant.rules 只含经 isBlockingFinding 判定的阻断规则（不膨胀为 warn 规则）'
+    - id: AC-ESC-005h
+      given: 'evidence 中没有 blocked_before_forward 记录'
+      when: '执行 allow-once'
+      then: 'exit 1，不创建文件'
+    - id: AC-ESC-005i
+      given: '--seq 指向精确记录 / 指向非 blocked_before_forward 记录'
+      when: '执行 allow-once'
+      then: '命中时使用该记录；非阻断记录 exit 1 不创建文件'
+    - id: AC-ESC-005j
+      given: 'allow-once 成功'
+      when: '检查输出'
+      then: '摘要含 seq/ts/reason/rules/reasons/request_body_sha256；成功输出含 grant_id/expires_at/waived rules；README 命令表更新为 12 个'
+    - id: AC-ESC-005k
+      given: '默认非 TTY 路径（不注入 isTTY）'
+      when: '执行 allow-once'
+      then: '测试或 e2e 覆盖拒绝行为（不依赖交互终端）'
+    - id: AC-ESC-005l
+      given: 'evidence 文件轮转/替换'
+      when: '执行 allow-once'
+      then: '不跨文件校验 seq；摘要打印 ts 与 request_body_sha256 供用户核对（KNOWN-ISSUES 记录 caveat）'
+    - id: AC-ESC-005m
+      given: '10,000 行 evidence（含无法解析行）'
+      when: '执行 allow-once 默认路径'
+      then: '选中最后一条 blocked_before_forward，不崩溃，流式读取不保留整份文件'
+  - id: REQ-ESC-006
+    title: 网关 grant 消费与留痕
+    description: GatewayConfig.escapeGrantDir 配置才启用；仅在 pre-forward 502 且 reason 可逃生时匹配未过期并覆盖全部阻断原因的 grant；消费用唯一目标名 rename 作为唯一裁决（ENOENT/EEXIST 未匹配，其它错误 claim_failed）；burn-on-attempt；逃生留痕与响应侧不豁免。
+    priority: P0
+    acceptance_criteria:
+    - id: AC-ESC-006a
+      given: 'rule_hit 阻断且存在覆盖 grant'
+      when: '请求到达网关'
+      then: '返回 200，上游收到 body，grant 改名为 .used.<pid>.<hex>.<ms>.json，evidence 为 allowed + 保留 findings + escape 字段，无顶层 reason'
+    - id: AC-ESC-006b
+      given: 'shape_partial_coverage 且存在 reasons 含 shape_partial_coverage 的 grant'
+      when: '请求到达网关'
+      then: '请求被放行且留痕'
+    - id: AC-ESC-006c
+      given: 'grant 已过期'
+      when: '同 body 再次阻断'
+      then: '仍 502，grant 未消费，retry.same_body=true，escape.note=expired'
+    - id: AC-ESC-006d
+      given: '阻断规则集 {A,B}，grant 仅 {A}'
+      when: '请求被判定'
+      then: '仍 502，grant 不被消费，escape.note=insufficient 固定文案'
+    - id: AC-ESC-006e
+      given: '同一覆盖 grant 的第二次同 body 请求'
+      when: '到达网关'
+      then: '单次已消费，仍被阻断'
+    - id: AC-ESC-006f
+      given: '未配置 escapeGrantDir'
+      when: '请求本可逃生'
+      then: '不放行，不读取不消费目录，502 escape.available=false'
+    - id: AC-ESC-006g
+      given: '不可逃生 reason 且目录中有覆盖 grant'
+      when: '请求被判定'
+      then: '不放行，grant 未消费'
+    - id: AC-ESC-006h
+      given: '并发/重复消费同一 grant'
+      when: '两个请求同时尝试'
+      then: '恰一个成功、另一个未匹配；恰一个 .used 文件；不依赖覆盖语义'
+    - id: AC-ESC-006i
+      given: '逃生后的响应命中阻断规则'
+      when: '扫描响应'
+      then: '响应侧仍阻断/终止，不豁免'
+    - id: AC-ESC-006j
+      given: '含 escape 记录的 evidence 链'
+      when: '执行 llmveto verify'
+      then: '通过，evidence_version=1'
+    - id: AC-ESC-006k
+      given: '逃生放行后上游连接失败/5xx'
+      when: '写入 evidence'
+      then: 'grant 已消耗；请求失败；第二次同 body 502；evidence 带 escape + findings + 既有上游失败 action_taken，不错误重放行'
+    - id: AC-ESC-006l
+      given: '各类 grant 状态（无/过期/不覆盖/覆盖但 rename 非 ENOENT/EEXIST 失败/充分消费成功/逃生未启用/不可逃生）'
+      when: '生成 502'
+      then: 'escape.note 按 claim_failed > insufficient > expired 至多一个；无 note 或对应固定文案；claim_failed 另写 stderr 告警；逃生未启用或不可逃生时缺席'
+    - id: AC-ESC-006m
+      given: 'rename 失败（注入 ENOENT/EEXIST 与非 ENOENT/EEXIST 错误）'
+      when: '消费 grant'
+      then: 'ENOENT/EEXIST → 未匹配无 note；EPERM/EIO 等 → claim_failed（note + stderr）；均不抛异常、不留半消费状态'
+  - id: REQ-ESC-007
+    title: evidence 可选 escape 字段
+    description: EvidenceRecord 新增可选 escape（7 字段含 grant_id），缺席即无键；participates in canonical hash；evidence_version 保持 1；validateEvidence 校验并报 escape 前缀错误。
+    priority: P1
+    acceptance_criteria:
+    - id: AC-ESC-007a
+      given: '旧 evidence 记录'
+      when: '执行 verify'
+      then: '仍通过（version 1 兼容）'
+    - id: AC-ESC-007b
+      given: '无 escape 的新记录'
+      when: '序列化'
+      then: '键集合与旧记录一致（不出现 escape 键或 null）'
+    - id: AC-ESC-007c
+      given: '带 escape 的记录'
+      when: 'verify 或篡改 escape 后 verify'
+      then: '原记录通过；篡改导致 verify 失败（参与 canonical hash）'
+    - id: AC-ESC-007d
+      given: 'escape 缺失字段/错误类型/无效日期'
+      when: 'validateEvidence'
+      then: '错误信息包含 escape 前缀；合法形状通过；只有逃生放行的记录携带该字段'
+  - id: REQ-ESC-008
+    title: 文档同批与 DSH 契约
+    description: 双语 README/QUICKSTART/KNOWN-ISSUES/CHANGELOG/VERSION 同批；502 契约文档含字段表与两型示例；边界与 caveat 写入 KNOWN-ISSUES；命令计数 12；全量门禁通过。
+    priority: P1
+    acceptance_criteria:
+    - id: AC-ESC-008a
+      given: '中英 README'
+      when: '运行 check-readme-parity'
+      then: '通过；命令表与 502 字段一致，命令数为 12'
+    - id: AC-ESC-008b
+      given: '502 契约文档'
+      when: '检查'
+      then: '包含字段表、coverage_gap 与 content_rule_hit 示例、不可逃生示例、DSH 渲染建议'
+    - id: AC-ESC-008c
+      given: 'KNOWN-ISSUES'
+      when: '检查'
+      then: '包含 pre-forward only、mid-stream 无逃生、TTY/CI 非安全边界与 PTY 绕过、burn-on-attempt、claim/evidence 崩溃窗口、LRU 进程内、evidence 轮转 --seq、非法 UTF-8 归一化、hit_sha256 可猜、Windows mode、DSH follow-up'
+    - id: AC-ESC-008d
+      given: 'VERSION 与 package.json'
+      when: '比较'
+      then: '一致；CHANGELOG 同批'
+    - id: AC-ESC-008e
+      given: '全量验证'
+      when: '运行 typecheck/biome/vitest/coverage/orphan-exports/xp-gate check --all'
+      then: '全部通过；passed 且 failed=0'
   v2bc_sprint:
     spec_id: SPEC-V2bC-001
     sprint: sprint-v2bc

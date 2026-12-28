@@ -18,7 +18,9 @@ import type { PolicyInput } from "../policy/engine.ts";
 import type { CanaryRequestMeta } from "./core.ts";
 import type { createDangerousCommandDedup } from "../checkers/dangerous-command-scan.ts";
 import type { BehaviorScenario } from "../policy/engine.ts";
-import { decideRequestAndResponse, pickScenario } from "../policy/engine.ts";
+import { decide, decideRequestAndResponse, pickScenario } from "../policy/engine.ts";
+import { blockingCauseOf } from "./blocking-cause.ts";
+import type { EscapeApplication } from "./escape-gate.ts";
 import { resolveActionTaken } from "../policy/mapping.ts";
 import { buildMergedToolCallScanUnit, createToolCallArgsMerger } from "./scan-unit.ts";
 import { STREAM_BUDGET } from "./budget-tiers.ts";
@@ -61,6 +63,8 @@ export interface StreamOutcome {
   readonly canaryMeta: CanaryRequestMeta | null;
   /** 上游自报的响应模型；流式下这是唯一可靠来源（body 恒为空）。 */
   readonly modelResponded?: string | null;
+  /** REQ-ESC-006：请求侧逃生留痕。 */
+  readonly escape?: EscapeApplication;
 }
 
 /** 流式状态机与判定函数需要的**非扫描**钩子（由 core 注入，避免本模块反向依赖 core）。 */
@@ -119,6 +123,8 @@ export interface StreamParams {
   readonly canaryMeta: CanaryRequestMeta | null;
   readonly gwReasons: readonly string[] | undefined;
   readonly cmdDedup: ReturnType<typeof createDangerousCommandDedup>;
+  /** REQ-ESC-006：请求侧逃生留痕（透传到 outcome/evidence）。 */
+  readonly escape?: EscapeApplication;
 }
 
 /** 流式交付的跨帧可变状态：扫描窗口、归并桶与交付计数同住一处，收束时由 getter 读真值。 */
@@ -135,6 +141,8 @@ interface StreamState {
   /** 危险命令去重（0.6.0）：与请求侧共持一份，响应里复述请求中的同一命令不再二次告警。 */
   readonly cmdDedup: ReturnType<typeof createDangerousCommandDedup>;
   readonly allFindings: EvidenceFinding[];
+  /** REQ-ESC-006：请求逃生已豁免的请求侧 finding 不再参与响应阶段阻断。 */
+  readonly escape?: EscapeApplication;
   /** 最近一帧上报的响应模型（上游逐帧自报；全流一致是常态，取最后一次以便缺帧时不丢）。 */
   respondedModel: string | null;
   /** 逐帧去重账本：仅观测类 checker 的重复留痕被合并（见 CheckerSpec.dedupeStreamFindings）。 */
@@ -156,6 +164,8 @@ interface StreamState {
   terminated: boolean;
   degradedSeen: boolean;
   mergedOverflowReported: boolean;
+  /** 响应侧阻断归因：最近一次 veto 的主规则 id（预算耗尽不带）。 */
+  vetoRuleId: string | undefined;
 }
 
 /**
@@ -203,12 +213,35 @@ function scanDelivered(st: StreamState, text: string): ScanVerdict {
   // 流式语义），用逐帧原文另做一遍去重扫描会丢跨帧命中（2026-11-24 实测回归）。
   const inputs = scan.inputs;
   st.allFindings.push(...st.helpers.flatten(inputs, st.findingLedger));
-  const d = decideRequestAndResponse(st.requestInputs, inputs, {
-    acceptedRules: st.core.acceptedRules(),
+  const d = deliveryDecision(st, inputs);
+  if (d.degraded) st.degradedSeen = true;
+  if (d.action === "block") {
+    st.vetoRuleId = responseBlockRuleId(st, inputs);
+    return "block";
+  }
+  st.vetoRuleId = undefined;
+  return "continue";
+}
+
+/**
+ * 交付阶段的判定域（REQ-ESC-006）：请求侧逃生已豁免的 finding 不得在后续帧再次
+ * 阻断同一请求——逃生请求的响应阶段只判响应输入；未逃生时保持既有的合并判定。
+ */
+function deliveryDecision(st: StreamState, inputs: readonly PolicyInput[]): ReturnType<typeof decideRequestAndResponse> {
+  const acceptedRules = st.core.acceptedRules();
+  if (st.escape !== undefined) return decide(inputs, { acceptedRules });
+  return decideRequestAndResponse(st.requestInputs, inputs, {
+    acceptedRules,
     ...spansProp(st.instructionSpans),
   });
-  if (d.degraded) st.degradedSeen = true;
-  return d.action === "block" ? "block" : "continue";
+}
+
+/** 响应输入单独归因（请求输入在流进入前已判定，不参与 veto 的 rule_id）。 */
+function responseBlockRuleId(st: StreamState, inputs: readonly PolicyInput[]): string | undefined {
+  const acceptedRules = st.core.acceptedRules();
+  const responseDecision = decide(inputs, { acceptedRules });
+  if (responseDecision.action !== "block") return undefined;
+  return blockingCauseOf(inputs, responseDecision, { acceptedRules }).primary?.ruleId;
 }
 
 /**
@@ -236,6 +269,10 @@ function scanMergedArgs(st: StreamState, threatOf: (id: string) => string | unde
     reportArgsOverflow(st, threatOf);
     return true;
   }
+  return scanMergedPayload(st);
+}
+
+function scanMergedPayload(st: StreamState): boolean {
   const merged = st.argsMerger.mergedText();
   const calls = st.argsMerger.calls();
   if (!hasMergedPayload(merged, calls)) return false;
@@ -244,12 +281,13 @@ function scanMergedArgs(st: StreamState, threatOf: (id: string) => string | unde
   const dedupInputs = st.core.scanWithDangerousCommandDedup(mergedUnit, st.cmdDedup);
   const inputs = st.helpers.withDedupScan(st.responseMeta, scan.inputs, dedupInputs);
   st.allFindings.push(...st.helpers.flatten(inputs, st.findingLedger));
-  const d = decideRequestAndResponse(st.requestInputs, inputs, {
-    acceptedRules: st.core.acceptedRules(),
-    ...spansProp(st.instructionSpans),
-  });
+  const d = deliveryDecision(st, inputs);
   if (d.degraded) st.degradedSeen = true;
-  return d.action === "block";
+  if (d.action === "block") {
+    st.vetoRuleId = responseBlockRuleId(st, inputs);
+    return true;
+  }
+  return false;
 }
 
 type FrameStep =
@@ -370,7 +408,7 @@ async function* streamSseFrames(
     // （AC-VETO-014：delivered_chunks 反映真实交付数，不可因后帧 veto 而回退）。
     yield* batch.texts;
     if (batch.veto) {
-      yield encodeVetoEvent(st.deliveredChunks, st.budgetExhausted ? "scan_budget_exhausted" : "rule_hit");
+      yield encodeVetoEvent(st.deliveredChunks, st.budgetExhausted ? "scan_budget_exhausted" : "rule_hit", st.vetoRuleId);
       st.terminated = true;
       return;
     }
@@ -389,13 +427,13 @@ async function* flushStreamTail(st: StreamState, threatOf: (id: string) => strin
     return;
   }
   if (scanPendingTail(st) !== "continue") {
-    yield encodeVetoEvent(st.deliveredChunks, st.budgetExhausted ? "scan_budget_exhausted" : "rule_hit");
+    yield encodeVetoEvent(st.deliveredChunks, st.budgetExhausted ? "scan_budget_exhausted" : "rule_hit", st.vetoRuleId);
     st.terminated = true;
     return;
   }
   yield st.pending;
   if (scanMergedArgs(st, threatOf)) {
-    yield encodeVetoEvent(st.deliveredChunks, "rule_hit");
+    yield encodeVetoEvent(st.deliveredChunks, "rule_hit", st.vetoRuleId);
     st.terminated = true;
     return;
   }
@@ -403,21 +441,28 @@ async function* flushStreamTail(st: StreamState, threatOf: (id: string) => strin
   yield flushHeld(st);
 }
 
+function emptyStreamAction(degraded: boolean): ActionTaken {
+  const actions: readonly ActionTaken[] = degraded ? ["allowed", "degraded_observational"] : ["allowed"];
+  return resolveActionTaken(actions);
+}
+
+function escapeProp(app: EscapeApplication | undefined): { escape?: EscapeApplication } {
+  return app === undefined ? {} : { escape: app };
+}
+
 /** 上游 200 但无响应体：按"零交付 + 场景 3"收束（reason / 降级仍取请求侧结果）。 */
 function emptyStreamOutcome(p: StreamParams): StreamOutcome {
   return {
     status: HTTP_STATUS.OK,
     body: "",
-    actionTaken: resolveActionTaken([
-      "allowed",
-      ...(p.degraded ? (["degraded_observational"] as const) : []),
-    ]),
+    actionTaken: emptyStreamAction(p.degraded),
     findings: [...p.reqFindings],
     reason: p.helpers.reasonOf(p.reqFindings, p.gwReasons),
     forwardedBody: p.forwardedBody, canaryMeta: p.canaryMeta,
     deliveredChunks: 0,
     scenario: "3",
     modelResponded: null,
+    ...escapeProp(p.escape),
   };
 }
 
@@ -440,6 +485,7 @@ function initialState(p: StreamParams, reqFindings: readonly EvidenceFinding[]):
     // 缺席/unknown 时传 undefined → 既有 Chat 投影路径（零行为变化）。
     argsMerger: createToolCallArgsMerger(wireFormatOf(p.responseMeta)),
     cmdDedup: p.cmdDedup,
+    ...escapeProp(p.escape),
     allFindings: [...reqFindings],
     respondedModel: null,
     findingLedger: new Map(),
@@ -455,6 +501,7 @@ function initialState(p: StreamParams, reqFindings: readonly EvidenceFinding[]):
     // 收束时（即便无 veto）action_taken 如实降级为 degraded_observational。
     degradedSeen: p.degraded,
     mergedOverflowReported: false,
+    vetoRuleId: undefined,
   };
 }
 
@@ -495,6 +542,7 @@ export function handleStreaming(
     get deliveredChunks(): number { return st.deliveredChunks; },
     get scenario(): BehaviorScenario { return pickScenario({ side: "response", transport: "stream", deliveredChunks: st.deliveredChunks }); },
     get modelResponded(): string | null { return st.respondedModel; },
+    ...escapeProp(p.escape),
   };
 }
 

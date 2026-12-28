@@ -49,6 +49,17 @@ export interface ResponseDelivered {
   readonly delivered_chunks: number;
 }
 
+/** REQ-ESC-007：单次逃生放行的授权留痕（仅逃生成功的记录携带；缺席 = 无逃生）。 */
+export interface EvidenceEscape {
+  readonly grant_id: string;
+  readonly original_reason: string;
+  readonly waived_rules: readonly string[];
+  readonly waived_reasons: readonly string[];
+  readonly created_at: string;
+  readonly expires_at: string;
+  readonly source: "cli-allow-once";
+}
+
 /** 契约 #4 全部 ✅ 必填字段。 */
 export interface EvidenceRecord {
   readonly evidence_version: 1;
@@ -83,6 +94,8 @@ export interface EvidenceRecord {
   readonly record_hash: string; // hex sha256
   readonly canary: null;
   readonly body_capture: BodyCapture;
+  /** 可选逃生留痕；缺席时键整体不出现（不是 null）。 */
+  readonly escape?: EvidenceEscape;
 }
 
 /**
@@ -137,7 +150,51 @@ const FIELD_VALIDATORS: readonly ((
     },
   ),
   (r, push) => { if ("canary" in r && r.canary !== null) push("canary must be null in v1"); },
+  (r, push) => { checkEscape(r, push); },
 ];
+
+function isNonEmptyString(v: unknown): boolean {
+  return typeof v === "string" && v.length > 0;
+}
+
+function isStringArray(v: unknown): boolean {
+  return Array.isArray(v) && v.every((s) => typeof s === "string");
+}
+
+function isIsoDate(v: unknown): boolean {
+  return typeof v === "string" && !Number.isNaN(Date.parse(v));
+}
+
+const ESCAPE_ID_FIELDS = ["grant_id", "original_reason"] as const;
+const ESCAPE_ARRAY_FIELDS = ["waived_rules", "waived_reasons"] as const;
+const ESCAPE_DATE_FIELDS = ["created_at", "expires_at"] as const;
+
+/** 逐字段收集 escape 的校验错误（在场时调用），前缀统一 escape.。 */
+function escapeFieldErrors(x: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const f of ESCAPE_ID_FIELDS) {
+    if (!isNonEmptyString(x[f])) out.push(`escape.${f}: non-empty string required`);
+  }
+  if (x.source !== "cli-allow-once") out.push("escape.source: must be cli-allow-once");
+  for (const f of ESCAPE_ARRAY_FIELDS) {
+    if (!isStringArray(x[f])) out.push(`escape.${f}: string array required`);
+  }
+  for (const f of ESCAPE_DATE_FIELDS) {
+    if (!isIsoDate(x[f])) out.push(`escape.${f}: ISO-8601 string required`);
+  }
+  return out;
+}
+
+/** REQ-ESC-007：escape 可选位校验（键缺席合法；在场则逐字段校验，错误前缀 escape:）。 */
+function checkEscape(r: Record<string, unknown>, push: (m: string) => void): void {
+  if (!("escape" in r)) return;
+  const e = r.escape;
+  if (typeof e !== "object" || e === null || Array.isArray(e)) {
+    push("escape: must be an object when present");
+    return;
+  }
+  for (const err of escapeFieldErrors(e as Record<string, unknown>)) push(err);
+}
 
 /** 必填键缺席检查。 */
 function collectMissing(r: Record<string, unknown>): string[] {

@@ -42,14 +42,20 @@
 | **告警** | 依赖定向注入：强制开启 install hook，或内联代码加载你没要求的包 |
 | **留痕** | 每个请求与响应进一条 append-only 哈希链，可用 `llmveto verify` 校验 |
 | **诊断** | 可选开启、有界、脱敏的覆盖缺口诊断（`LLMVETO_COVERAGE_DIAGNOSTICS=1`）：stderr 行 + 每进程轮转 JSONL；不落完整命中值 |
+| **解释与逃生** | 每个 pre-forward 502 给出真实阻断规则/checker/偏移、脱敏命中摘要、可执行建议与同 body 重试状态；逃生启用时提供人机确认的单次 grant（`llmveto allow-once`）——见 [docs/plans/2026-12-24-502-contract.md](docs/plans/2026-12-24-502-contract.md) |
 
 **8 个 checker 里有 3 个命中即阻断**：`egress-secret-scan`、`invisible-unicode-scan`、
 `tool-call-shape`；其余 5 个只告警。告警级 checker 里有两条规则命中可升为阻断：
 `credential-file-read`（在 `dangerous-command-scan`）与 `canary-detected-in-response`
 （在 `canary-return-scan`）。权威映射见 [`src/policy/mapping.ts`](src/policy/mapping.ts)。
 
-阻断路径上是 **fail-closed**：checker 崩溃或超时一律阻断，不放行。前置拒绝的响应还会给出
-原因类别和静态建议，不回显命中内容。本版仅解释类别，不提供请求关联或证据查询命令。
+阻断路径上是 **fail-closed**：checker 崩溃或超时一律阻断，不放行。请求转发前的阻断响应（502）
+是自解释的：给出**真实阻断**的规则与 checker（不会把先出现的 warn-only 规则当原因）、偏移、
+脱敏命中摘要（短前缀、长度、SHA-256——绝不回显完整命中文本）、原样重试是否还会被拦，以及
+可执行的修复建议。逃生启用时（`llmveto start` 默认启用）还会给出 `llmveto allow-once`：
+本机终端、人机确认、单次、有期限，只针对这一次 pre-forward 阻断，并在 evidence 留痕。
+响应侧与流中阻断仍按原策略执行，且没有逃生通道。字段级契约与示例见
+[docs/plans/2026-12-24-502-contract.md](docs/plans/2026-12-24-502-contract.md)。
 
 ## 它不做什么
 
@@ -153,6 +159,7 @@ baseURL 指向 `127.0.0.1`——不需要证书，也不需要流量拦截。
 | [docs/delphi-panel.md](docs/delphi-panel.md) | 评审专家团配置（opencode + 三个不同评审模型） |
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | 完整环境变量参考——全部变量、默认值、由哪个进程读取 |
 | [docs/supply-chain.md](docs/supply-chain.md) | 供应链卫生：依赖锁定、构建来源、验证发布产物来自这份源码、以及为何拒绝未核验的运行时依赖（`npm run check:supply-chain`） |
+| [docs/plans/2026-12-24-502-contract.md](docs/plans/2026-12-24-502-contract.md) | 结构化 502 契约：字段表、内容规则与覆盖缺口两型示例、重试/逃生语义、DSH 渲染建议（DSH 侧实现不在本仓库范围） |
 | [docs/signed-envelope-reservation.md](docs/signed-envelope-reservation.md) | 仅观察：预留的已签名响应信封消费位（纯类型、默认关闭）与明确的"不做"清单——不做语义意图判断 / 危险命令 allowlist / embedding 检测 / 默认指纹 patrol / 自研签名-ZK-TEE |
 
 ## 架构（v1）
@@ -190,6 +197,7 @@ TLS 拦截覆盖这类客户端：网关接受 `CONNECT`，出示由本地 CA �
 冒充任何 HTTPS 站点。开启它是刻意的取舍，不是默认值。
 
 ```bash
+llmveto allow-once [--ttl <seconds>] [--seq <n>]  # 本机交互式单次逃生 grant，仅针对一次 pre-forward 阻断
 llmveto tls init                     # 生成本地 CA（私钥 0600、目录 0700）
 export LLMVETO_TLS_INTERCEPT=1       # 启用
 export LLMVETO_TLS_ALLOWLIST=api.anthropic.com,api.openai.com
@@ -340,7 +348,7 @@ llmveto stop
 
 ## CLI
 
-命令集共 11 个，无 stub——每个命令都做它声明的事，或如实报出不能用。分发物为 `dist/cli/index.js`（`llmveto`）；开发态用 `bun run llmveto <cmd>` 或 `bun run src/cli/index.ts <cmd>`：
+命令集共 12 个，无 stub——每个命令都做它声明的事，或如实报出不能用。分发物为 `dist/cli/index.js`（`llmveto`）；开发态用 `bun run llmveto <cmd>` 或 `bun run src/cli/index.ts <cmd>`：
 
 **首次运行**：先 `llmveto start`，再 `LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config`。
 不做第二步的话，`doctor` 会对每个受管配置报 drift 并返回非零——那是检查在工作，不是坏了。

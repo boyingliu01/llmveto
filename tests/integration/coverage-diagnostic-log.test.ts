@@ -67,7 +67,10 @@ it("writes one redacted JSONL record per coverage gap and shares the body hash w
       const text = await response.text();
       expect(response.status).toBe(502);
       expect(text).not.toContain(secret);
-      expect(text).not.toContain("rule_id");
+      const err = JSON.parse(text).error;
+      expect(err).toMatchObject({ code: "llmveto:rejected", type: "coverage_gap", rule_id: "anthropic-sk-ant", checker: "egress-secret-scan", blocking_rules: [] });
+      expect(err.hit.prefix).toBe("sk-ant-a…");
+      expect(err.hit.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(text).not.toContain("hit_sha256");
     }
     const raw = readFileSync(join(diagDir, `gateway.diagnostics.${pid}.jsonl`), "utf8");

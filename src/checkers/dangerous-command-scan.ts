@@ -8,6 +8,7 @@ import type {
   StreamChecker,
 } from "../shared/types.ts";
 import { matchesPrivateRange } from "../shared/private-address.ts";
+import { hitDigestOf } from "../shared/hit-digest.ts";
 import { scanTexts } from "../shared/types.ts";
 
 /**
@@ -613,13 +614,14 @@ function scanTextsWithText(texts: readonly string[], withOffsets: boolean, ctx: 
 }
 
 function toFindings(hits: readonly RuleHit[]): readonly Finding[] {
-  return hits.map(({ rule, offsets }) => ({
+  return hits.map(({ rule, offsets, text }) => ({
     checker: CHECKER_ID,
     threat: THREAT,
     verdict: "finding",
     severity: rule.severity,
     rule_id: rule.id,
     ...(offsets.length > 0 ? { offsets } : {}),
+    ...(BLOCKING_RULE_IDS.has(rule.id) ? { hit: hitDigestOf(text) } : {}),
   }));
 }
 

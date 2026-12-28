@@ -32,6 +32,8 @@ import { loadWatchList } from "../audit/watch-list.ts";
 import { ensureCa } from "../tls/ca.ts";
 import { probeTlsState } from "../tls/state.ts";
 import { dispatchAudit } from "./audit-commands.ts";
+import { cmdAllowOnce } from "./allow-once.ts";
+import { GRANT_DIR_NAME } from "../gateway/escape-grants.ts";
 import { evidenceFile, globalWatchListPath, stateDir } from "./context.ts";
 import { dispatchFingerprint } from "./fingerprint-commands.ts";
 import type { CliCommand, CliCtx, CliResult } from "./types.ts";
@@ -86,6 +88,7 @@ const HANDLERS: Readonly<Record<CliCommand, (ctx: CliCtx, args: readonly string[
   audit: (ctx, args) => dispatchAudit(ctx, args),
   tls: (ctx, args) => cmdTls(ctx, args),
   evidence: (ctx, args) => dispatchEvidence(ctx, args),
+  "allow-once": (ctx, args) => cmdAllowOnce(ctx, args),
 };
 
 /** 命令名从 HANDLERS 的键派生——两处各写一遍时它们必然漂移（见 HANDLERS 注释）。 */
@@ -357,6 +360,8 @@ function buildGatewayConfig(
     ...canaryRoutesFrom(env),
     coverageDiagnostics: diagnostics,
     ...optionalDiagnosticSink(diagnostics, dir),
+    // REQ-ESC-005/006：逃生 grant 目录与 gateway.pid 同级；库调用方缺省不启用。
+    escapeGrantDir: join(dir, GRANT_DIR_NAME),
   };
 }
 

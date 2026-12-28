@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { renderRejectionBody } from "./rejection-diagnostics.ts";
+import { diagnose, renderRejectionBody, type BlockDetail, type DiagnosisType } from "./rejection-diagnostics.ts";
 import { checkersFor, CHECKER_THREAT_BY_ID, REGISTRY } from "./registry.ts";
 import { handleStreaming } from "./stream-delivery.ts";
 import { HTTP_STATUS } from "../shared/http-status.ts";
@@ -11,12 +11,17 @@ import { judgeRequest } from "./request-verdict.ts";
 import { tryParseJson } from "./sse-tee.ts";
 import type { WireFormat } from "./protocols/types.ts";
 import { protocolFor } from "./protocols/table.ts";
-import { judgeShape, shapeVerdict } from "./protocols/outcome.ts";
-import { type PolicyDecision, decideRequestAndResponse, pickTopReasonFromErrorFindings, type BehaviorScenario } from "../policy/engine.ts";
+import { judgeShape, shapeVerdict, type CoverageHit } from "./protocols/outcome.ts";
+import type { BlockingCause, BlockingHit } from "./blocking-cause.ts";
+import { BlockHistory } from "./block-history.ts";
+import { attemptEscape, escapeNoteText, type EscapeApplication } from "./escape-gate.ts";
+import { isEscapableReason } from "./escape-grants.ts";
+import type { BlockResult } from "./request-verdict.ts";
+import { type PolicyDecision, decide, decideRequestAndResponse, pickTopReasonFromErrorFindings, type BehaviorScenario } from "../policy/engine.ts";
 import type { PolicyInput } from "../policy/engine.ts";
 import { resolveActionTaken } from "../policy/mapping.ts";
 import { directionsOf } from "../shared/types.ts";
-import { isValidRuleId, ruleHitReason } from "../shared/vocab.ts";
+import { isRuleHitReason, isValidRuleId, ruleHitReason } from "../shared/vocab.ts";
 import type {
   CheckerResult,
   CheckerSpec,
@@ -127,6 +132,11 @@ export interface GatewayConfig {
   readonly coverageDiagnostics?: boolean;
   /** CLI 注入的 JSONL sink；缺省 = 仅 stderr（库调用方），不构造记录、不写文件。 */
   readonly coverageDiagnosticSink?: import("./coverage-diagnostics.ts").CoverageDiagnosticSink;
+  /**
+   * REQ-ESC-006：逃生 grant 目录（CLI 启动时 <state-dir>/escape-grants）。
+   * 缺省 = 逃生未启用：不读目录、不消费，502 的 escape.available=false。
+   */
+  readonly escapeGrantDir?: string;
 }
 
 /** SL-01/D-07：归并重投影单元的 meta 标记（advance:false 时由 core 统一打标，单一真相源）。 */
@@ -211,6 +221,8 @@ export class GatewayCore {
 
   /** 诊断 JSONL sink（构造时取一次；缺省 = 仅 stderr，库调用方默认）。 */
   readonly coverageDiagnosticSink: import("./coverage-diagnostics.ts").CoverageDiagnosticSink | undefined;
+  /** REQ-ESC-003：同 body 重试窗口（进程内 LRU，重启清空）。 */
+  readonly blockHistory = new BlockHistory();
 
   constructor(private readonly cfg: GatewayConfig) {
     this.canary = createCanaryStore(cfg);
@@ -230,6 +242,11 @@ export class GatewayCore {
 
   coverageDiagnosticsEnabled(): boolean {
     return this.cfg.coverageDiagnostics === true;
+  }
+
+  /** 逃生 grant 目录；undefined = 逃生未启用。 */
+  escapeGrantDir(): string | undefined {
+    return this.cfg.escapeGrantDir;
   }
 
   /**
@@ -572,6 +589,8 @@ export interface ChatOutcome {
   readonly modelResponded?: string | null;
   /** 诊断开启的 shape 阻断：与诊断记录共享的同一次 request_body_sha256（evidence 复用，不重算）。 */
   readonly requestBodySha256?: string;
+  /** REQ-ESC-006：本请求被单次逃生放行时的授权留痕（否则键缺席）。 */
+  readonly escape?: EscapeApplication;
 }
 
 /** 请求侧 block 早退：canary 编排尚未执行 ⇒ 无 gateway reason 可携带（恒空）。 */
@@ -597,41 +616,164 @@ function blockActions(degraded: boolean): readonly ("blocked_before_forward" | "
  * 顺序判断而不是 `a ?? b ?? c`：`??` 链让调用点在 CCN 上各记一个分支，
  * 而三级回退的**顺序**才是这里要表达的东西，顺序判断读起来也更直白。
  */
-function blockReasonOf(reqFindings: readonly EvidenceFinding[], overrideReason?: string): string | undefined {
+function ruleFromPrimary(primary: BlockingHit | undefined): string | undefined {
+  return primary === undefined ? undefined : ruleHitReason(primary.ruleId);
+}
+
+function reasonAfterChecks(reqFindings: readonly EvidenceFinding[], cause?: BlockingCause): string | undefined {
+  return ruleFromPrimary(cause?.primary) ?? ruleHitFindingReason(reqFindings);
+}
+
+function blockReasonOf(reqFindings: readonly EvidenceFinding[], overrideReason?: string, cause?: BlockingCause): string | undefined {
   if (overrideReason !== undefined) return overrideReason;
   const fromErrors = reasonOf(reqFindings);
   if (fromErrors !== undefined) return fromErrors;
-  return ruleHitFindingReason(reqFindings);
+  return reasonAfterChecks(reqFindings, cause);
 }
 
+/** 请求侧阻断（含 REQ-ESC-001/002 归因与结构化 detail）。 */
 /**
- * 请求侧阻断。
- * @param overrideReason 覆盖顶层 reason（SL-05 的形状判定用：形状阻断没有 finding，
- *   若沿用 `reasonOf(findings)` 就会写出空 reason——"阻断了但说不出为什么"正是本项目要避免的形态）
- *
- * 2026-12-02：阻断必须**总有**原因。三级取值——形状覆盖 > checker error 重放 >
- * 内容命中（`rule_hit:<rule_id>`）。此前第三级缺失，内容命中阻断的 reason 恒为空。
+ * 阻断 outcome：body 先算 SHA-256，detail 里查重试窗口（只在真实 pre-forward 阻断时记录）；
+ * 逃生成功路径不调用本函数。
  */
-function blockedBeforeForward(reqFindings: EvidenceFinding[], degraded: boolean, body: string, overrideReason?: string): ChatOutcome {
-  return blockedOutcome({ findings: reqFindings, actionTaken: resolveActionTaken(blockActions(degraded)), reason: blockReasonOf(reqFindings, overrideReason), body });
-}
-
-/** 阻断状态码保持兼容；body 由诊断表构造。 */
-const REJECT_STATUS = HTTP_STATUS.BAD_GATEWAY;
-
-/** 阻断 outcome 的组装（纯数据拼装，无分支）。 */
-function blockedOutcome(p: { readonly findings: EvidenceFinding[]; readonly actionTaken: ActionTaken; readonly reason: string | undefined; readonly body: string }): ChatOutcome {
+function blockedOutcome(p: {
+  readonly findings: EvidenceFinding[];
+  readonly actionTaken: ActionTaken;
+  readonly reason: string | undefined;
+  readonly body: string;
+  readonly detail: BlockDetail;
+  readonly requestBodySha256: string;
+}): ChatOutcome {
   return {
     status: REJECT_STATUS,
-    body: renderRejectionBody(p.reason),
+    body: renderRejectionBody(p.reason, p.detail),
     actionTaken: p.actionTaken,
     findings: p.findings,
     reason: p.reason,
     forwardedBody: p.body, canaryMeta: null, // block 前置：编排不进入，链上 sha = 客户端原体
     deliveredChunks: 0,
     scenario: "1",
+    requestBodySha256: p.requestBodySha256,
   };
 }
+
+interface BlockDetailParams {
+  readonly core: GatewayCore;
+  readonly body: string;
+  readonly reason: string;
+  readonly cause?: BlockingCause | undefined;
+  readonly shapeHit?: CoverageHit | undefined;
+  readonly escapeNote?: string | undefined;
+  readonly requestBodySha256?: string | undefined;
+}
+
+/** 归因字段：覆盖命中优先，其次规则主因；结构阻断/非规则原因不带这些键。 */
+function attributionFields(p: BlockDetailParams): Pick<BlockDetail, "ruleId" | "checker" | "offsets" | "hit" | "jsonPath" | "projectionStatus"> {
+  const shape = p.shapeHit;
+  if (shape !== undefined) {
+    return {
+      ruleId: shape.ruleId,
+      checker: "egress-secret-scan",
+      offsets: [shape.offset],
+      hit: shape.hit,
+      jsonPath: shape.jsonPath,
+      projectionStatus: shape.projectionStatus,
+    };
+  }
+  const primary = isRuleHitReason(p.reason) ? p.cause?.primary : undefined;
+  if (primary === undefined) return {};
+  return {
+    ruleId: primary.ruleId,
+    checker: primary.checker,
+    ...(primary.offsets !== undefined ? { offsets: primary.offsets } : {}),
+    ...(primary.hit !== undefined ? { hit: primary.hit } : {}),
+  };
+}
+
+function blockingRulesOfDetail(shape: CoverageHit | undefined, cause: BlockingCause | undefined): readonly string[] {
+  if (shape !== undefined) return [];
+  return cause?.blockingRules ?? [];
+}
+
+/** 组装 502 的结构化详情：规则/覆盖/命中摘要 + 重试窗口 + 逃生可用性与 note。 */
+function makeBlockDetail(p: BlockDetailParams): BlockDetail {
+  const requestBodySha256 = p.requestBodySha256 ?? sha256Hex(p.body);
+  const retrySameBody = p.core.blockHistory.seen(requestBodySha256);
+  const ruleCause = isRuleHitReason(p.reason) ? p.cause : undefined;
+  const escapeAvailable = p.core.escapeGrantDir() !== undefined && isEscapableReason(p.reason);
+  return {
+    type: diagnose(p.reason).type as DiagnosisType,
+    reason: p.reason,
+    requestBodySha256,
+    ...attributionFields(p),
+    blockingRules: blockingRulesOfDetail(p.shapeHit, ruleCause),
+    retrySameBody,
+    escapeAvailable,
+    ...(escapeAvailable && p.escapeNote !== undefined ? { escapeNote: p.escapeNote } : {}),
+  };
+}
+
+interface BlockOutcomeOptions {
+  readonly overrideReason?: string;
+  readonly cause?: BlockingCause;
+  readonly shapeHit?: CoverageHit;
+  readonly escapeNote?: string;
+  readonly requestBodySha256?: string;
+}
+
+/** 只构造阻断 outcome、不尝试逃生（形状降级等非逃生路径与逃生失败的共用出口）。 */
+function blockedOutcomeFor(
+  core: GatewayCore,
+  findings: EvidenceFinding[],
+  degraded: boolean,
+  body: string,
+  opts: BlockOutcomeOptions = {},
+): ChatOutcome {
+  const reason = blockReasonOf(findings, opts.overrideReason, opts.cause);
+  const detail = makeBlockDetail({
+    core,
+    body,
+    reason: reason ?? "unknown",
+    cause: opts.cause,
+    shapeHit: opts.shapeHit,
+    escapeNote: opts.escapeNote,
+    requestBodySha256: opts.requestBodySha256,
+  });
+  return blockedOutcome({
+    findings,
+    actionTaken: resolveActionTaken(blockActions(degraded)),
+    reason,
+    body,
+    detail,
+    requestBodySha256: detail.requestBodySha256,
+  });
+}
+
+/**
+ * 规则路径阻断（judgeRequest 的 blockWith）：先尝试消费覆盖 grant；成功则请求继续转发
+ * （findings 与 degraded 保留），失败则构造 502 并附 attempt.note。
+ */
+function ruleBlockOutcome(
+  core: GatewayCore,
+  findings: EvidenceFinding[],
+  degraded: boolean,
+  body: string,
+  cause: BlockingCause,
+): BlockResult<ChatOutcome> {
+  const reason = blockReasonOf(findings, undefined, cause);
+  const attempt = attemptEscape(core.escapeGrantDir(), { reason: reason ?? "unknown", blockingRules: cause.blockingRules });
+  if (attempt.escape !== undefined) return { kind: "escaped", escape: attempt.escape };
+  return {
+    kind: "blocked",
+    outcome: blockedOutcomeFor(core, findings, degraded, body, {
+      cause,
+      ...(attempt.note !== undefined ? { escapeNote: escapeNoteText(attempt.note) } : {}),
+    }),
+  };
+}
+
+/** 阻断状态码保持兼容；body 由诊断表构造。 */
+const REJECT_STATUS = HTTP_STATUS.BAD_GATEWAY;
 
 interface UpstreamFailureParams {
   readonly upstream: Awaited<ReturnType<typeof fetch>>;
@@ -641,6 +783,7 @@ interface UpstreamFailureParams {
   readonly forwardedBody: string;
   readonly canaryMeta: CanaryRequestMeta | null;
   readonly stream: boolean;
+  readonly escape?: EscapeApplication;
 }
 
 function upstreamFailureOutcome(p: UpstreamFailureParams): Promise<ChatOutcome> {
@@ -656,6 +799,7 @@ function upstreamFailureOutcome(p: UpstreamFailureParams): Promise<ChatOutcome> 
     forwardedBody: p.forwardedBody, canaryMeta: p.canaryMeta,
     deliveredChunks: 0,
     scenario: p.stream ? "3" : "2",
+    ...(p.escape !== undefined ? { escape: p.escape } : {}),
   }));
 }
 
@@ -712,6 +856,10 @@ function spansProp(
   return spans === undefined ? {} : { instructionSpans: spans };
 }
 
+function escapeProp(app: EscapeApplication | undefined): { escape?: EscapeApplication } {
+  return app === undefined ? {} : { escape: app };
+}
+
 interface NonStreamResponseParams {
   readonly core: GatewayCore;
   readonly text: string;
@@ -730,6 +878,8 @@ interface NonStreamResponseParams {
   readonly cmdDedup: ReturnType<typeof createDangerousCommandDedup>;
   /** 该请求是否走在受管路由上（响应侧闸门据此决定阻断还是只记录）。 */
   readonly managedRoute: boolean;
+  /** REQ-ESC-006：请求侧逃生留痕（透传到本交互 outcome 的 evidence）。 */
+  readonly escape?: EscapeApplication;
 }
 
 /**
@@ -749,14 +899,24 @@ function responseShapeReason(p: NonStreamResponseParams): string | undefined {
   return shapeVerdict("response", tryParseJson(p.text), null, p.managedRoute === true).reason ?? undefined;
 }
 
+/**
+ * 响应阶段的判定域（REQ-ESC-006）：请求逃生已豁免的请求侧 finding 不得在响应阶段
+ * 再次阻断同一请求——响应阶段只判响应输入。未逃生时保留既有的"请求+响应"合并判定。
+ */
+function responseDecisionFor(p: NonStreamResponseParams, combinedResp: readonly PolicyInput[]): ReturnType<typeof decideRequestAndResponse> {
+  const acceptedRules = p.core.acceptedRules();
+  if (p.escape !== undefined) return decide(combinedResp, { acceptedRules });
+  return decideRequestAndResponse(p.requestInputs, combinedResp, {
+    acceptedRules,
+    ...spansProp(p.instructionSpans),
+  });
+}
+
 function handleNonStreamResponse(p: NonStreamResponseParams): ChatOutcome {
   const combinedResp = scanResponseBothWays(p);
   const shapeReason = responseShapeReason(p);
   // 分组判定（#15）：请求输入带指令区间，响应输入不带——两者的 offset 不在同一坐标系。
-  const decision = decideRequestAndResponse(p.requestInputs, combinedResp, {
-    acceptedRules: p.core.acceptedRules(),
-    ...spansProp(p.instructionSpans),
-  });
+  const decision = responseDecisionFor(p, combinedResp);
   const findings = [...p.reqFindings, ...flattenFindings(combinedResp)];
   return decision.action === "block" || shapeReason !== undefined
     ? nonStreamBlockedOutcome(p, decision, findings, shapeReason)
@@ -793,6 +953,7 @@ function nonStreamBlockedOutcome(
     canaryMeta: p.canaryMeta,
     deliveredChunks: 0,
     scenario: "2",
+    ...(p.escape !== undefined ? { escape: p.escape } : {}),
   };
 }
 
@@ -813,6 +974,7 @@ function nonStreamAllowedOutcome(p: NonStreamResponseParams, decision: PolicyDec
     canaryMeta: p.canaryMeta,
     deliveredChunks: 1,
     scenario: "2",
+    ...(p.escape !== undefined ? { escape: p.escape } : {}),
   };
 }
 
@@ -841,10 +1003,40 @@ async function postToUpstream(url: string, forwardedBody: string, authorization:
  * 形状阻断 outcome：仅覆盖缺口阻断（`shape_partial_coverage`，唯一会写诊断记录的阻断）在诊断开启时
  * 携带已算出的 request_body_sha256，供 evidence 写入复用；其余形状阻断不为此多算一次 hash。
  */
-function shapeBlockOutcome(body: string, reason: string, coverageDiagnostic: import("./coverage-diagnostics.ts").CoverageDiagnosticContext | undefined): ChatOutcome {
-  const blocked = blockedBeforeForward([], false, body, reason);
-  if (coverageDiagnostic === undefined || reason !== "shape_partial_coverage") return blocked;
-  return { ...blocked, requestBodySha256: coverageDiagnostic.getRequestBodySha256() };
+interface ShapeGateResult {
+  readonly outcome?: ChatOutcome;
+  readonly escape?: EscapeApplication;
+}
+
+/** 形状阻断的逃生判定：命中并消费 grant → 继续转发；否则构造带 shapeHit 的 502。 */
+function shapeBlockOutcome(
+  core: GatewayCore,
+  body: string,
+  reason: string,
+  shapeHit: CoverageHit | undefined,
+  requestBodySha256?: () => string,
+): ShapeGateResult {
+  const attempt = attemptEscape(core.escapeGrantDir(), { reason, blockingRules: [] });
+  if (attempt.escape !== undefined) return { escape: attempt.escape };
+  return {
+    outcome: blockedOutcomeFor(core, [], false, body, {
+      overrideReason: reason,
+      ...(shapeHit !== undefined ? { shapeHit } : {}),
+      ...(attempt.note !== undefined ? { escapeNote: escapeNoteText(attempt.note) } : {}),
+      ...(requestBodySha256 !== undefined ? { requestBodySha256: requestBodySha256() } : {}),
+    }),
+  };
+}
+
+/** 仅当形状判定确实阻断时尝试逃生（非阻断/非受管路径不读 grant 目录）。 */
+function shapeGateOf(
+  core: GatewayCore,
+  body: string,
+  judge: { readonly blockReason?: string; readonly shape: { readonly coverageHit?: CoverageHit } },
+  requestBodySha256?: () => string,
+): ShapeGateResult {
+  if (judge.blockReason === undefined) return {};
+  return shapeBlockOutcome(core, body, judge.blockReason, judge.shape.coverageHit, requestBodySha256);
 }
 
 /** 诊断关闭 = 不构造；开启 = 延迟并记忆一次 sha256Hex(body)：只有真落记录或 shape 阻断时才计算。 */
@@ -871,18 +1063,21 @@ export async function handleChatCompletions(
   const reqParsed = tryParseJson(req.body);
   const coverageDiagnostic = coverageDiagnosticContext(core, req);
   const judge = judgeShape({ ...req, coverageDiagnostics: core.coverageDiagnosticsEnabled(), coverageDiagnostic }, reqParsed);
-  if (judge.blockReason !== undefined) return shapeBlockOutcome(req.body, judge.blockReason, coverageDiagnostic);
+  const shapeGate = shapeGateOf(core, req.body, judge, coverageDiagnostic?.getRequestBodySha256);
+  if (shapeGate.outcome !== undefined) return shapeGate.outcome;
+  const shapeEscape = shapeGate.escape;
   const degradedReason = judge.degradedReason;
   const reqScan = core.scanRequest(req.body, req.headers, transport, cmdDedup, shapeFormat(judge.shape), reqParsed);
   const reqVerdict = judgeRequest(reqScan.inputs, reqScan.scanUnit.meta, req.body, {
     acceptedRules: () => core.acceptedRules(),
     flatten: flattenFindings,
     declaredMeta: declaredToolsMeta,
-    blockWith: (f, degraded, body) => blockedBeforeForward(f, degraded, body),
+    blockWith: (f, degraded, body, cause) => ruleBlockOutcome(core, f, degraded, body, cause),
   });
   if (reqVerdict.outcome !== null) return reqVerdict.outcome;
+  const escapeApp = shapeEscape ?? reqVerdict.escape;
   // canary 注入编排（D-04）：先于 fetch，注入后体作为转发体；请求侧扫描仍以客户端原体为准。
-  const canaryStep = orchestrateCanary(core, { ...req, ...(judge.shape.format === null ? {} : { wireFormat: judge.shape.format }) });
+  const canaryStep = orchestrateCanary(core, canaryRequest(req, judge.shape));
   // 转发到 upstream（体 = 注入编排产出：受管路径为注入后体，其余为原体）
   const upstream = await postToUpstream(req.upstreamUrl, canaryStep.forwardedBody, req.headers.authorization);
   return deliverUpstream({
@@ -901,7 +1096,12 @@ export async function handleChatCompletions(
     canaryMeta: canaryStep.meta,
     gwReasons: gatewayReasonsOf(canaryStep.gatewayReason, degradedReason),
     managedRoute: req.managedRoute === true,
+    ...escapeProp(escapeApp),
   });
+}
+
+function canaryRequest(req: Parameters<typeof handleChatCompletions>[1], shape: { readonly format: WireFormat | null }): CanaryRequest {
+  return { ...req, ...(shape.format === null ? {} : { wireFormat: shape.format }) };
 }
 
 /** 该线格式是否支持 canary 注入（协议表是唯一权威：chat 为 true，其余为 false）。 */
@@ -942,6 +1142,8 @@ interface UpstreamDelivery {
   readonly managedRoute: boolean;
   /** 危险命令去重状态（请求侧已消费），透传给响应侧各路径。 */
   readonly cmdDedup: ReturnType<typeof createDangerousCommandDedup>;
+  /** REQ-ESC-006：请求侧逃生留痕。 */
+  readonly escape?: EscapeApplication;
 }
 
 async function deliverUpstream(d: UpstreamDelivery): Promise<ChatOutcome> {
@@ -954,6 +1156,7 @@ async function deliverUpstream(d: UpstreamDelivery): Promise<ChatOutcome> {
       forwardedBody: d.forwardedBody,
       canaryMeta: d.canaryMeta,
       stream: d.stream,
+      ...escapeProp(d.escape),
     });
   }
   if (!d.stream) {
@@ -970,6 +1173,7 @@ async function deliverUpstream(d: UpstreamDelivery): Promise<ChatOutcome> {
       gwReasons: d.gwReasons,
       cmdDedup: d.cmdDedup,
       managedRoute: d.managedRoute,
+      ...escapeProp(d.escape),
     });
   }
   // 流式：tee（逐帧交付逻辑独立成 handleStreaming，主 handler 只保留分支骨架）
@@ -991,6 +1195,7 @@ async function deliverUpstream(d: UpstreamDelivery): Promise<ChatOutcome> {
     canaryMeta: d.canaryMeta,
     gwReasons: d.gwReasons,
     cmdDedup: d.cmdDedup,
+    ...escapeProp(d.escape),
   }, (id) => CHECKER_THREAT_BY_ID[id]);
 }
 

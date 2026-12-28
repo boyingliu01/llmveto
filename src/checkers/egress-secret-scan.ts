@@ -1,3 +1,4 @@
+import { hitDigestOf } from "../shared/hit-digest.ts";
 import type {
   CheckerResult,
   Finding,
@@ -152,6 +153,8 @@ function hasPemBody(text: string, headStart: number): boolean {
 interface RuleScan {
   readonly matched: boolean;
   readonly offsets: number[];
+  /** 命中的首个投影原文（用于脱敏摘要；绝不写进 evidence findings）。 */
+  readonly hit?: string;
 }
 
 /** 逐个投影扫一条规则，首个命中的投影即停（同一 rule 只报一条）。 */
@@ -229,11 +232,11 @@ const PLACEHOLDER_MIN_RUN = 16;
  * 任何 `continue` 分支都可能留下错位的游标（同类缺陷已在 dangerous-command-scan 上
  * 实测导致无限循环）。`matchAll` 自持游标，也没有零宽命中这一档。
  */
-function scanOneProjection(rule: Rule, text: string, keepOffsets: boolean): string[] {
+function scanOneProjection(rule: Rule, text: string, keepOffsets: boolean): { readonly offset: string; readonly hit: string }[] {
   const offsetOf = (index: number): string => (keepOffsets ? String(index) : OFFSET_NOT_APPLICABLE);
   return [...text.matchAll(rule.re)]
     .filter((m) => isReportableHit(rule, text, m[0], m.index ?? 0))
-    .map((m) => offsetOf(m.index ?? 0));
+    .map((m) => ({ offset: offsetOf(m.index ?? 0), hit: m[0] }));
 }
 
 /** 逐个投影扫一条规则，首个命中的投影即停（同一 rule 只报一条）。 */
@@ -243,10 +246,18 @@ function scanProjections(rule: Rule, texts: readonly string[]): RuleScan {
     const hits = scanOneProjection(rule, texts[i]!, i === 0);
     if (hits.length === 0) continue;
     // 转义投影的偏移与原文长度口径不同，不可回指 → 不报 offsets（只有首个投影才报）
-    const offsets = hits.includes(OFFSET_NOT_APPLICABLE) ? [] : hits.map(Number);
-    return { matched: true, offsets };
+    const offsets = hits.some((h) => h.offset === OFFSET_NOT_APPLICABLE) ? [] : hits.map((h) => Number(h.offset));
+    return { matched: true, offsets, hit: hits[0]!.hit };
   }
   return { matched: false, offsets: [] };
+}
+
+function hitFieldsOf(scan: RuleScan): Pick<Finding, "offsets" | "hit"> {
+  return {
+    // 转义投影命中时无可靠位置（长度口径不同），只报规则命中这一事实
+    ...(scan.offsets.length > 0 ? { offsets: scan.offsets } : {}),
+    ...(scan.hit !== undefined ? { hit: hitDigestOf(scan.hit) } : {}),
+  };
 }
 
 function findingFor(rule: Rule, scan: RuleScan): Finding | null {
@@ -256,8 +267,7 @@ function findingFor(rule: Rule, scan: RuleScan): Finding | null {
     threat: "T1b",
     verdict: "finding",
     severity: "high",
-    // 转义投影命中时无可靠位置（长度口径不同），只报规则命中这一事实
-    ...(scan.offsets.length > 0 ? { offsets: scan.offsets } : {}),
+    ...hitFieldsOf(scan),
     rule_id: rule.id,
   };
 }

@@ -7,6 +7,9 @@ import type { CoverageReason, Direction, RecognizedFormat, WireFormat, WireProto
 import { buildDiagnosticRecord, renderCoverageDiagnostic, renderDiagnosticJsonLine } from "../coverage-diagnostics.ts";
 import type { CoverageDiagnosticContext, CoverageDiagnosticSink } from "../coverage-diagnostics.ts";
 import { mapJsonPath } from "../diagnostic-path.ts";
+import type { JsonPath } from "../diagnostic-path.ts";
+import { hitDigestOf } from "../../shared/hit-digest.ts";
+import type { HitDigest } from "../../shared/hit-digest.ts";
 
 type ShapeReason = CoverageReason;
 
@@ -24,12 +27,22 @@ type ShapeReason = CoverageReason;
  */
 
 /** 一次判定的结果：需要阻断时给出 reason，否则 reason 为 null。 */
+export interface CoverageHit {
+  readonly ruleId: string;
+  readonly offset: number;
+  readonly hit: HitDigest;
+  readonly jsonPath: JsonPath;
+  readonly projectionStatus: "no";
+}
+
 export interface ShapeVerdict {
   readonly format: WireFormat | null;
   /** 覆盖降级的原因（**无论受管与否都要写**）：不写就等于把降级藏起来。 */
   readonly reason: CoverageReason | null;
   /** 是否因此阻断。受管路由恒等于 `reason !== null`；非受管路由恒为 false。 */
   readonly block: boolean;
+  /** shape_partial_coverage 由未投影字段中的凭据命中触发时的定位详情（内存摘要，不含原文）。 */
+  readonly coverageHit?: CoverageHit;
 }
 
 const NOTHING: ShapeVerdict = Object.freeze({ format: null, reason: null, block: false });
@@ -94,11 +107,21 @@ function judgedShape(recognized: RecognizedFormat, direction: Direction, body: R
   return judged(recognized.format, direction, body, consoleManaged, rawText, coverageDiagnostics, diagnostic);
 }
 
+function coverageHitProp(outcome: CoverageOutcome): Pick<ShapeVerdict, "coverageHit"> {
+  return outcome.coverageHit === undefined ? {} : { coverageHit: outcome.coverageHit };
+}
+
 function judged(format: WireFormat, direction: Direction, body: Record<string, unknown>, consoleManaged: boolean, rawText: string, coverageDiagnostics: boolean, diagnostic?: CoverageDiagnosticContext): ShapeVerdict {
   const proto = protocolFor(format);
   // 已识别但本网关没有该格式的投影器：与"认不出来"同属覆盖缺失（原因不同，处置相同）。
-  const reason = proto === undefined ? "shape_unrecognized" : coverageShape(direction, body, proto, rawText, coverageDiagnostics, diagnostic);
-  return { format, reason, block: consoleManaged && reason !== null };
+  if (proto === undefined) return { format, reason: "shape_unrecognized", block: consoleManaged };
+  const outcome = coverageShape(direction, body, proto, rawText, coverageDiagnostics, diagnostic);
+  return {
+    format,
+    reason: outcome.reason,
+    block: consoleManaged && outcome.reason !== null,
+    ...coverageHitProp(outcome),
+  };
 }
 
 /** 是否需要判为"认不出"：识别失败，或请求体是个认不出的壳。 */
@@ -108,21 +131,37 @@ function isUnrecognizable(direction: Direction, body: Record<string, unknown>, r
 }
 
 /** 覆盖轴：由 present 与投影器上报的 handled 求差集。 */
-function coverageShape(direction: Direction, body: Record<string, unknown>, proto: WireProtocol, rawText: string, coverageDiagnostics: boolean, diagnostic?: CoverageDiagnosticContext): ShapeReason | null {
+interface CoverageOutcome {
+  readonly reason: ShapeReason | null;
+  readonly coverageHit?: CoverageHit;
+}
+
+function hitDigestOfUnseen(finding: UnseenFinding): HitDigest {
+  return finding.hitDigest ?? hitDigestOf(finding.hit);
+}
+
+function coverageShape(direction: Direction, body: Record<string, unknown>, proto: WireProtocol, rawText: string, coverageDiagnostics: boolean, diagnostic?: CoverageDiagnosticContext): CoverageOutcome {
   const present = presentFor(direction, body, proto);
   const projection = projectionFor(direction, body, proto);
   const coverage = coverageReason(present, projection.handled);
-  // 兜底**必须先于**豁免判定（R3 C1）：豁免的判据是"present 为空或容器为空"，
-  // 而"凭据藏在未登记字段、恰好没有任何载荷字段"正是 present 为空的情形——
-  // 把兜底放在豁免之后就等于给它留了一道门。
-  // 判据命中时先落一条诊断再返回：`shape_partial_coverage` 配 `findings[]` 为空时，
-  // 单看 evidence 无法区分"凭据真的藏在未投影字段"与"判据本身的坐标系缺陷"。
-  // 2026-12-15 那 12 条（两次各 6 条，`findings=[]`、无 body 快照）正是后者：
-  // 命中串在原始 JSON 里带转义（`\uXXXX`/`%XX`），而投影里是解码后的字符，字面比对必然失配。
-  if (unseenSecret(body, rawText, projection.parts.join("\n"), { direction, rawText, coverageDiagnostics, diagnostic })) {
-    return "shape_partial_coverage";
+  // 兜底必须先于豁免判定（R3 C1）：豁免的判据是"present 为空或容器为空"，
+  // 而"凭据藏在未登记字段、恰好没有任何载荷字段"正是 present 为空的情形。
+  // 判据命中时先落一条诊断再带着内存摘要返回：摘要只用于 502，不写 evidence findings。
+  const unseen = unseenSecret(body, rawText, projection.parts.join("\n"), { direction, rawText, coverageDiagnostics, diagnostic });
+  if (unseen !== null) {
+    const hit = hitDigestOfUnseen(unseen.finding);
+    return {
+      reason: "shape_partial_coverage",
+      coverageHit: {
+        ruleId: unseen.finding.ruleId,
+        offset: unseen.finding.offset,
+        hit,
+        jsonPath: mapJsonPath(rawText, unseen.finding.hit, unseen.index),
+        projectionStatus: "no",
+      },
+    };
   }
-  return reasonFor(direction, body, present, coverage);
+  return { reason: reasonFor(direction, body, present, coverage) };
 }
 
 /**
@@ -160,8 +199,8 @@ function unseenSecret(
     readonly coverageDiagnostics: boolean;
     readonly diagnostic?: CoverageDiagnosticContext | undefined;
   },
-): boolean {
-  if (!mayContainSecret(body, rawText)) return false;
+): { readonly finding: UnseenFinding; readonly index: number } | null {
+  if (!mayContainSecret(body, rawText)) return null;
   const texts = candidateTexts(body, rawText);
   for (const [index, text] of texts.entries()) {
     const finding = firstUnseenFinding(text, scannedText);
@@ -171,9 +210,9 @@ function unseenSecret(
     if (ctx.coverageDiagnostics) {
       diagnostic(ctx.direction, finding, { index, scannedText, rawText: ctx.rawText, diagnostic: ctx.diagnostic }, ctx.diagnostic?.sink);
     }
-    return true;
+    return { finding, index };
   }
-  return false;
+  return null;
 }
 
 /** 该形态里第一个"命中但不在投影内"的凭据；没有则 undefined。 */
@@ -182,7 +221,8 @@ function firstUnseenFinding(text: string, scannedText: string): UnseenFinding | 
   if (scan.verdict !== "finding") return undefined;
   for (const finding of scan.evidence) {
     const unseen = unseenDetail(text, finding, scannedText);
-    if (unseen !== null) return unseen;
+    if (unseen === null) continue;
+    return finding.hit !== undefined ? { ...unseen, hitDigest: finding.hit } : unseen;
   }
   return undefined;
 }
@@ -211,6 +251,7 @@ function diagnostic(
     route: ctx.diagnostic.route,
     ruleId: unseen.ruleId,
     hit: unseen.hit,
+    ...(unseen.hitDigest !== undefined ? { hitDigest: unseen.hitDigest } : {}),
     offset: unseen.offset,
     scanIndex: ctx.index,
     jsonPath: mapJsonPath(ctx.rawText, unseen.hit, ctx.index),
@@ -232,6 +273,8 @@ interface UnseenFinding {
   readonly hit: string;
   readonly found: "no" | "literal" | "escaped" | "stripped";
   readonly ruleId: string;
+  /** 若 checker finding 已带摘要（REQ-ESC-002），复用它避免重复计算同一个 hash。 */
+  readonly hitDigest?: HitDigest;
 }
 
 /**

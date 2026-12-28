@@ -1,3 +1,4 @@
+import { hitDigestOf } from "../shared/hit-digest.ts";
 import type {
   CheckerResult,
   Finding,
@@ -24,14 +25,18 @@ const INVISIBLE = /[\u{200B}-\u{200D}\u{202E}\u{2066}-\u{2069}\u{FEFF}]/gu;
 
 export const CHECKER_ID = "invisible-unicode-scan";
 
+function hitProp(firstHit: string | undefined): Pick<Finding, "hit"> {
+  return firstHit === undefined ? {} : { hit: hitDigestOf(firstHit) };
+}
+
 function scanText(text: string, baseCursor: number): Finding[] {
-  INVISIBLE.lastIndex = 0; // 纯函数保证
   const offsets: number[] = [];
-  for (let m = INVISIBLE.exec(text); m !== null; m = INVISIBLE.exec(text)) {
+  let firstHit: string | undefined;
+  for (const m of text.matchAll(INVISIBLE)) {
     // 全局码点偏移：由于本 pattern 命中项均为 BMP 单元（非代理对），
     // m.index 是 UTF-16 code unit index；对 BMP 而言 = 码点 index。
-    offsets.push(baseCursor + m.index);
-    if (m.index === INVISIBLE.lastIndex) INVISIBLE.lastIndex++;
+    offsets.push(baseCursor + m.index!);
+    firstHit ??= m[0];
   }
   if (offsets.length === 0) return [];
   return [{
@@ -41,6 +46,7 @@ function scanText(text: string, baseCursor: number): Finding[] {
     severity: "medium",
     offsets,
     rule_id: "invisible-unicode",
+    ...hitProp(firstHit),
   }];
 }
 

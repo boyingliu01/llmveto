@@ -1,7 +1,7 @@
 # Known Issues & Limitations
 
 > Transparent disclosure of v1/v2a limitations, residual risks, and known bugs for internal trial users.
-> Last updated: 2026-12-24 (v0.20.2)
+> Last updated: 2026-12-24 (v0.21.0)
 
 ---
 
@@ -604,6 +604,60 @@ canary plaintext never enters the chain.
 **Reference**: [ROADMAP §v3](issues/5-roadmap.md#v3--策略闭环)
 
 ---
+
+### Structured 502 details and temporary escape (`llmveto allow-once`)
+
+Since 0.21.0 every pre-forward 502 is self-explanatory and offers a narrow escape path, while
+the default block policy is unchanged. The field-by-field contract is in
+[docs/plans/2026-12-24-502-contract.md](plans/2026-12-24-502-contract.md). The boundaries that
+come with it:
+
+- **Pre-forward only.** Escape applies only to `rule_hit:*` (request-side content rules) and
+  `shape_partial_coverage` (coverage gap), and only when `escapeGrantDir` is configured — the
+  shipped `llmveto start` configures it as `<state-dir>/escape-grants/`; library callers that omit
+  it get `escape.available=false`. Response-side blocks (`blocked_before_deliver`,
+  `terminated_after_delivery`) and mid-stream vetoes have **no escape path** — they only gain
+  `rule_id` attribution (`rule_id` is present for rule-hit vetoes, absent for
+  `scan_budget_exhausted`). A false positive on the response side still has no way out in this
+  release; registering that follow-up is deliberate rather than pretending the gap is closed.
+- **Single use, time-limited, burn-on-attempt.** A grant is consumed by an atomic rename before
+  forwarding; upstream failure (connection error, 5xx, timeout) does **not** refund it, so the
+  user must run `allow-once` again. A grant created from the last block cannot cover a different
+  or wider rule set; the 502 then carries the fixed
+  `existing grant does not cover this block; run: llmveto allow-once` note. TTL defaults to 300s
+  and is bounded to `[1, 1800]` seconds. A failed escaped request never enters the retry window,
+  so a later identical body still reports `retry.same_body=false`.
+- **TTY is a UX guard, not a security boundary.** `allow-once` requires stdin/stdout TTYs and
+  refuses `CI=1`/`CI=true`, plus an exact `yes` confirmation. A same-user process can allocate a
+  PTY, fake `isTTY`, or write a grant file directly — it can equally edit policy config or the
+  gateway. Grants live in the same local state-directory trust domain as `policy.json` and
+  evidence; nothing here protects against a same-privilege local adversary.
+- **Evidence rotation or replacement and `--seq`.** `--seq` selects a sequence number in the
+  current `<state-dir>/evidence.jsonl` only; after rotation/export/replay the same seq may point
+  at a different record. The CLI summary prints `ts` and `request_body_sha256` so the user can
+  cross-check before confirming; no cross-file verification is claimed.
+- **Invalid UTF-8 normalization.** `request_body_sha256` is computed over the text after the
+  gateway has decoded the raw bytes with `toString("utf8")`; replacement characters mean two
+  different raw byte sequences can hash to the same value. The hash identifies the processed
+  body, not the original bytes.
+- **Claim failure is visible, never silent.** A rename failure other than `ENOENT`/`EEXIST`
+  is reported as `escape.note="claim_failed"` (fixed text plus one stderr line), the grant file is
+  preserved, and the request stays blocked; it is never treated as "no grant".
+- **Crash window between claim and evidence.** The atomic claim (rename to
+  `<grant_id>.used.<pid>.<random>.<ms>.json`) happens before forwarding and evidence is written
+  after the outcome. A hard crash in between leaves no evidence record; the `.used*.json` file
+  (whose name carries `grant_id`) is the only consumption trace. This narrow window is not claimed
+  to be eliminated.
+- **Redaction is not confidentiality of the digest.** A 502 contains `hit.prefix`, `hit.len`, and
+  the unsalted `hit.sha256`; the full matched string is never echoed. A short or low-entropy hit
+  can still be guessed offline from its prefix/length/hash — treat the digest as evidence
+  correlation, not as a secret.
+- **Retry memory is in-process only.** The same-body window is an in-memory LRU of at most 1024
+  bodies with a 600,000 ms TTL from the last block, refreshed on repeats, cleared on restart, and
+  never written to disk or evidence. It is advisory text, not an enforcement mechanism.
+- **DSH rendering is a follow-up.** This repository defines and tests the machine-readable 502
+  contract and the self-contained `message`; rendering cards or capture/action buttons in the DSH
+  frontend is external work, not delivered here.
 
 ## Performance Constraints
 

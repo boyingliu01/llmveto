@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, openSync, readSync, closeSync, statSync } from "node:fs";
 import { GENESIS_HASH, sealRecord } from "./chain.ts";
-import { EVIDENCE_VERSION, validateEvidence, type EvidenceRecord } from "./schema.ts";
+import { EVIDENCE_VERSION, validateEvidence, type EvidenceEscape, type EvidenceRecord } from "./schema.ts";
 
 /**
  * @test REQ-VETO-007
@@ -124,6 +124,7 @@ export class EvidenceWriter {
         response_body_sha256: input.response_body_sha256,
         canary: null,
         body_capture: input.body_capture,
+        ...optionalEscape(input.escape),
       },
     });
     const v = validateEvidence(record);
@@ -227,4 +228,8 @@ function timestampOf(input: AppendInput): string {
 /** D-10 可选位：未传时键整体缺席（§14.4-4），v1 记录形状零扰动。 */
 function optionalReason(reason: string | undefined): { reason?: string } {
   return reason === undefined ? {} : { reason };
+}
+
+function optionalEscape(app: AppendInput["escape"]): { escape?: EvidenceEscape } {
+  return app === undefined ? {} : { escape: app };
 }

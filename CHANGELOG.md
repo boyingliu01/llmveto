@@ -12,7 +12,7 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
   `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, `0.19.3`, `0.19.4`,
-  and `0.20.1`; `0.20.2` (the current `VERSION`) is awaiting its tag. (`0.19.8` and `0.20.0`
+  and `0.20.1`; `0.20.2` and `0.21.0` (the current `VERSION`) are awaiting their tags. (`0.19.8` and `0.20.0`
   have since been tagged and published.) They were written in the CHANGELOG but the tag / publish
   step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
@@ -21,6 +21,60 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.21.0] - 2026-12-24
+
+### Added
+
+- **Explainable pre-forward 502s.** Every pre-forward rejection now carries the actual blocking
+  `reason`, `rule_id`, `checker`, `offsets`, a redacted `hit` digest (`prefix`/`len`/`sha256`,
+  never the full matched text), all `blocking_rules`, `request_body_sha256`, a deterministic
+  `remediation` list, `retry.same_body`, and an `escape` view. `message` is self-contained and no
+  longer ends at "matched text is not shown". Structural findings/tool-call shape and non-rule
+  reasons omit `hit`; coverage 502s include `json_path`/`projection_status` only when an
+  UnseenFinding exists. Contract: `docs/plans/2026-12-24-502-contract.md`.
+- **`llmveto allow-once [--ttl <seconds>] [--seq <n>]`** — local-terminal, human-confirmed
+  (`yes`), single-use, time-limited (default 300 s, range 1..1800 s) escape grant for exactly one
+  pre-forward `rule_hit:*` or `shape_partial_coverage` block. Grants live in
+  `<state-dir>/escape-grants/`; the gateway claims one by atomic rename to
+  `<grant_id>.used.<pid>.<random>.<ms>.json` before forwarding. Burn-on-attempt: upstream failure
+  does not refund. Response-side/mid-stream blocks are never waived.
+- **Evidence `escape` field** (optional, 7 fields, evidence version remains 1): records the grant
+  id, original reason, waived rules/reasons and validity window; included in the canonical hash
+  and `verify`. Successful escaped forwards keep their findings but have no top-level `reason`.
+- **Same-body retry detection** (REQ-ESC-003): in-process LRU of 1024 bodies, 600 s TTL refreshed
+  on repeats, no disk; second block adds the fixed `Retrying the identical request body will be
+  blocked again.` phrase. Retry memory is advisory text, not enforcement.
+- **`escape.note` closed set** explaining why an existing grant did not apply (`insufficient` /
+  `expired` / `claim_failed`), with `claim_failed` also emitting one fixed stderr line and
+  preserving the grant file.
+
+### Fixed
+
+- **Block attribution no longer picks a warn-only finding.** Previously the first finding with a
+  `rule_id` could make `reason` say `rule_hit:remote-pipe-exec` when the real blocker was
+  `egress-secret-scan/openai-sk`. `blockingCauseOf` and the exported `isBlockingFinding` now follow
+  the policy engine's actual blocking set and policy-input/finding order; `blocking_rules` lists
+  every blocker, de-duplicated and ordered. SSE mid-stream veto events now include `rule_id` for
+  rule hits (`scan_budget_exhausted` keeps no `rule_id`).
+- **Escaped requests no longer get re-blocked by the response phase** because the already-waived
+  request findings were fed into the combined request+response decision. Response-phase judging
+  now evaluates only response inputs when an escape was applied (both non-stream and streaming),
+  while response-side scanning still runs and can still block.
+- **Grant consumption error handling:** `ENOENT`/`EEXIST` are treated as no-match;
+  other rename failures return `claim_failed` instead of being silently reported as "no grant".
+
+### Changed
+
+- The CLI now has **12** commands. `llmveto start` configures `escapeGrantDir` as
+  `<state-dir>/escape-grants/`; library `startGateway` callers that omit it keep escape disabled
+  (`escape.available=false`, and no `allow-once` hint in message/remediation).
+- README (both languages), `docs/QUICKSTART.md`, `docs/KNOWN-ISSUES.md` and the new 502 contract
+  document cover the field table, retry/escape workflow, and all boundaries (pre-forward only,
+  TTY is a UX guard not a security boundary, evidence rotation and `--seq`, invalid-UTF-8 hash
+  normalization, claim/evidence crash window, guessable hit digest, DSH rendering follow-up).
+- Default block mappings and the egress placeholder rule are unchanged; widening the placeholder
+  allowlist (D1) remains a separate decision requiring explicit sign-off.
 
 ## [0.20.2] - 2026-12-24
 

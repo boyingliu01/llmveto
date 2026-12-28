@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 // @test REQ-DIAG-001 / REQ-DIAG-002
 // @covers AC-DIAG-001a AC-DIAG-002f
-// @intent 诊断开启不得让普通请求多算一次请求体 hash（设计 §10.2：hash 只在真落记录或 shape 阻断时发生）。
+// @intent 诊断开启不得让普通请求多算一次请求体 hash；shape 阻断的 502 结构化字段（REQ-ESC-002）会算一次请求体 hash。
 const hashes = vi.hoisted(() => ({ count: 0 }));
 
 vi.mock("node:crypto", async (importOriginal) => {
@@ -17,6 +17,7 @@ vi.mock("node:crypto", async (importOriginal) => {
 });
 
 import { handleChatCompletions, type GatewayCore } from "../../../src/gateway/core.ts";
+import { BlockHistory } from "../../../src/gateway/block-history.ts";
 
 const SCAN_REACHED = new Error("scanRequest reached");
 
@@ -24,6 +25,8 @@ function fakeCore(sink: ((line: string) => void) | undefined): GatewayCore {
   const core = {
     coverageDiagnosticsEnabled: () => true,
     coverageDiagnosticSink: sink,
+    blockHistory: new BlockHistory(),
+    escapeGrantDir: () => undefined,
     scanRequest: () => {
       throw SCAN_REACHED;
     },
@@ -75,14 +78,14 @@ it("hashes once for a shape block when diagnostics are on and shares the value w
   expect(hashes.count).toBe(2);
 });
 
-it("does not hash the body for a non-coverage shape block when diagnostics are on", async () => {
+it("hashes the body once for a non-coverage shape block when diagnostics are on (502 detail)", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const sink = vi.fn();
   const req = { ...baseReq, body: JSON.stringify({ model: "m", weird: "x", content: "hi" }) };
   const outcome = await handleChatCompletions(fakeCore(sink), req);
   expect(outcome.actionTaken).toBe("blocked_before_forward");
   expect(outcome.reason).toBe("shape_unrecognized");
-  expect(outcome.requestBodySha256).toBeUndefined();
+  expect(outcome.requestBodySha256).toMatch(/^[0-9a-f]{64}$/);
   expect(sink).not.toHaveBeenCalled();
-  expect(hashes.count).toBe(0);
+  expect(hashes.count).toBe(1);
 });

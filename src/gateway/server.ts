@@ -8,7 +8,8 @@ import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { GatewayCore, handleChatCompletions, sha256Hex } from "./core.ts";
-import { renderRejectionBody } from "./rejection-diagnostics.ts";
+import { diagnose, renderRejectionBody, type BlockDetail } from "./rejection-diagnostics.ts";
+import type { EscapeApplication } from "./escape-gate.ts";
 import { HTTP_STATUS } from "../shared/http-status.ts";
 
 /**
@@ -28,7 +29,7 @@ const API_VERSION_SEGMENT = "/v1";
 const ROUTE_MIN_SEGMENTS_WITH_PROVIDER = 3;
 import type { GatewayConfig } from "./core.ts";
 import { redactSink } from "../evidence/redact-sink.ts";
-import type { EvidenceFinding } from "../evidence/schema.ts";
+import type { EvidenceEscape, EvidenceFinding } from "../evidence/schema.ts";
 import type { ActionTaken, Transport } from "../shared/types.ts";
 import { consumeRotateSentinel, sentinelPathFor } from "./sentinel.ts";
 import type { CanarySentinelOutcome } from "./sentinel.ts";
@@ -408,10 +409,17 @@ function recordOutcomeEvidence(cfg: GatewayConfig, ctx: DispatchContext, outcome
     deliveredChunks: outcome.deliveredChunks,
     forwardedBody: outcome.forwardedBody,
     requestBodySha256: outcome.requestBodySha256,
-    ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+    ...outcomeExtras(outcome),
     partial: outcome.actionTaken === "terminated_after_delivery",
     t0: ctx.t0,
   });
+}
+
+function outcomeExtras(outcome: Awaited<ReturnType<typeof handleChatCompletions>>): { readonly reason?: string; readonly escape?: EscapeApplication } {
+  return {
+    ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+    ...(outcome.escape !== undefined ? { escape: outcome.escape } : {}),
+  };
 }
 
 /**
@@ -511,7 +519,7 @@ async function blockedBeforeForwardUrl(
   p: { bodyText: string; endpointHost: string; t0: number },
   reason: string,
 ): Promise<void> {
-  const body = renderRejectionBody(reason);
+  const body = renderRejectionBody(reason, rejectionDetailOf(p.bodyText, reason));
   finishFailureResponse(res, body);
   writeEvidence(cfg, { ...id, endpointHost: p.endpointHost, bodyText: p.bodyText, respText: body, modelResponded: null, stream: false, findings: [],
     actionTaken: "blocked_before_forward", deliveredChunks: 0, partial: false, reason, t0: p.t0 });
@@ -767,6 +775,8 @@ interface EvidenceWriteParams {
   readonly requestBodySha256?: string | undefined;
   /** D-10 顶层 reason（gateway 值优先，checker error 重放为底）；无异常时缺席（键不落盘，非 null）。 */
   readonly reason?: string; readonly stream: boolean; readonly findings: readonly EvidenceFinding[];
+  /** REQ-ESC-007：逃生留痕（仅逃生成功的记录携带；缺席时键整体不出现）。 */
+  readonly escape?: EscapeApplication;
   readonly actionTaken: ActionTaken;
   readonly deliveredChunks: number;
   /** 客户端是否已拿到**部分**响应字节。此前由 actionTaken 间接推导，兜底路径在
@@ -812,6 +822,34 @@ function optionalReason(reason: string | undefined): { readonly reason?: string 
   return reason === undefined ? {} : { reason };
 }
 
+/** `escape` 可选位：未传时键整体缺席（不是 null / 空对象）。 */
+function optionalEscape(app: EscapeApplication | undefined): { readonly escape?: EvidenceEscape } {
+  if (app === undefined) return {};
+  return {
+    escape: {
+      grant_id: app.grant.grant_id,
+      original_reason: app.original_reason,
+      waived_rules: app.waived_rules,
+      waived_reasons: app.waived_reasons,
+      created_at: app.grant.created_at,
+      expires_at: app.grant.expires_at,
+      source: app.grant.source,
+    },
+  };
+}
+
+/** URL/编码守卫的 502 详情：不可逃生、无规则命中（非策略阻断，不记录重试窗口）。 */
+function rejectionDetailOf(bodyText: string, reason: string): BlockDetail {
+  return {
+    type: diagnose(reason).type,
+    reason,
+    requestBodySha256: sha256Hex(bodyText),
+    blockingRules: [],
+    retrySameBody: false,
+    escapeAvailable: false,
+  };
+}
+
 function evidenceRequestBodySha256(p: EvidenceWriteParams, forwarded: string): string {
   return p.requestBodySha256 ?? sha256Hex(forwarded);
 }
@@ -841,6 +879,7 @@ function writeEvidence(cfg: GatewayConfig, p: EvidenceWriteParams): void {
     request_body_sha256: evidenceRequestBodySha256(p, forwarded),
     response_body_sha256: sha256Hex(p.respText),
     body_capture: bodyCapture,
+    ...optionalEscape(p.escape),
   });
 }
 

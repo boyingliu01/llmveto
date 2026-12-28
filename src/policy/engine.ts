@@ -214,3 +214,26 @@ export {
   type ReasonCandidate,
   type ReasonWinner,
 } from "./reason.ts";
+
+/**
+ * REQ-ESC-001：这条 finding 是否真的会把所在 input 判成 block——与 `decide()` 同一
+ * 映射、同一位置分级、同一风险接受降级。用于 502 归因与 `allow-once` 的规则集合推导。
+ *
+ * 以"只含该 finding 的合成 input"复用 `actionFor`：单条 finding 能独立导致 block 当且仅当
+ * 它在同一 checker/safetyClass/区间/风险接受条件下是阻断项。调用方仍需先确认整个 input 的
+ * `decision.reasons[i].action === "block"`（多 finding 聚合时，风险接受可能把整组降为 warn）。
+ */
+export function isBlockingFinding(
+  input: Pick<PolicyInput, "checkerId" | "safetyClass">,
+  finding: Finding,
+  opts?: DecideOptions,
+): boolean {
+  if (finding.verdict !== "finding") return false;
+  const accepted = acceptedSetOf(opts);
+  const action = actionFor(
+    { checkerId: input.checkerId, safetyClass: input.safetyClass, result: { verdict: "finding", evidence: [finding] } },
+    accepted,
+    opts?.instructionSpans,
+  );
+  return action === "block";
+}

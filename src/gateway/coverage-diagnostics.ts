@@ -1,11 +1,9 @@
-import { createHash } from "node:crypto";
 import type { Direction } from "../shared/types.ts";
 import type { JsonPath } from "./diagnostic-path.ts";
+import { hitDigestOf, hitPrefixOf } from "../shared/hit-digest.ts";
+import type { HitDigest } from "../shared/hit-digest.ts";
 
 export type CoverageDiagnosticSink = (line: string) => void;
-
-const MAX_HIT_PREFIX = 8;
-const PREFIX_RATIO_DIVISOR = 3;
 
 /** 发射一条诊断所需的请求上下文（sink 缺席 = 仅 stderr，库调用方默认）。 */
 export interface CoverageDiagnosticContext {
@@ -25,6 +23,8 @@ export interface DiagnosticRecordInput {
   readonly route: string;
   readonly ruleId: string;
   readonly hit: string;
+  /** 已由 checker/coverage 计算的摘要（REQ-ESC-002）；提供时直接复用，避免重复 hash。 */
+  readonly hitDigest?: HitDigest;
   readonly offset: number;
   readonly scanIndex: number;
   readonly jsonPath: JsonPath;
@@ -58,14 +58,6 @@ export function coverageDiagnosticsEnabledFromEnv(env: Readonly<Record<string, s
   return value === "1" || value === "true";
 }
 
-/** 码点比例前缀：prefixLen = min(8, floor(hit_len / 3))；prefixLen=0 → 空串。 */
-function hitPrefix(hit: string): string {
-  const codePoints = Array.from(hit);
-  const prefixLen = Math.min(MAX_HIT_PREFIX, Math.floor(codePoints.length / PREFIX_RATIO_DIVISOR));
-  if (prefixLen === 0) return "";
-  return `${codePoints.slice(0, prefixLen).join("")}…`;
-}
-
 /** Render one bounded, redacted shape-coverage diagnostic line. */
 export function renderCoverageDiagnostic(p: {
   readonly direction: Direction;
@@ -75,11 +67,12 @@ export function renderCoverageDiagnostic(p: {
   readonly found: string;
   readonly projectionChars: number;
 }): string {
-  return `[llmveto] shape_partial_coverage ${p.direction}/scan#${p.scanIndex}@${p.offset} hit=${hitPrefix(p.hit)} projection=${p.found} projectionChars=${p.projectionChars}`;
+  return `[llmveto] shape_partial_coverage ${p.direction}/scan#${p.scanIndex}@${p.offset} hit=${hitPrefixOf(p.hit)} projection=${p.found} projectionChars=${p.projectionChars}`;
 }
 
 /** 构造一条脱敏记录（开启且 sink 注入时才调用；关闭态不构造、不 hash）。 */
 export function buildDiagnosticRecord(p: DiagnosticRecordInput): CoverageDiagnosticRecord {
+  const digest = p.hitDigest ?? hitDigestOf(p.hit);
   return {
     ts: p.ts,
     request_id: p.requestId,
@@ -87,9 +80,9 @@ export function buildDiagnosticRecord(p: DiagnosticRecordInput): CoverageDiagnos
     route: p.route,
     reason: "shape_partial_coverage",
     rule_id: p.ruleId,
-    hit_prefix: hitPrefix(p.hit),
-    hit_sha256: createHash("sha256").update(p.hit, "utf8").digest("hex"),
-    hit_len: Array.from(p.hit).length,
+    hit_prefix: hitPrefixOf(p.hit),
+    hit_sha256: digest.sha256,
+    hit_len: digest.len,
     scan_index: p.scanIndex,
     offset: p.offset,
     json_path: p.jsonPath,

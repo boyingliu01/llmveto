@@ -245,12 +245,39 @@ llmveto status
 
 ### 问题 3：请求被阻断
 
-查看 evidence 文件中的 `action_taken` 字段：
-- `blocked_before_forward`：请求侧检测到凭据泄露风险
-- `blocked_before_deliver`：响应侧检测到隐形字符
-- `terminated_after_delivery`：流式响应中途终止
+先看 **502 响应体**（DSH 或客户端通常会原样显示），`error` 里已经给出处置所需信息：
 
-**这是正常的安全行为**，说明网关在工作。如需调整策略，请联系项目维护者。
+- `reason` / `rule_id` / `checker`：真正触发阻断的规则（例如 `rule_hit:openai-sk` /
+  `egress-secret-scan`）。先出现的 warn-only 规则不会再被误当成原因。
+- `offsets` 与 `hit`：命中位置与脱敏摘要（`prefix`/`len`/`sha256`，**不含完整命中串**）。
+  `coverage_gap`/`shape_partial_coverage` 还可能带 `json_path` 与 `projection_status`：
+  命中在网关未投影的字段（如 `metadata.note`）。
+- `retry.same_body`：为 `true` 时原样重试还会被拦；`message` 会明确提示。
+- `remediation`：按类型给出的可执行修复建议（移除/改写命中内容、确认误报等）。
+- `escape`：`available=true` 表示可在本机终端用一次性逃生通道；`note` 说明为什么现有
+  grant 没生效（`expired` / `insufficient` / `claim_failed`）。
+
+**处理步骤：**
+
+1. 按 `remediation` 修复请求（移除示例 key/测试凭据、改写命令，或把命中移到
+   已投影字段）。
+2. 若确认是误报、且 `escape.available=true`，在本机**交互式终端**运行：
+
+```bash
+llmveto allow-once                 # 针对最近一条 blocked_before_forward
+llmveto allow-once --seq 2415      # 精确指定；--ttl 60 覆盖默认 300 秒（范围 1..1800）
+```
+
+   核对打印的 `seq`、`ts`、`reason`、`request_body_sha256` 与 rules/reasons，按提示输入
+   精确的 `yes`。grant 写入 `<state-dir>/escape-grants/`，**只对下一条匹配该规则的请求
+   生效一次**，并在 evidence 的 `escape` 字段留痕。原样重试第二次仍会被拦。
+3. 若 `escape.available=false`（逃生未启用、或 `shape_unrecognized`/`url_secret`/checker
+   error/响应侧/流中阻断等不可逃生类型），只能按建议修复请求或上游；响应侧与流中阻断
+   目前没有逃生通道。
+
+`blocked_before_deliver` 与 `terminated_after_delivery` 仍是安全行为；逃生 grant 不豁免
+响应侧扫描。边界与已知取舍见 [KNOWN-ISSUES.md](KNOWN-ISSUES.md)，完整字段表见
+[plans/2026-12-24-502-contract.md](plans/2026-12-24-502-contract.md)。
 
 ---
 

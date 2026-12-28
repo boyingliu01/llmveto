@@ -13,7 +13,7 @@ too (e.g. `LLMVETO_CONFIRM_MANAGED_WRITE=1 llmveto doctor --write-managed-config
 | Variable | Default | Purpose |
 |---|---|---|
 | `LLMVETO_PORT` | `8787` | Listen port. Set `0` to grab an ephemeral port; the actual address is written to `<state-dir>/gateway.url`. The listen host is always loopback (`127.0.0.1`) — no variable binds another interface. |
-| `LLMVETO_STATE_DIR` | `~/.llmveto` | Directory for `gateway.pid`, `gateway.url`, `gateway.stderr.log` and `evidence.jsonl`. |
+| `LLMVETO_STATE_DIR` | `~/.llmveto` | Directory for `gateway.pid`, `gateway.url`, `gateway.stderr.log`, `evidence.jsonl` and `escape-grants/` (single-use escape grants created by `llmveto allow-once`; the gateway derives `escapeGrantDir` from this directory, there is no separate env var). |
 | `LLMVETO_UPSTREAM_BASE_URL` | — | Catch-all upstream base URL, used when no routing-table entry matches. |
 | `LLMVETO_UPSTREAMS` | — | Path routing table as a JSON object keyed by `"client/provider"` or `"client/*"` (values are upstream base URLs). Parse failure → fail-fast at startup. |
 | `LLMVETO_MODELS_SNAPSHOT` | — | OpenCode model-catalog snapshot file; when set, `GET /opencode/models` is served locally and the models URL is locked (P1 mitigation). |
@@ -71,3 +71,6 @@ Not the gateway:
   `0600` environment file for the daemon's service definition.
 - `LLMVETO_CONFIRM_MANAGED_WRITE` is deliberately separate from `--write-managed-config`:
   the flag asks, the variable confirms. Reporting never writes.
+- Escape grants live under `LLMVETO_STATE_DIR/escape-grants/` and are created only by the
+  interactive `llmveto allow-once` command; there is no HTTP, header, env or config-file path
+  that creates or activates a grant. See [KNOWN-ISSUES](KNOWN-ISSUES.md) for the trust boundary.

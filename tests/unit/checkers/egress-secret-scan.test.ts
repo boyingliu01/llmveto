@@ -1,3 +1,4 @@
+import { syntheticAnthropicKey, syntheticAwsKey, syntheticGithubToken, syntheticOpenAiKey } from "../../utils/synthetic-secrets.ts";
 import { describe, expect, it } from "vitest";
 import { egressSecretScan, mayContainCredentialPrefix, SECRET_SCAN_RULES } from "../../../src/checkers/egress-secret-scan.ts";
 import type { ScanUnit } from "../../../src/shared/types.ts";
@@ -18,12 +19,12 @@ function req(text: string): ScanUnit {
  * 并放行（理由见该函数注释——否则讨论凭据格式的会话会被自己的网关拦下）。
  * 正样本必须同时满足"格式合法"与"不落入白名单/占位判据"，高熵随机串是唯一选择。
  */
-const HIGH_ENTROPY_AKIA = "AKIA" + "Q7X2M9P4L8N3R6T1";
-const HIGH_ENTROPY_GHP = "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8";
+const HIGH_ENTROPY_AKIA = syntheticAwsKey();
+const HIGH_ENTROPY_GHP = syntheticGithubToken();
 
 describe("egress-secret-scan (REQ-VETO-003)", () => {
   it("AC-VETO-003-01: OpenAI sk- 命中 → finding + rule_id=openai-sk", () => {
-    const r = egressSecretScan(req("please use key sk-abcdefghijklmnopqrstuvwxyz012345"));
+    const r = egressSecretScan(req(`please use key ${syntheticOpenAiKey(35)}`));
     expect(r.verdict).toBe("finding");
     expect(r.evidence[0]).toMatchObject({
       checker: "egress-secret-scan",
@@ -35,14 +36,14 @@ describe("egress-secret-scan (REQ-VETO-003)", () => {
   });
 
   it("AC-VETO-003-01: Anthropic sk-ant- 命中", () => {
-    const r = egressSecretScan(req("token sk-ant-api03-AbCdEf1234567890_xxxxxxxxxxxxx"));
+    const r = egressSecretScan(req(`token ${syntheticAnthropicKey(43)}`));
     expect(r.verdict).toBe("finding");
     expect(r.evidence.some((f) => f.rule_id === "anthropic-sk-ant")).toBe(true);
   });
 
   it("AC-VETO-003-01: GitHub ghp_ 命中", () => {
     const r = egressSecretScan(
-      req("auth=ghp_" + HIGH_ENTROPY_GHP + " trailing"),
+      req("auth=" + HIGH_ENTROPY_GHP + " trailing"),
     );
     expect(r.verdict).toBe("finding");
     expect(r.evidence.some((f) => f.rule_id === "github-ghp")).toBe(true);
@@ -124,13 +125,13 @@ describe("egress-secret-scan (REQ-VETO-003)", () => {
     expect(r.evidence.some((f) => f.rule_id === "aws-akia")).toBe(true);
   });
 
-  it("非示例的 sk- / sk-ant- 占位串仍被检出（白名单不扩大）", () => {
-    expect(egressSecretScan(req("sk-abcdefghijklmnopqrstuvwxyz1234")).verdict).toBe("finding");
-    expect(egressSecretScan(req("sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWx")).verdict).toBe("finding");
+  it("非示例的高熵 sk- / sk-ant- 仍被检出（白名单不扩大）", () => {
+    expect(egressSecretScan(req(`${syntheticOpenAiKey(33)}`)).verdict).toBe("finding");
+    expect(egressSecretScan(req(`${syntheticAnthropicKey(37)}`)).verdict).toBe("finding");
   });
 
   it("AC-VETO-003-04: 纯函数 —— 同输入两次调用结果 deep-equal", () => {
-    const u = req("hello sk-abcdefghijklmnopqrstuvwxyz012345");
+    const u = req(`hello ${syntheticOpenAiKey(35)}`);
     expect(egressSecretScan(u)).toEqual(egressSecretScan(u));
   });
 
@@ -149,7 +150,7 @@ describe("egress-secret-scan (REQ-VETO-003)", () => {
   it("AC-VETO-003-01 edge: 多处命中 → 全部落 findings，每条 rule_id 独立", () => {
     const r = egressSecretScan(
       req(
-        "key1=sk-abcdefghijklmnopqrstuvwxyz012345 key2=" + HIGH_ENTROPY_AKIA,
+        `key1=${syntheticOpenAiKey(35)} key2=` + HIGH_ENTROPY_AKIA,
       ),
     );
     expect(r.verdict).toBe("finding");

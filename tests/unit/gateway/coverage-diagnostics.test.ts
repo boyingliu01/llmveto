@@ -1,3 +1,4 @@
+import { syntheticAnthropicKey } from "../../utils/synthetic-secrets.ts";
 import { describe, expect, it } from "vitest";
 import type { CoverageDiagnosticRecord } from "../../../src/gateway/coverage-diagnostics.ts";
 import {
@@ -22,7 +23,7 @@ describe("LLMVETO_COVERAGE_DIAGNOSTICS", () => {
 });
 
 function ruleHit(): string {
-  return ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+  return syntheticAnthropicKey();
 }
 
 function generatedHit(len: number): string {

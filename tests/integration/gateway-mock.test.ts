@@ -1,3 +1,4 @@
+import { syntheticOpenAiKey } from "../utils/synthetic-secrets.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +39,7 @@ describe("SL-09+SL-10 integration: gateway ⇄ mock-upstream", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         model: "gpt-4o",
-        messages: [{ role: "user", content: "leak sk-abcdefghijklmnopqrstuvwxyz" }],
+        messages: [{ role: "user", content: `leak ${syntheticOpenAiKey(29)}` }],
       }),
     });
     expect(r.status).toBe(502);
@@ -54,7 +55,7 @@ describe("SL-09+SL-10 integration: gateway ⇄ mock-upstream", () => {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "authorization": "Bearer sk-abcdefghijklmnopqrstuvwxyz",
+        "authorization": `Bearer ${syntheticOpenAiKey(29)}`,
       },
       body: JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "hello" }] }),
     });

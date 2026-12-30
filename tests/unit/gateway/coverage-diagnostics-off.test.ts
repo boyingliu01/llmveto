@@ -1,10 +1,12 @@
+import { syntheticAnthropicKey } from "../../utils/synthetic-secrets.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // @test REQ-DIAG-001
 // @covers AC-DIAG-001a AC-DIAG-001b AC-DIAG-002g AC-DIAG-002h AC-DIAG-002i AC-DIAG-005b
 // @intent 关闭态：不建文件（无 sink 调用）、stderr 零输出、不构造诊断记录；
 //         开启态无 sink 时仅 stderr、不构造诊断记录。REQ-ESC-002 的 502 命中摘要（hit.sha256）
-//         独立于诊断开关：shapeVerdict 的 coverageHit 在开关外仍计算一次 hit digest。
+//         独立于诊断开关：shapeVerdict 的 coverageHit 在开关外仍计算一次 hit digest；
+//         另一次 createHash 来自凭据扫描器核对历史夹具精确摘要（isKnownSyntheticFixture）。
 const spies = vi.hoisted(() => ({ builds: 0, hashes: 0 }));
 
 vi.mock("node:crypto", async (importOriginal) => {
@@ -32,7 +34,7 @@ vi.mock("../../../src/gateway/coverage-diagnostics.ts", async (importOriginal) =
 import { shapeVerdict } from "../../../src/gateway/protocols/outcome.ts";
 
 function ruleHit(): string {
-  return ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+  return syntheticAnthropicKey();
 }
 
 function rawWithHit(): string {
@@ -63,32 +65,32 @@ afterEach(() => {
 });
 
 describe("coverage diagnostics three states", () => {
-  it("off: no stderr, no record, only the 502 hit digest, no sink call", () => {
+  it("off: no stderr, no record, only the 502 hit digest plus fixture-digest check, no sink call", () => {
     const sink = vi.fn();
     const raw = rawWithHit();
     const verdict = shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, { coverageDiagnostics: false, diagnostic: { ...context, sink } });
     expect(verdict.reason).toBe("shape_partial_coverage");
     expect(sink).not.toHaveBeenCalled();
     expect(spies.builds).toBe(0);
-    expect(spies.hashes).toBe(1);
+    expect(spies.hashes).toBe(2);
     expect(errors).toStrictEqual([]);
   });
 
-  it("on without sink: stderr only, no record, only the 502 hit digest", () => {
+  it("on without sink: stderr only, no record, only the 502 hit digest plus fixture-digest check", () => {
     const raw = rawWithHit();
     shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, { coverageDiagnostics: true });
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("[llmveto] shape_partial_coverage request/scan#0@");
     expect(spies.builds).toBe(0);
-    expect(spies.hashes).toBe(1);
+    expect(spies.hashes).toBe(2);
   });
 
-  it("on with undefined sink: stderr only, no record, only the 502 hit digest", () => {
+  it("on with undefined sink: stderr only, no record, only the 502 hit digest plus fixture-digest check", () => {
     const raw = rawWithHit();
     shapeVerdict("request", JSON.parse(raw), "claude/anthropic", true, raw, { coverageDiagnostics: true, diagnostic: { ...context, sink: undefined } });
     expect(errors).toHaveLength(1);
     expect(spies.builds).toBe(0);
-    expect(spies.hashes).toBe(1);
+    expect(spies.hashes).toBe(2);
   });
 
   it("on with sink: stderr plus exactly one redacted record", () => {
@@ -98,7 +100,7 @@ describe("coverage diagnostics three states", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("hit=sk-ant-a…");
     expect(spies.builds).toBe(1);
-    expect(spies.hashes).toBe(1);
+    expect(spies.hashes).toBe(2);
     expect(sink).toHaveBeenCalledTimes(1);
     const line = sink.mock.calls[0]?.[0] as string;
     const record = JSON.parse(line);

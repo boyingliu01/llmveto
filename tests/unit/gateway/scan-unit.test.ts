@@ -1,3 +1,4 @@
+import { syntheticOpenAiKey } from "../../utils/synthetic-secrets.ts";
 import { describe, expect, it } from "vitest";
 import { decodeEscapes, isAuthHeader, buildRequestScanUnit, buildResponseScanUnit, createToolCallArgsMerger, buildMergedToolCallScanUnit } from "../../../src/gateway/scan-unit.ts";
 import { encodeVetoEvent, parseSseFrames, tryParseJson } from "../../../src/gateway/sse-tee.ts";
@@ -26,10 +27,10 @@ describe("SL-09 gateway: scan-unit + sse-tee", () => {
     const body = JSON.stringify({
       model: "gpt-4o",
       messages: [{ role: "user", content: "hi" }],
-      extra_headers: { Authorization: "Bearer sk-abcdefghijklmnopqrstuvwxyz", "X-Trace": "abc" },
+      extra_headers: { Authorization: `Bearer ${syntheticOpenAiKey(29)}`, "X-Trace": "abc" },
     });
     const unit = buildRequestScanUnit(body, JSON.parse(body), {}, "non-stream");
-    expect(unit.text).not.toContain("sk-abcdefghijklmnopqrstuvwxyz");
+    expect(unit.text).not.toContain(`${syntheticOpenAiKey(29)}`);
     expect(unit.text).toContain("X-Trace: abc");
     expect(unit.meta.model_requested).toBe("gpt-4o");
   });
@@ -469,9 +470,11 @@ describe("SL-09 gateway: 转义序列不得绕过 checker（编码层回归）",
   });
 
   it("regression: 双反斜杠转义写法不得漏检出站凭据", () => {
-    // `sk-\u0061…`：凭据首字母用转义书写拆散朴素匹配；线路双反斜杠 → parse 后留字面转义，
-    // 只有 decoded 投影能还原出 `sk-abcdef…` 形态（同一分支也验证 egress 不报伪 offsets）
-    const raw = `{"messages":[{"role":"user","content":"sk-${WIRE_ESC.zwsp.replace("200b", "0061")}bcdefghijklmnopqrstuvwxyz"}]}`;
+    // 运行时高熵凭据的一个字母用转义书写拆散朴素匹配；线路双反斜杠 → parse 后留字面转义，
+    // 只有 decoded 投影能还原出完整凭据形态（同一分支也验证 egress 不报伪 offsets）。
+    // 不能再用顺序字母样例：它在 2026-12 起按占位符豁免。
+    const secret = syntheticOpenAiKey();
+    const raw = `{"messages":[{"role":"user","content":"${secret.slice(0, 3)}${WIRE_ESC.zwsp.replace("200b", "0061")}${secret.slice(4)}"}]}`;
     const u = buildRequestScanUnit(raw, JSON.parse(raw), {}, "non-stream");
     const r = egressSecretScan(u);
     expect(r.verdict).toBe("finding");

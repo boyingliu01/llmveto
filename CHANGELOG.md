@@ -12,8 +12,9 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 - **Sections below for versions that were never published to npm** — `npm i llmveto@<version>`
   gives `ETARGET` for these: `0.17.12`–`0.17.26`, `0.17.33`, `0.17.34`, `0.18.1`, `0.18.3`,
   `0.18.4`, `0.18.5`, `0.18.6`, `0.18.7`–`0.19.0`, `0.19.1`, `0.19.2`, `0.19.3`, `0.19.4`,
-  and `0.20.1`; `0.20.2` and `0.21.0` (the current `VERSION`) are awaiting their tags. (`0.19.8` and `0.20.0`
-  have since been tagged and published.) They were written in the CHANGELOG but the tag / publish
+  and `0.20.1`; `0.20.2` and `0.21.0` were awaiting their tags when this note was written; `0.21.1` is
+  the current `VERSION`. (`0.19.8` and `0.20.0` have since been tagged and published.) They were
+  written in the CHANGELOG but the tag / publish
   step did not happen.
 - **Versions published to npm with no section here** — 19 of them, from `0.0.0-stage` through
   `0.17.5` (this file starts at `0.17.12`). Their notes are only in the git history / the
@@ -21,6 +22,27 @@ This file is not a complete inventory of releases. Two asymmetries are known (ve
 
 The release workflow now re-checks the registry after publishing so the first case cannot be
 created again silently; the second is history and is not backfilled.
+
+## [0.21.1] - 2026-12-30
+
+### Fixed
+
+- **Recurring false positives from synthetic credential fixtures.** Reading a repository test
+  fixture such as `sk-` plus the lowercase alphabet (len 29) left it in DSH session history, so
+  every later gateway request was refused with `rule_hit:openai-sk`. `egress-secret-scan` now
+  treats ascending/descending alphanumeric runs of 8+ characters as placeholder payloads and
+  exempts 12 recorded historical synthetic fixtures by exact SHA-256 of the complete matched
+  value. Detection rules and thresholds are otherwise unchanged: a random high-entropy key still
+  blocks.
+- **Positive test probes are generated at runtime.** `tests/utils/synthetic-secrets.ts` creates
+  probe credentials for tests and the relay simulation; the reportable literals were removed from
+  test source and from `tests/fixtures/threats/T1b/secrets.yaml` (whose positive cases now carry
+  metadata only). `tests/unit/checkers/repo-hygiene.test.ts` fails if a tracked text file contains
+  a reportable credential literal not covered by the historical digest allowlist.
+- **Residual, stated plainly:** the scanner is content-only. An arbitrary new high-entropy fake
+  key is indistinguishable from a real credential and will still block; use `llmveto allow-once`
+  for a one-shot forward, or generate probes at runtime. The exemptions are exact-value and
+  auditable; they are not a pattern-level relaxation.
 
 ## [0.21.0] - 2026-12-24
 

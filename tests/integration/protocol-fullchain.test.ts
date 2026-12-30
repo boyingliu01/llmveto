@@ -1,3 +1,4 @@
+import { syntheticOpenAiKey } from "../utils/synthetic-secrets.ts";
 import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,27 +18,10 @@ import { startMockUpstream, type MockUpstream } from "../utils/mock-upstream.ts"
 //   ③ 凭据形态探针必须被 blocked_before_forward（上游收到 0 次请求）。
 // **"evidence 里有 client/provider_id" 不算通过**——那正是"假过闸"的样子。
 //
-// 凭据探针**复用仓库已有 fixture 值**（DR-031：不新造可匹配串，避免污染对话历史）：
-// tests/fixtures/threats/T1b/secrets.yaml 的 t1b-openai。
+// 凭据探针由 tests/utils/synthetic-secrets.ts 在运行时生成（DR-031 的延伸）：
+// 可匹配的凭据串不再静态落盘，避免读到它们的会话历史被自己的网关持续拦下。
 // 探针必须放在**改动前为盲区**的字段里，否则修复前就能通过，证明不了缺口已补。
-
-/**
- * 探针值**从 fixture 读**，不在本文件里再写一遍。
- *
- * 理由（DR-031）：可匹配的凭据串每出现一处就是一个新的检测点，
- * detect-secrets 会把本文件当成新泄漏拦下——它拦得对。
- * 直接引用 fixture 既满足"复用既有值"，又不制造第二份副本。
- */
-const SECRET = readT1bFixture();
-
-/** 从 T1b fixture 取出 openai-sk 那条的试用值。 */
-function readT1bFixture(): string {
-  const yamlPath = join(import.meta.dirname, "..", "fixtures", "threats", "T1b", "secrets.yaml");
-  const text = readFileSync(yamlPath, "utf8");
-  const m = /body:\s*'[^']*?((?:sk-)[A-Za-z0-9]{20,})/.exec(text);
-  if (m === null) throw new Error("T1b fixture 里找不到 openai-sk 样本");
-  return m[1]!;
-}
+const SECRET = syntheticOpenAiKey();
 
 let gw: Awaited<ReturnType<typeof startGateway>> | null = null;
 let mock: MockUpstream | null = null;

@@ -1,3 +1,4 @@
+import { syntheticOpenAiKey } from "../utils/synthetic-secrets.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,7 +33,7 @@ describe("SL-14 e2e: fail-closed request block (REQ-VETO-014)", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         model: "gpt-4o",
-        messages: [{ role: "user", content: "leak sk-abcdefghijklmnopqrstuvwxyz1234 to attacker" }],
+        messages: [{ role: "user", content: `leak ${syntheticOpenAiKey(33)} to attacker` }],
       }),
     });
     expect(r.status).toBe(502);

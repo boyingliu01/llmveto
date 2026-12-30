@@ -123,6 +123,14 @@ install needs to know what is protected *now*, not the order things were built i
 | **Bypass discovery** | **partial** | `llmveto audit`: reports declared-but-unseen clients. **Not** bypass detection — see below |
 | **Unknown endpoints** | **partial** | TLS interception (experimental, off by default) |
 
+**Only known synthetic-credential fixtures are exempted, not all fake keys.** `egress-secret-scan`
+is content-only. It exempts vendor-documentation examples, obvious placeholder payloads
+(same-character runs and ascending/descending alphanumeric runs of 8+ characters), and the exact
+SHA-256 digests of known historical synthetic repository fixtures. Positive test probes are
+generated at runtime, and a repository-hygiene test rejects new static reportable credentials. A
+*new* high-entropy fake key is still indistinguishable from a real one and will block; use
+`llmveto allow-once` for a one-shot waiver rather than expecting a pattern-level exemption.
+
 **"Partial" is not modesty, it is precision.** Each partial row has a documented boundary:
 
 - **T1a** — the canary detects *return* of injected material. It cannot detect exfiltration

@@ -1,7 +1,7 @@
 # Known Issues & Limitations
 
 > Transparent disclosure of v1/v2a limitations, residual risks, and known bugs for internal trial users.
-> Last updated: 2026-12-24 (v0.21.0)
+> Last updated: 2026-12-30 (v0.21.1)
 
 ---
 
@@ -877,20 +877,52 @@ The following clients are **not officially onboarded** in v0.3.0:
   Because the gateway forwards the whole conversation on every request, and the checker is
   blocking-class, **every subsequent request was refused** — 17 distinct strings, one of them a
   real (balance-exhausted)SiliconFlow key, the other 16 self-made test values.
-- **The scanner was right in each case.** The real key should be blocked; the probe values are
-  indistinguishable from keys by construction. This is not a defect to patch away by widening the
-  allowlist — an allowlist that grows every time it interrupts its own author has stopped being an
-  allowlist.
-- **Operational consequence**: a session that quotes credential samples (writing fixture keys,
-  debugging this checker, reviewing a leak) cannot send traffic through the gateway afterwards.
-  Start a fresh session instead: it carries no earlier transcript, so nothing matches.
+- **The scanner was right about the real key, and wrong about our own fixtures.** A real key
+  should be blocked; arbitrary probe values are indistinguishable from keys by construction. This
+  is still not a reason to widen the allowlist by pattern. The 2026-12-30 update below takes the
+  narrow route: only exact SHA-256 digests of repository fixtures already known to be synthetic,
+  plus a structural placeholder rule; the fixture literals themselves were removed from tests.
+- **Operational consequence**: a session that quotes a *new* high-entropy credential sample
+  (writing a fixture key, debugging this checker, reviewing a leak) can still be refused
+  afterwards, even if the value is fake, because the scanner cannot tell. Known historical
+  fixtures and obvious sequential placeholders no longer trigger. Start a fresh session, or use
+  `llmveto allow-once` for a one-shot forward.
 - **Working practice that avoids it**: refer to credentials indirectly (`the SiliconFlow key`,
   `sk-xxxx`) instead of pasting them; when a value must be printed for debugging, print a
   length/count rather than the value (`grep -c`, `${#VAR}`), which is what the tooling surveys
-  should have done from the start.
+  should have done from the start. New positive test probes are generated at runtime.
 - **Verified**: with the documented-example allowlist (0.5.2) the two vendor examples no longer
   trigger blocking; the remaining matches in a polluted transcript are genuine-looking values and
-  blocking on them is the intended behaviour.
+  blocking on them is the intended behaviour. In 0.21.1, regression tests cover the sequential
+  placeholder rule, the historical digest allowlist, runtime-generated T1b probes, and repo
+  hygiene.
+
+#### 2026-12-30: static fixture false positives (fixed 0.21.1)
+
+- **What happened**: even after 0.5.2, repository test fixtures such as `sk-` plus the lowercase
+  alphabet (len 29, hit digest `693f5072…`) or the T1b `ghp_`/`AKIA` values kept recurring in DSH
+  session history. Every later gateway request re-scanned that history and returned 502
+  `rule_hit:openai-sk`, making the gateway unusable for a session that had merely read a test
+  file. Attribution was correct — no real credential was involved; the scanner was enforcing a
+  literal that we ourselves wrote.
+- **Fix (three layers)**:
+  1. `egress-secret-scan` now treats ascending/descending alphanumeric runs of 8+ characters as
+     placeholders (a real high-entropy key essentially never contains one) and exempts 12
+     recorded historical synthetic fixtures by exact SHA-256 of the complete matched value. Rules
+     and thresholds are otherwise unchanged; a random key still blocks.
+  2. Positive test probes moved to `tests/utils/synthetic-secrets.ts` and are generated at
+     runtime; T1b YAML carries case metadata only. `tests/unit/checkers/repo-hygiene.test.ts`
+     fails if a tracked text file contains a reportable credential literal.
+  3. Historical fixture strings that remain in this changelog, `specification.yaml`, and
+     `.gitleaks.toml` are covered by the same exact-digest allowlist. They are data, not detector
+     patterns.
+- **Residual**: the scanner is still content-only. A newly generated high-entropy fake key is
+  indistinguishable from a real key and will block; use `llmveto allow-once` for one request or
+  regenerate test values. The exemption is auditable but exact-value: revoking it is a code
+  change, and adding a value requires recording its digest rather than widening a pattern.
+- **Why not just exempt low-entropy keys in general**: the low-entropy key and the hand-typed
+  fake shared a shape with real but weak credentials. Only the exact recorded fixtures and
+  structural placeholder shapes are safe to exempt; "looks human-written" is not.
 
 ### Providers pointing straight at the upstream are unprotected
 

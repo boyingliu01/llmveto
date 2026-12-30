@@ -1,3 +1,4 @@
+import { syntheticOpenAiKey } from "../utils/synthetic-secrets.ts";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { startMockUpstream } from "../utils/mock-upstream.ts";
 // @intent 真实 socket：结构化 502 与重试提示、grant 放行与证据留痕、单次消费/并发竞争、
 //         过期与覆盖不足、逃生禁用、上游失败 burn-on-attempt、响应侧不豁免。
 
-const SECRET = "sk-" + "abcdefghijklmnopqrstuvwxyz";
+const SECRET = syntheticOpenAiKey();
 const CHAT_BODY = JSON.stringify({ model: "m", messages: [{ role: "user", content: SECRET }] });
 const CHAT_OK = JSON.stringify({ model: "m", choices: [{ message: { content: "ok" } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
 

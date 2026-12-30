@@ -1,3 +1,4 @@
+import { syntheticOpenAiKey } from "../utils/synthetic-secrets.ts";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -87,7 +88,7 @@ suite("allow-once 黑盒 CLI", () => {
     const res = await fetch(`${url}/v1/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "sk-abcdefghijklmnopqrstuvwxyz" }] }),
+      body: JSON.stringify({ model: "m", messages: [{ role: "user", content: `${syntheticOpenAiKey(29)}` }] }),
     });
     expect(res.status).toBe(502);
     const err = ((await res.json()) as { error: Record<string, unknown> }).error;

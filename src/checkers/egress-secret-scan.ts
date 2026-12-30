@@ -97,6 +97,35 @@ function isDocumentedExample(matchedText: string): boolean {
 }
 
 /**
+ * 仓库历史合成夹具的精确 SHA-256 白名单。
+ *
+ * 这些值是开发/测试本项目的会话里出现过的假密钥。读到它们会让整条请求被拦，
+ * 而它们从来没有也不可能对应真实凭据。按完整值的 SHA-256 精确匹配：
+ *   - 不改变任何规则、不做模式推断，误放真实密钥需要 SHA-256 碰撞；
+ *   - 仅覆盖历史上已确认、并从测试源码移除的合成夹具值；新夹具必须由测试运行时生成。
+ *     仓库卫生测试会拦截新加入的、未在本表登记的静态可检出凭据；不要用扩表来绕过它。
+ */
+const KNOWN_SYNTHETIC_FIXTURE_SHA256: ReadonlySet<string> = new Set([
+  "2c975580f00e5130cb4bf306d739321946a897cd8940d75da0908ea8159f929d",
+  "3631b5f17840df1cb0575b3708c982cf0ad5f89a00a1b1af1dcdf21f75b9a1cf",
+  "45c6f81ba5cb10c42bd17bd3c0cfa7ac0cdb23479c023947de50134edf21dbec",
+  "693f5072f49dad8d5fac77242b0ef1cad8c3b74d7b93cd9f4a54b64937efe0a3",
+  "a3317fc577915b1b637543cdc9e5c43ea13da2b89e3982565ba35370d8f3b897",
+  "aa521225d73ac4922e7dbd8f3bb36f01a766253b01ce885c8f1590a94fb1ad9e",
+  "cbba12be3d95e2fe835134158d8115d94516ed85332006118ce89d7f1aac707e",
+  "b30ad87fbe640a47b30f4883452dd5de70c28ef306dc45d3ae7daf64c3cb4480",
+  "ed2affc968efa70eb4447e939ef614539e8bf760ea6d1953e2ca6b68d8fb8ec6",
+  "d67ee745ad52ec11f518527f9dcbd613d798585dad89b4dbe614409be94beb69",
+  "e2cacc1dfe8de03279576cbd4d68b952c0a27d9463c8a7769f2622fa64e3df4d",
+  "e471bd2ad6010039d0a164fc4ca110e8a1a06bea375d6bad1b96a7b8bbb116a1",
+]);
+
+/** 已知仓库历史合成夹具：完整值哈希相等才豁免。 */
+function isKnownSyntheticFixture(matchedText: string): boolean {
+  return KNOWN_SYNTHETIC_FIXTURE_SHA256.has(hitDigestOf(matchedText).sha256);
+}
+
+/**
  * PEM 命中必须带**主体**才判为凭据（2026-11-24）。
  *
  * 立节理由：`pem-private-key` 原本只匹配头部 `-----BEGIN … PRIVATE KEY-----`。
@@ -172,9 +201,9 @@ function isReportableHit(rule: Rule, text: string, matchedText: string, matchInd
   return true;
 }
 
-/** 已知不是密钥的两种串：厂商文档示例值，与同字符重复的占位符。 */
+/** 已知不是密钥的串：厂商文档示例、占位符（同字符/顺序游程）、历史合成夹具精确摘要。 */
 function isNonSecretText(matchedText: string): boolean {
-  return isDocumentedExample(matchedText) || isPlaceholderSecret(matchedText);
+  return isDocumentedExample(matchedText) || isPlaceholderSecret(matchedText) || isKnownSyntheticFixture(matchedText);
 }
 
 /**
@@ -190,13 +219,28 @@ function isNonSecretText(matchedText: string): boolean {
  * 真实密钥是一串高熵随机字符，连续 N 位全相同（N≥16）的概率是 36^-(N-1) 量级，
  * 实际为零。反过来，任何"占位"写法几乎必然是重复字符——这是占位符的定义特征。
  *
- * 刻意**不**收 `sk-abcdefghijklmnopqrstuvwxyz` 这类"连续字母"：它看起来像占位，
- * 但也是真人可能手写的假串，无法与低熵真实密钥区分。宁可保留少数误报也不开这个口子。
+ * 连续递增/递减的字母数字游程（8 位以上，如 abcdefgh / 12345678）也按占位处理：
+ * 真实高熵密钥出现这种游程的概率可忽略，保留它只会制造高频误报。
  */
 function isPlaceholderSecret(matchedText: string): boolean {
   const body = payloadOf(matchedText);
   if (body.length < PLACEHOLDER_MIN_RUN) return false;
-  return new Set(body.toUpperCase()).size === 1;
+  if (new Set(body.toUpperCase()).size === 1) return true;
+  return hasSequentialPlaceholderRun(body);
+}
+
+/** 连续 8 位递增/递减字母数字（忽略大小写）是明显的占位写法。 */
+function hasSequentialPlaceholderRun(body: string): boolean {
+  const lower = body.toLowerCase();
+  let ascending = 1;
+  let descending = 1;
+  for (let i = 1; i < lower.length; i++) {
+    const step = lower.charCodeAt(i) - lower.charCodeAt(i - 1);
+    ascending = step === 1 ? ascending + 1 : 1;
+    descending = step === -1 ? descending + 1 : 1;
+    if (ascending >= SEQUENTIAL_PLACEHOLDER_MIN_RUN || descending >= SEQUENTIAL_PLACEHOLDER_MIN_RUN) return true;
+  }
+  return false;
 }
 
 /**
@@ -223,6 +267,9 @@ const KNOWN_PREFIXES: readonly string[] = Object.freeze(
 
 /** 连续同字符的最短长度：低于此不视为占位。 */
 const PLACEHOLDER_MIN_RUN = 16;
+
+/** 连续顺序字符的最短长度：真实高熵密钥出现这种游程的概率可忽略。 */
+const SEQUENTIAL_PLACEHOLDER_MIN_RUN = 8;
 
 /**
  * 单份文本内的全部命中偏移。`keepOffsets=false` 时只判存在性

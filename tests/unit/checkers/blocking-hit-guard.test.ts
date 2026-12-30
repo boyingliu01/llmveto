@@ -1,3 +1,4 @@
+import { syntheticAnthropicKey, syntheticAwsKey, syntheticGithubToken, syntheticOpenAiKey } from "../../utils/synthetic-secrets.ts";
 import { describe, expect, it } from "vitest";
 import { checkDangerousCommandNonStream } from "../../../src/checkers/dangerous-command-scan.ts";
 import { egressSecretScan } from "../../../src/checkers/egress-secret-scan.ts";
@@ -21,10 +22,10 @@ describe("有阻断权的规则都带 hit 摘要（REQ-ESC-002 守卫）", () =>
     const pemTag = "-----BEGIN";
     const pemTrailer = "PRIVATE KEY-----";
     const cases: readonly (readonly [string, string])[] = [
-      ["openai-sk", "key sk-abcdefghijklmnopqrstuvwxyz012345"],
-      ["anthropic-sk-ant", "token sk-ant-api03-AbCdEf1234567890_xxxxxxxxxxxxx"],
-      ["github-ghp", "auth=ghp_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"],
-      ["aws-akia", "aws " + "AKIA" + "Q7X2M9P4L8N3R6T1"],
+      ["openai-sk", `key ${syntheticOpenAiKey(35)}`],
+      ["anthropic-sk-ant", `token ${syntheticAnthropicKey(43)}`],
+      ["github-ghp", `auth=${syntheticGithubToken(40)}`],
+      ["aws-akia", "aws " + syntheticAwsKey()],
       ["pem-private-key", `preamble\n${pemTag} RSA ${pemTrailer}\nMIIEow...\n`],
     ];
     for (const [ruleId, text] of cases) {

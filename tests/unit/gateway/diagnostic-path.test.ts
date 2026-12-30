@@ -1,3 +1,4 @@
+import { syntheticAnthropicKey } from "../../utils/synthetic-secrets.ts";
 import { describe, expect, it } from "vitest";
 import { mapJsonPath } from "../../../src/gateway/diagnostic-path.ts";
 
@@ -6,7 +7,7 @@ import { mapJsonPath } from "../../../src/gateway/diagnostic-path.ts";
 // @intent json_path 只对 scan_index 0 定义：确定性遍历字符串值、键段脱敏、BUDGET/DEPTH/PATH_LEN 哨兵。
 
 function ruleHit(): string {
-  return ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+  return syntheticAnthropicKey();
 }
 
 describe("mapJsonPath", () => {

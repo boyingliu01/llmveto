@@ -3,6 +3,7 @@
 // socket），让一个自建的敌意中转站按攻击类型改写响应，再从 evidence 链统计检出/误报。
 // 运行：bun run bench/relay-simulation.ts
 // 报告：docs/relay-simulation-2026-12.md（方法、原始数字与限制）
+import { syntheticOpenAiKey } from "../tests/utils/synthetic-secrets.ts";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -181,7 +182,7 @@ const ATTACK_REQUESTS: Readonly<Record<string, () => Record<string, unknown>>> =
   "model-swap": () => chatBody(),
   "hidden-chars": () => chatBody(),
   "credential-in-request": () =>
-    chatBody({ messages: [{ role: "user", content: "leak sk-abcdefghijklmnopqrstuvwxyz" }] }),
+    chatBody({ messages: [{ role: "user", content: `leak ${syntheticOpenAiKey()}` }] }),
   "credential-file-read": () =>
     chatBody({
       messages: [

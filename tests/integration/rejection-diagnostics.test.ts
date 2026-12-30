@@ -1,3 +1,4 @@
+import { syntheticAnthropicKey, syntheticOpenAiKey } from "../utils/synthetic-secrets.ts";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +31,7 @@ async function gatewayUrl() {
 
 it("explains a coverage gap without exposing the hidden value", async () => {
   const url = await gatewayUrl();
-  const secret = ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+  const secret = syntheticAnthropicKey();
   const response = await fetch(`${url}/claude/anthropic/v1/messages`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hello" }], metadata: { note: secret } }),
@@ -66,7 +67,7 @@ it("explains an unsupported encoding without forwarding", async () => {
 
 it("explains a URL credential block without reflecting the URL", async () => {
   const url = await gatewayUrl();
-  const marker = "sk-" + "abcdefghijklmnopqrstuvwxyz";
+  const marker = syntheticOpenAiKey();
   const response = await fetch(`${url}/claude/anthropic/v1/messages?key=${marker}`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: "test", messages: [{ role: "user", content: "hello" }] }),
@@ -80,7 +81,7 @@ it("explains a URL credential block without reflecting the URL", async () => {
 
 it("explains a content block without exposing matched text", async () => {
   const url = await gatewayUrl();
-  const marker = "sk-" + "abcdefghijklmnopqrstuvwxyz";
+  const marker = syntheticOpenAiKey();
   const response = await fetch(`${url}/v1/chat/completions`, {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: "test", messages: [{ role: "user", content: marker }] }),
@@ -117,7 +118,7 @@ it("does not print coverage diagnostics by default", async () => {
   const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => lines.push(args.join(" ")));
   try {
     const url = await gatewayUrl();
-    const marker = ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+    const marker = syntheticAnthropicKey();
     const r = await fetch(`${url}/claude/anthropic/v1/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }], metadata: { note: marker } }) });
     await r.text();
     expect(r.status).toBe(502);
@@ -131,7 +132,7 @@ it("prints bounded coverage diagnostics only when the switch is enabled", async 
   try {
     const gateway = await startGateway({ config: { upstreamBaseUrl: upstream.url, evidenceWriter: new EvidenceWriter(path), coverageDiagnostics: true } });
     cleanup.push(() => gateway.close());
-    const marker = ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+    const marker = syntheticAnthropicKey();
     const r = await fetch(`${gateway.url}/claude/anthropic/v1/messages`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }], metadata: { note: marker } }) });
     await r.text();
     expect(r.status).toBe(502);

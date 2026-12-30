@@ -1,3 +1,4 @@
+import { syntheticAnthropicKey } from "../utils/synthetic-secrets.ts";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -170,7 +171,7 @@ suite("M3 daemon lifecycle (spawn real CLI)", () => {
     const s = cli(["start"], { LLMVETO_STATE_DIR: dir, LLMVETO_PORT: "0", LLMVETO_UPSTREAM_BASE_URL: mock.url, LLMVETO_COVERAGE_DIAGNOSTICS: "1" });
     expect(s.status).toBe(0);
     const url = readFileSync(join(dir, "gateway.url"), "utf8").trim();
-    const marker = ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+    const marker = syntheticAnthropicKey();
     const response = await fetch(`${url}/claude/anthropic/v1/messages`, {
       method: "POST",
       headers: { "content-type": "application/json" },

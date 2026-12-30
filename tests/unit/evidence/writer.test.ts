@@ -1,3 +1,4 @@
+import { syntheticOpenAiKey } from "../../utils/synthetic-secrets.ts";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -72,15 +73,15 @@ describe("SL-06 evidence store (REQ-VETO-007)", () => {
 
   // AC-VETO-007-03 body_capture 默认
   it("AC-03 redactSink metadata_only：text 空 + sha256 保留", () => {
-    const r = redactSink("metadata_only", "hello sk-abcdefghijklmnopqrstuvwx");
+    const r = redactSink("metadata_only", `hello ${syntheticOpenAiKey(27)}`);
     expect(r.text).toBe("");
     expect(r.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("AC-03 redactSink redacted：凭据模式命中替换", () => {
-    const r = redactSink("redacted", "hello sk-abcdefghijklmnopqrstuvwx \u200Bdone");
+    const r = redactSink("redacted", `hello ${syntheticOpenAiKey(27)} \u200Bdone`);
     expect(r.text).toContain("[REDACTED]");
-    expect(r.text).not.toContain("sk-abcdefghijklmnopqrstuvwx");
+    expect(r.text).not.toContain(`${syntheticOpenAiKey(27)}`);
     expect(r.text).not.toContain("\u200B");
   });
 

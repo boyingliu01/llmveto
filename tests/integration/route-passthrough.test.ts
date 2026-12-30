@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { syntheticGithubToken } from "../utils/synthetic-secrets.ts";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -89,9 +90,7 @@ describe("SL-06 路由与查询串透传（REQ-V2bA-04b）", () => {
 describe("SL-06 查询串里的编码凭据（R6 M1 回归）", () => {
   it("percent-encoded 凭据放在 query → 阻断且上游 0 请求", async () => {
     const url = await boot();
-    const token = /ghp_[A-Za-z0-9]{36}/.exec(
-      readFileSync(join(import.meta.dirname, "..", "fixtures", "threats", "T1b", "secrets.yaml"), "utf8"),
-    )![0];
+    const token = syntheticGithubToken();
     const r = await fetch(`${url}/claude/anthropic/v1/messages?api_key=${encodeURIComponent(token)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -104,9 +103,7 @@ describe("SL-06 查询串里的编码凭据（R6 M1 回归）", () => {
 
   it("path 段里的 percent-encoded 凭据 → 同样阻断（与 query 同构，GLM 终审指出）", async () => {
     const url = await boot();
-    const token = /ghp_[A-Za-z0-9]{36}/.exec(
-      readFileSync(join(import.meta.dirname, "..", "fixtures", "threats", "T1b", "secrets.yaml"), "utf8"),
-    )![0];
+    const token = syntheticGithubToken();
     const r = await fetch(`${url}/claude/anthropic/v1/messages/${encodeURIComponent(token)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -136,9 +133,7 @@ describe("SL-06 查询串里的编码凭据（R6 M1 回归）", () => {
 describe("SL-06 传输层压缩体（终审 C-1 回归）", () => {
   it("gzip 压缩体带凭据 → 阻断且上游 0 请求", async () => {
     const url = await boot();
-    const token = /ghp_[A-Za-z0-9]{36}/.exec(
-      readFileSync(join(import.meta.dirname, "..", "fixtures", "threats", "T1b", "secrets.yaml"), "utf8"),
-    )![0];
+    const token = syntheticGithubToken();
     const body = JSON.stringify({ model: "c", max_tokens: 8, messages: [{ role: "user", content: [{ type: "text", text: `hi ${token}` }] }] });
     const r = await fetch(`${url}/claude/anthropic/v1/messages`, {
       method: "POST",

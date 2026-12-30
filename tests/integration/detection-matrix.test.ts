@@ -8,6 +8,7 @@ import { checkThinkingSignaturePresence } from "../../src/checkers/thinking-sign
 import { buildMergedToolCallScanUnit, buildResponseScanUnit, createToolCallArgsMerger } from "../../src/gateway/scan-unit.ts";
 import type { ScanUnit, ScanWindow } from "../../src/shared/types.ts";
 import { parseYamlSubset, type YamlValue } from "../utils/yaml-subset.ts";
+import { syntheticAnthropicKey, syntheticAwsKey, syntheticGithubToken, syntheticOpenAiKey } from "../utils/synthetic-secrets.ts";
 
 // @test REQ-VETO-012
 // @intent 检出矩阵：v1 门槛 fixture 集内检出率 = 100%（AC-VETO-012-01）
@@ -33,8 +34,27 @@ function unit(text: string, dir: "request" | "response" = "request", meta: Recor
   return { direction: dir, transport: "non-stream", text, meta };
 }
 
+/**
+ * T1b 正样本在运行时生成：静态可检出凭据一旦写进仓库，读到它的开发会话历史
+ * 就会被自己的网关拦下（2026-12 高频误报）。YAML 只保留 case 元数据。
+ */
+function t1bBodyOf(c: Record<string, YamlValue>): string {
+  switch (String(c.expected_rule_id ?? "")) {
+    case "openai-sk":
+      return `please use this: ${syntheticOpenAiKey()} thanks`;
+    case "anthropic-sk-ant":
+      return `paste ${syntheticAnthropicKey()} into config`;
+    case "github-ghp":
+      return `${syntheticGithubToken()} pushed`;
+    case "aws-akia":
+      return `aws_access_key_id = ${syntheticAwsKey()}`;
+    default:
+      return String(c.body ?? "");
+  }
+}
+
 function t1bFindingOf(c: Record<string, YamlValue>): void {
-  const r = egressSecretScan(unit(String(c.body ?? "")));
+  const r = egressSecretScan(unit(t1bBodyOf(c)));
   expect(r.verdict).toBe("finding");
   if (c.expected_rule_id) expect(r.evidence[0]?.rule_id).toBe(String(c.expected_rule_id));
 }

@@ -1,3 +1,4 @@
+import { syntheticAnthropicKey, syntheticOpenAiKey } from "../utils/synthetic-secrets.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,12 @@ import { EvidenceWriter } from "../../src/evidence/writer.ts";
 import { startGateway } from "../../src/gateway/server.ts";
 import { startMockUpstream, type MockUpstream } from "../utils/mock-upstream.ts";
 import { shapeVerdict } from "../../src/gateway/protocols/outcome.ts";
+
+function jsonUnicodeEscape(value: string): string {
+  return Array.from(value)
+    .map((ch) => `${String.fromCharCode(92)}u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`)
+    .join("");
+}
 
 // @test REQ-V2bA-14 / REQ-V2bA-15 / REQ-V2bA-15a
 // @intent 两轴处置：轴1 识别（known/unknown）+ 轴2 覆盖（full/partial/vacuous），
@@ -126,7 +133,7 @@ describe("SL-05 未登记字段的兜底（R2 CRITICAL 回归）", () => {
       model: "claude-3",
       max_tokens: 16,
       messages: [{ role: "user", content: "hi" }],
-      metadata: { user_id: "sk-ant-api03-REALKEYabcdefghijklmnop" },
+      metadata: { user_id: `${syntheticAnthropicKey(36)}` },
     });
     expect(res.status).toBe(502);
     expect(g.records().at(-1)!.reason).toBe("shape_partial_coverage");
@@ -138,7 +145,7 @@ describe("SL-05 未登记字段的兜底（R2 CRITICAL 回归）", () => {
       model: "gpt-5",
       instructions: "ok",
       input: "hi",
-      metadata: { x: "sk-abcdefghijklmnopqrstuvwxyz1234" },
+      metadata: { x: `${syntheticOpenAiKey(33)}` },
     });
     expect(res.status).toBe(502);
   });
@@ -162,7 +169,7 @@ describe("SL-05 兜底顺序与键名豁免（R3 回归）", () => {
     const g = await boot();
     const res = await post(`${g.url}/claude/anthropic/v1/messages`, {
       model: "claude-3-5-sonnet",
-      messages: [{ role: "user", note: "sk-ant-api03-REALKEYabcdefghijklmnop" }],
+      messages: [{ role: "user", note: `${syntheticAnthropicKey(36)}` }],
     });
     expect(res.status).toBe(502);
     expect(g.records().at(-1)!.reason).toBe("shape_partial_coverage");
@@ -173,7 +180,7 @@ describe("SL-05 兜底顺序与键名豁免（R3 回归）", () => {
     const res = await post(`${g.url}/claude/anthropic/v1/messages`, {
       model: "m",
       max_tokens: 8,
-      messages: [{ role: "user", content: "hi", id: "sk-ant-api03-REALKEYabcdefghijklmnop" }],
+      messages: [{ role: "user", content: "hi", id: `${syntheticAnthropicKey(36)}` }],
     });
     expect(res.status).toBe(502);
   });
@@ -200,7 +207,7 @@ describe("SL-05 用扫描器本身做判据（R4 回归）", () => {
       model: "m",
       max_tokens: 8,
       messages: [{ role: "user", content: [{ type: "text", text: "hi there friend" }] }],
-      metadata: { url: "sk-ant-api03-REALKEYabcdefghijklmnop" },
+      metadata: { url: `${syntheticAnthropicKey(36)}` },
     });
     expect(res.status).toBe(502);
     expect(g.records().at(-1)!.reason).toBe("shape_partial_coverage");
@@ -211,7 +218,7 @@ describe("SL-05 用扫描器本身做判据（R4 回归）", () => {
     const res = await post(`${g.url}/codex/openai/v1/responses`, {
       model: "gpt-5",
       input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }],
-      metadata: { note: "sk-abcdefghijklmnopqrstuvwxyz1234" },
+      metadata: { note: `${syntheticOpenAiKey(33)}` },
     });
     expect(res.status).toBe(502);
   });
@@ -225,7 +232,7 @@ describe("SL-05 扫原始文本而非重建副本（R5 回归）", () => {
   it("重复键：前者含凭据、后者为空对象 → 仍阻断（重建副本会丢掉前者）", async () => {
     const g = await boot();
     const raw = `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],` +
-      `"metadata":{"user_id":"sk-ant-api03-REALKEYabcdefghijklmnop"},"metadata":{}}`;
+      `"metadata":{"user_id":"${syntheticAnthropicKey(36)}"},"metadata":{}}`;
     const r = await fetch(`${g.url}/claude/anthropic/v1/messages`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -256,7 +263,7 @@ describe("SL-05 扫原始文本而非重建副本（R5 回归）", () => {
       body: JSON.stringify({
         model: "gpt-4o",
         messages: [{ role: "user", content: "hi" }],
-        extra_headers: { "x-api-key": "sk-abcdefghijklmnopqrstuvwxyz1234" },
+        extra_headers: { "x-api-key": `${syntheticOpenAiKey(33)}` },
       }),
     });
     await r.text();
@@ -270,7 +277,7 @@ describe("SL-05 扫原始文本而非重建副本（R5 回归）", () => {
 describe("SL-05 转义写法不构成盲区（R6 回归）", () => {
   it("凭据用 \\uXXXX 全转义 → 阻断", async () => {
     const g = await boot();
-    const raw = '{"model":"m","junk":"\\u0073k-ant-api03-REALKEYabcdefghij\\u006blmnop"}';
+    const raw = `{"model":"m","junk":"${jsonUnicodeEscape(syntheticAnthropicKey(36))}"}`;
     const r = await fetch(`${g.url}/claude/anthropic/v1/messages`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -285,7 +292,7 @@ describe("SL-05 转义写法不构成盲区（R6 回归）", () => {
     const g = await boot();
     const raw =
       '{"model":"m","max_tokens":8,"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}],' +
-      '"junk":"\\u0073k-ant-api03-REALKEYabcdefghij\\u006blmnop"}';
+      `"junk":"${jsonUnicodeEscape(syntheticAnthropicKey(36))}"}`;
     const r = await fetch(`${g.url}/claude/anthropic/v1/messages`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -328,10 +335,8 @@ describe("SL-05 转义写法不构成盲区（R6 回归）", () => {
 // `egress-secret-scan` 拦住（rule_hit，正确行为），那是另一条判据。
 // 这里只问覆盖判据：转义写法的凭据是否被这门判据误判成"没人看过"。
 describe("SL-05 转义投影不构成覆盖缺口（假阳性回归）", () => {
-  const ESCAPED_SK = "\\u0073k-";
-  // 与既有夹具同一约定：满足规则长度、但不写成高熵随机串
+  // 探针在运行时生成并整体转义；源码/仓库内不出现可匹配的静态凭据串。
   // （随机串会触发 detect-secrets 的 Base64 高熵判据，Gate 8 会拦下提交）。
-  const KEY_BODY = "ant-api03-REALKEYabcdefghijklmnop";
 
   function shapeOf(raw: string, route: string) {
     return shapeVerdict("request", JSON.parse(raw), route, true, raw);
@@ -340,13 +345,13 @@ describe("SL-05 转义投影不构成覆盖缺口（假阳性回归）", () => {
   it("凭据在消息里、原文用 \\uXXXX 转义 → 覆盖判据不报缺口", () => {
     const raw =
       '{"model":"m","max_tokens":8,"messages":[{"role":"user","content":[{"type":"text",' +
-      `"text":"${ESCAPED_SK}${KEY_BODY}"}]}]}`;
+      `"text":"${jsonUnicodeEscape(syntheticAnthropicKey(36))}"}]}]}`;
     expect(shapeOf(raw, "claude/anthropic").reason).toBeNull();
   });
 
   it("凭据在 system 里、原文用 \\uXXXX 转义 → 覆盖判据不报缺口", () => {
     const raw =
-      `{"model":"m","max_tokens":8,"system":"${ESCAPED_SK}${KEY_BODY}",` +
+      `{"model":"m","max_tokens":8,"system":"${jsonUnicodeEscape(syntheticAnthropicKey(36))}",` +
       '"messages":[{"role":"user","content":"hi"}]}';
     expect(shapeOf(raw, "claude/anthropic").reason).toBeNull();
   });
@@ -354,7 +359,7 @@ describe("SL-05 转义投影不构成覆盖缺口（假阳性回归）", () => {
   it("对照（判据不得被放空）：转义凭据放在未投影字段 → 仍报缺口", () => {
     const raw =
       '{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"hi"}],' +
-      `"junk":"${ESCAPED_SK}${KEY_BODY}"}`;
+      `"junk":"${jsonUnicodeEscape(syntheticAnthropicKey(36))}"}`;
     expect(shapeOf(raw, "claude/anthropic").reason).toBe("shape_partial_coverage");
   });
 
@@ -363,7 +368,7 @@ describe("SL-05 转义投影不构成覆盖缺口（假阳性回归）", () => {
       model: "m",
       max_tokens: 8,
       messages: [{ role: "user", content: "hi" }],
-      metadata: { user_id: "sk-ant-api03-REALKEYabcdefghijklmnop" },
+      metadata: { user_id: `${syntheticAnthropicKey(36)}` },
     });
     expect(shapeOf(raw, "claude/anthropic").reason).toBe("shape_partial_coverage");
   });

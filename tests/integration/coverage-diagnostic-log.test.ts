@@ -1,3 +1,4 @@
+import { syntheticAnthropicKey } from "../utils/synthetic-secrets.ts";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +35,7 @@ afterEach(async () => {
 });
 
 function ruleHit(): string {
-  return ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+  return syntheticAnthropicKey();
 }
 
 function gapBody(secret: string): string {

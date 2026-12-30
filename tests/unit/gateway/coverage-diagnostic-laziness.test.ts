@@ -1,8 +1,10 @@
+import { syntheticAnthropicKey } from "../../utils/synthetic-secrets.ts";
 import { afterEach, expect, it, vi } from "vitest";
 
 // @test REQ-DIAG-001 / REQ-DIAG-002
 // @covers AC-DIAG-001a AC-DIAG-002f
 // @intent 诊断开启不得让普通请求多算一次请求体 hash；shape 阻断的 502 结构化字段（REQ-ESC-002）会算一次请求体 hash。
+//         命中凭据时扫描器还会算一次摘要，用于核对“历史合成夹具”精确白名单（isKnownSyntheticFixture）。
 const hashes = vi.hoisted(() => ({ count: 0 }));
 
 vi.mock("node:crypto", async (importOriginal) => {
@@ -50,7 +52,7 @@ const baseReq = {
 };
 
 function gapReq(): typeof baseReq {
-  const secret = ["sk-ant-api03-", "REALKEY", "abcdefghijklmnop"].join("");
+  const secret = syntheticAnthropicKey();
   return { ...baseReq, body: JSON.stringify({ model: "m", messages: [{ role: "user", content: "hi" }], metadata: { note: secret } }) };
 }
 
@@ -75,7 +77,7 @@ it("hashes once for a shape block when diagnostics are on and shares the value w
   expect(outcome.reason).toBe("shape_partial_coverage");
   expect(outcome.requestBodySha256).toMatch(/^[0-9a-f]{64}$/);
   expect(sink).toHaveBeenCalledTimes(1);
-  expect(hashes.count).toBe(2);
+  expect(hashes.count).toBe(3);
 });
 
 it("hashes the body once for a non-coverage shape block when diagnostics are on (502 detail)", async () => {

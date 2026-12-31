@@ -1,0 +1,286 @@
+npm warn Unknown user config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+ RUN  v5.0.0 D:/projects/llmveto
+
+ ✓ tests/unit/backlog-integrity.test.ts (14 tests) 4377ms
+   ✓ bench backlog 登记处完整性（R7-B2 机器守卫） (14)
+     ✓ 守卫自检（防空转）：ID 列覆盖锁清单，且人为删行形态确会被拦 3774ms
+ ✓ tests/stream-budget.test.ts (6 tests) 2073ms
+   ✓ 流式请求级扫描预算 (6)
+     ✓ 超过帧数兜底 → 终止交付，且 reason 是资源成因而非内容命中 750ms
+     ✓ 预算耗尽不产生任何 finding（它不是内容判定） 585ms
+     ✓ veto 事件里的 reason 让客户端能区分资源耗尽与内容命中 680ms
+ ✓ tests/integration/gateway-mock.test.ts (9 tests) 6549ms
+   ✓ SL-09+SL-10 integration: gateway ⇄ mock-upstream (6)
+     ✓ AC-04 流式响应含 U+200B → 终止流：event:error + delivered_chunks 3100ms
+   ✓ SL-01 integration: tool-call arguments 扫描路径（AC-V2a-01） (3)
+     ✓ U+200B 转义序列跨帧切开藏于 delta.tool_calls arguments → 归并后检出并终止流（命中帧起不交付） 3025ms
+ ✓ tests/unit/evidence/reason.test.ts (26 tests) 3334ms
+   ✓ SL-03 真路径双层 fixture：顶层 reason + findings[] error 条目同时出现（AC-V2a-24①） (5)
+     ✓ fixture-3 input_malformed（流式，真实 malformed SSE data 帧）：veto 终止 + terminated_after_delivery + 双层痕迹落链 3069ms
+ ✓ tests/integration/stream-windows.test.ts (11 tests) 11105ms
+   ✓ SL-02 integration: AC-V2a-26 per-checker 窗口隔离（注入桩） (2)
+     ✓ ① 桩 extra 累积跨片存活：revealAt=250 恰在第 3 片（累计 300）触发 finding 3038ms
+   ✓ SL-02 integration: AC-V2a-14 window_overflow（2049×128B fixture） (1)
+     ✓ i=2048（Σ=262144）放行交付；i=2049（Σ=262272>LIMIT）window_overflow 阻断 + event:error 恰一次 1405ms
+   ✓ SL-02 integration: AC-V2a-20 终止流幂等（event:error 恰一次） (3)
+     ✓ 逐帧命中：error 恰一次、其后无片（含残尾）、无 [DONE] 3024ms
+     ✓ 归并命中（转义跨帧切开）：error 恰一次，命中帧起不交付 3036ms
+ ✓ tests/unit/tls/ca.test.ts (13 tests | 6 skipped) 13126ms
+   ✓ CA 生成（AC5） (4)
+     ✓ 首次调用生成 ca.crt 与 ca.key 1198ms
+     ✓ 幂等：第二次调用复用已有 CA，不覆盖 8042ms
+   ✓ inspectCa（权限与符号链接检查） (5)
+     ✓ 已生成且权限正确 → ok 3127ms
+     ✓ ca.crt 损坏（非 PEM）→ invalid 735ms
+ ✓ tests/integration/tool-call-hold.test.ts (4 tests) 3349ms
+   ✓ 有界 hold：工具调用载荷帧判定前不交付 (4)
+     ✓ 非法 JSON 跨帧归并 → 工具参数帧不交付，只发 veto 3271ms
+ ✓ tests/e2e/delphi-path.test.ts (5 tests) 3405ms
+   ✓ SL-14 e2e: delphi managed path (REQ-VETO-014) (5)
+     ✓ AC-02 endpoint.stream（?stream=1，body 无 stream:true）→ 流式扫描生效：中段命中终止流（R1-A2 回归） 3116ms
+ ✓ tests/e2e/fail-closed-stream-scenario4.test.ts (1 test) 3238ms
+   ✓ SL-14 e2e: stream scenario 4 (terminated after delivery, REQ-VETO-014) (1)
+     ✓ AC-05 前 2 帧 benign + 第 3 帧 U+200B → delivered_chunks=2 + event:error + action_taken=terminated_after_delivery 3225ms
+ ✓ tests/config-io.test.ts (12 tests) 120ms
+ ✓ tests/e2e/effort-audit-cli.test.ts (4 tests) 273ms
+ ✓ tests/unit/tls/state.test.ts (14 tests | 1 skipped) 18361ms
+   ✓ 未启用（SKIP） (5)
+     ✓ CA 已存在但 openssl 缺失 → openssl_missing（SKIP，带原因） 1072ms
+   ✓ 信任状态（关键：无法判定必须 FAIL） (4)
+     ✓ NODE_EXTRA_CA_CERTS 未设置 → trust_unknown FAIL（不是 PASS） 8053ms
+     ✓ NODE_EXTRA_CA_CERTS 指向别的文件 → not_trusted FAIL 1164ms
+     ✓ NODE_EXTRA_CA_CERTS 精确指向我们的 CA → active PASS 1337ms
+     ✓ 指向上级目录/软路径也要能匹配（用 realpath 比较） 1462ms
+   ✓ 诊断信息（D-04a：禁止静默） (3)
+     ✓ trust_unknown 给出期望值与实际值 2377ms
+     ✓ not_trusted 给出实际指向 683ms
+     ✓ 每个非 active 状态都有 detail（不允许空说明） 711ms
+   ✓ fail-closed：非 active 不监听（设计 D-04） (1)
+     ✓ 只有 active 才 shouldListen 1482ms
+ ✓ tests/evidence-archive.test.ts (7 tests) 122ms
+ ✓ tests/evidence-init-cost.test.ts (4 tests) 95ms
+ ✓ tests/e2e/fail-closed-request.test.ts (2 tests) 191ms
+ ✓ tests/e2e/doctor-drift.test.ts (3 tests) 152ms
+ ✓ tests/evidence-tail-chunks.test.ts (3 tests) 63ms
+ ✓ bench/out-path-guard.test.ts (38 tests | 1 skipped) 181ms
+ ✓ tests/config-types.test.ts (4 tests) 33ms
+ ✓ tests/e2e/daemon-lifecycle.test.ts (2 tests) 19476ms
+   ✓ M3 daemon lifecycle (spawn real CLI) (2)
+     ✓ start(后台常驻) → status(探活) → 跨进程转发+evidence → stop(进程终止+状态清理) 12257ms
+     ✓ opt-in coverage diagnostics are persisted in the daemon stderr log 7214ms
+ ✓ tests/instruction-span-e2e.test.ts (7 tests) 27ms
+ ✓ tests/cli-run-state.test.ts (3 tests) 45ms
+ ✓ tests/gateway-route-units.test.ts (16 tests) 28ms
+ ✓ tests/stream-delivery.test.ts (5 tests) 49ms
+ ✓ tests/usage-reconcile-thresholds.test.ts (10 tests) 20ms
+ ✓ bench/env-gate.test.ts (16 tests) 47ms
+ ✓ tests/e2e/cli-smoke.test.ts (9 tests) 10983ms
+   ✓ M1.1 CLI black-box smoke (spawn source entry via bun) (5)
+     ✓ 无参数 → exit 2 且列出合法命令（证明入口执行，非 no-op） 588ms
+     ✓ 未知命令 → exit 2 1808ms
+     ✓ status（未运行，空状态目录）→ exit 1 + 'not running' 808ms
+     ✓ verify（文件不存在）→ exit 1 + 'no file' 5679ms
+     ✓ doctor（无受管配置 + 端口不可达）→ exit 1 + FAIL 行（真实读盘非门面） 610ms
+   ✓ M1.1 Node dist entry (ADR-0001 distribution promise) (2)
+     ✓ node dist/cli/index.js bogus → exit 2（Node 可运行分发物） 820ms
+     ✓ node dist/cli/index.js status → exit 1（可移植入口 isDirectRun 在 Node 下生效） 652ms
+ ✓ tests/e2e/evidence-export.test.ts (4 tests) 5708ms
+   ✓ e2e: evidence export + 独立验证器（#24） (4)
+     ✓ 独立验证器在无项目源码的干净目录运行 → OK 5318ms
+     ✓ 篡改导出文件一条 → 验证失败并指出位置 333ms
+ ✓ tests/unit/canary/store.test.ts (35 tests) 1735ms
+   ✓ SL-05 canary registry store (REQ-V2a-07 / D-01+D-02+D-05) (35)
+     ✓ 淘汰族 (5)
+       ✓ LRU 64 容量淘汰：lastSeen 最旧的先走（TTL 未到即容量先到） 588ms
+ ✓ tests/e2e/upstream-failure-resilience.test.ts (5 tests) 1026ms
+   ✓ e2e: 上游失败时的 fail-closed 与进程存活 (REQ-VETO-002) (5)
+     ✓ 流中途 reset（已交付部分 chunk）→ 只断流不追加 JSON；evidence 如实记 partial 与真实计数 634ms
+[llmveto] canary rotate sentinel ignored: C:\Users\think\AppData\Local\Temp\llmveto-registry-degraded-FtmMk0\s2\canary-rotate.request is corrupt (expected zero-byte marker, got 7 bytes)
+ ✓ tests/integration/registry-degraded.test.ts (13 tests) 2298ms
+   ✓ SL-07 integration ②: AC-V2a-19③ 运行时侧前置（70 会话注入，registry 读回恒合法 JSON 且 ≤64） (1)
+     ✓ 70 个会话逐请求注入，每请求后读回 registry：JSON.parse 恒成功、session 数 ≤64（终值=64） 1580ms
+ ✓ tests/integration/dangerous-command-scan.test.ts (21 tests) 779ms
+ ✓ tests/e2e/fail-closed-stream-scenario3.test.ts (1 test) 3191ms
+   ✓ SL-14 e2e: stream scenario 3 (delivered=0, REQ-VETO-014) (1)
+     ✓ AC-04 首帧 U+200B → delivered_chunks=0 + 后续帧不出现在客户端流 3181ms
+ ✓ tests/integration/canary-inject.test.ts (13 tests) 817ms
+ ✓ tests/integration/tool-call-shape-stream-formats.test.ts (6 tests) 443ms
+ ✓ tests/unit/tls/cert-cache.test.ts (8 tests) 25918ms
+   ✓ 签发与缓存 (7)
+     ✓ 首次签发产生证书与私钥 8314ms
+     ✓ 证书 CN 是目标 host 4990ms
+     ✓ 证书含 SAN（现代 TLS 客户端只认 SAN，不认 CN） 2690ms
+     ✓ 缓存命中：第二次不重新签（mtime 不变） 1302ms
+     ✓ AC13：并发签同一 host → 只有一份证书，无竞态 5676ms
+     ✓ host 含非法字符（路径穿越）→ 拒绝 1117ms
+   ✓ 缓存有界性（走查架构席问：会不会无界增长） (1)
+     ✓ 只有白名单内的 host 会被签发——缓存条目上限 = 白名单大小 1820ms
+ ✓ tests/integration/escape-flow.test.ts (13 tests) 1048ms
+ ✓ tests/e2e/managed-path-probe.test.ts (3 tests) 235ms
+ ✓ tests/unit/fingerprint/scheduler.test.ts (20 tests) 292ms
+ ✓ tests/integration/tool-call-shape-gateway.test.ts (9 tests) 358ms
+ ✓ tests/integration/instruction-spans-response.test.ts (3 tests) 305ms
+ ✓ tests/integration/canary-in-session.test.ts (3 tests) 449ms
+ ✓ tests/integration/budget-gate.test.ts (13 tests) 582ms
+ ✓ tests/integration/route-passthrough.test.ts (8 tests) 292ms
+ ✓ tests/integration/protocol-outcome.test.ts (23 tests) 540ms
+ ✓ tests/unit/policy/config.test.ts (34 tests) 308ms
+ ✓ tests/unit/cli/cli.test.ts (38 tests | 1 skipped) 379ms
+ ✓ tests/e2e/allow-once-cli.test.ts (2 tests) 7689ms
+   ✓ allow-once 黑盒 CLI (2)
+     ✓ 非 TTY 真实进程：exit 1、说明需要交互终端、不创建 escape-grants 764ms
+     ✓ 真实 start 守护进程接线 escapeGrantDir：内容阻断 502 的 escape.available=true 且给出命令 6921ms
+ ✓ tests/integration/coverage-diagnostic-log.test.ts (4 tests) 310ms
+ ✓ tests/integration/rejection-diagnostics.test.ts (6 tests) 341ms
+ ✓ tests/integration/canary-detection.test.ts (2 tests) 335ms
+ ✓ tests/unit/gateway/router.test.ts (17 tests) 375ms
+ ✓ tests/unit/gateway/diagnostic-log.test.ts (13 tests | 1 skipped) 312ms
+ ✓ tests/integration/effort-audit.test.ts (4 tests) 458ms
+ ✓ tests/integration/policy-degradation.test.ts (4 tests) 415ms
+ ✓ tests/integration/protocol-fullchain.test.ts (5 tests) 492ms
+ ✓ tests/unit/canary-replay.test.ts (2 tests) 6479ms
+   ✓ canary 注入回放（P1-1） (2)
+     ✓ 正向：真实语义的注入 → 三判据全过，verdict=PASS 5739ms
+     ✓ 反向：把 inject 换成改写既有字节的版本 → verdict=FAIL 699ms
+ ✓ tests/unit/evidence/verify.test.ts (11 tests) 234ms
+ ✓ tests/unit/cli/doctor-v2a.test.ts (5 tests) 245ms
+ ✓ tests/unit/supply-chain-check.test.ts (5 tests) 6848ms
+   ✓ check-supply-chain.mjs（#25） (5)
+     ✓ 合法最小仓库 → PASS（三项 ok） 5341ms
+     ✓ lockfile 缺失 → FAIL 482ms
+     ✓ lockfile 缺 sha512 → FAIL 346ms
+     ✓ 构建产物缺失 → FAIL 373ms
+ ✓ tests/unit/evil-relay.test.ts (6 tests) 6755ms
+   ✓ evil-relay 真实启停（REQ-V2a-08） (3)
+     ✓ honest 对手可启动，返回可用 URL 与 pid，且能优雅关闭 5566ms
+     ✓ swap 对手确实改写了工具名（对手逻辑真的被执行，而不是原样透传） 357ms
+     ✓ cache 对手把首个响应回放给后续请求（seq 状态在子进程内真实累积） 364ms
+   ✓ evil-relay 注入面的安全属性（REQ-V2a-08） (1)
+     ✓ interceptPath 含脚本注入字符时，子进程仍能正常启动（值经 JSON.stringify 注入） 458ms
+ ✓ tests/unit/adapters/dsh.test.ts (30 tests) 321ms
+ ✓ tests/unit/cli/doctor-v2b.test.ts (7 tests) 220ms
+ ✓ tests/unit/gateway/escape-grants.test.ts (7 tests) 252ms
+ ✓ tests/unit/fingerprint/trust.test.ts (14 tests) 410ms
+ ✓ tests/integration/model-label-stream.test.ts (3 tests) 351ms
+ ✓ tests/unit/utils/mock-upstream.test.ts (4 tests) 180ms
+ ✓ tests/integration/canary-boundary.test.ts (3 tests) 382ms
+ ✓ tests/integration/response-projection.test.ts (3 tests) 382ms
+ ✓ tests/unit/adapters/codex.test.ts (9 tests) 204ms
+ ✓ tests/integration/canary-origin-attribution.test.ts (3 tests) 435ms
+ ✓ tests/unit/gateway/budget.test.ts (22 tests) 160ms
+ ✓ tests/unit/gateway/rejection-detail.test.ts (8 tests) 28ms
+ ✓ tests/unit/fingerprint/patrol.test.ts (11 tests) 221ms
+ ✓ tests/unit/fingerprint/http.test.ts (9 tests) 270ms
+ ✓ tests/unit/adapters/promptfoo.test.ts (7 tests) 97ms
+ ✓ tests/unit/audit/watch-list.test.ts (14 tests) 142ms
+ ✓ tests/unit/release-docs.test.ts (2 tests) 279ms
+ ✓ tests/e2e/identity-probe.test.ts (4 tests) 236ms
+ ✓ tests/unit/architecture-boundaries.test.ts (7 tests) 168ms
+ ✓ tests/unit/policy/degraded.test.ts (13 tests) 52ms
+ ✓ tests/unit/fingerprint/store.test.ts (9 tests) 161ms
+ ✓ tests/unit/evidence/verify-standalone.test.ts (9 tests) 74ms
+ ✓ tests/unit/fingerprint/catchup.test.ts (13 tests) 95ms
+ ✓ tests/unit/checkers/canary-return-scan.test.ts (33 tests) 82ms
+ ✓ tests/unit/gateway/scan-unit.test.ts (51 tests) 100ms
+ ✓ tests/unit/gateway/diagnostic-path.test.ts (16 tests) 70ms
+ ✓ tests/unit/evidence/writer.test.ts (11 tests) 136ms
+ ✓ tests/unit/gateway/server-binding.test.ts (4 tests) 122ms
+ ✓ tests/unit/fingerprint/cli.test.ts (7 tests) 48ms
+ ✓ tests/unit/gateway/coverage-diagnostics-off.test.ts (6 tests) 38ms
+ ✓ tests/unit/adapters/claude-code.test.ts (6 tests) 31ms
+ ✓ tests/unit/gateway/blocking-cause.test.ts (7 tests) 20ms
+ ✓ tests/e2e/verify-chain.test.ts (2 tests) 81ms
+ ✓ tests/unit/checkers/scan-texts-contract.test.ts (3 tests) 37ms
+ ✓ tests/unit/checkers/dangerous-command-scan.test.ts (45 tests) 120ms
+ ✓ tests/unit/route-keys.test.ts (2 tests) 50ms
+ ✓ tests/unit/cli/canary-rotate.test.ts (6 tests) 90ms
+ ✓ tests/unit/gateway/coverage-diagnostics.test.ts (10 tests) 37ms
+ ✓ tests/unit/gateway/stream-budget.test.ts (9 tests) 35ms
+ ✓ tests/unit/fingerprint/identity-probe.test.ts (13 tests) 39ms
+ ✓ tests/unit/evidence/aggregate.test.ts (4 tests) 42ms
+ ✓ tests/unit/audit/dsh-session-export.test.ts (4 tests) 97ms
+ ✓ tests/unit/gateway/coverage-diagnostic-laziness.test.ts (3 tests) 31ms
+ ✓ tests/unit/checkers/invisible-unicode-scan.test.ts (10 tests) 26ms
+ ✓ tests/unit/ci-workflows.test.ts (8 tests) 24ms
+ ✓ tests/unit/audit/tool-shape-baseline.test.ts (12 tests) 26ms
+ ✓ tests/unit/policy/engine.test.ts (21 tests) 22ms
+ ✓ tests/unit/canary/inject.test.ts (19 tests) 21ms
+ ✓ tests/unit/gateway/protocols/registry.test.ts (9 tests) 20ms
+ ✓ tests/unit/gateway/tool-call-args-merger.test.ts (16 tests) 25ms
+ ✓ tests/unit/doc-consistency.test.ts (32 tests) 65ms
+ ✓ tests/unit/checkers/egress-secret-scan.test.ts (20 tests) 31ms
+ ✓ tests/unit/fingerprint/probe.test.ts (10 tests) 22ms
+ ✓ tests/unit/gateway/window-store.test.ts (14 tests) 32ms
+ ✓ tests/unit/toolchain-smoke.test.ts (1 test) 23ms
+ ✓ tests/unit/gateway/protocols/chat.test.ts (3 tests) 23ms
+ ✓ tests/unit/checkers/tool-call-shape-meta.test.ts (19 tests) 22ms
+ ✓ tests/e2e/tool-shape-audit.test.ts (6 tests) 78ms
+ ✓ tests/unit/cli/allow-once.test.ts (10 tests) 420ms
+ ✓ tests/unit/audit/effort-audit.test.ts (9 tests) 21ms
+ ✓ tests/unit/adapters/adapters.test.ts (12 tests) 37ms
+ ✓ tests/unit/gateway/tool-call-shapes-meta.test.ts (15 tests) 27ms
+ ✓ tests/fix-bin-permissions.test.ts (3 tests | 1 skipped) 12ms
+ ✓ tests/unit/protocol-coverage.test.ts (6 tests) 27ms
+ ✓ bench/regression-formula.test.ts (12 tests) 17ms
+ ✓ tests/unit/canary/session-key.test.ts (16 tests) 28ms
+ ✓ tests/unit/checkers/thinking-signature-presence.test.ts (14 tests) 20ms
+ ✓ tests/checker-spec.test.ts (4 tests) 13ms
+ ✓ tests/unit/fingerprint/baseline.test.ts (23 tests) 26ms
+ ✓ tests/unit/gateway/protocols/responses.test.ts (11 tests) 22ms
+ ✓ tests/unit/tls/guard.test.ts (25 tests) 21ms
+ ✓ tests/integration/detection-matrix.test.ts (22 tests) 23ms
+ ✓ tests/unit/tls/connect.test.ts (12 tests) 14ms
+ ✓ tests/unit/checkers/usage-reconcile.test.ts (14 tests) 14ms
+ ✓ tests/unit/audit/coverage.test.ts (17 tests) 19ms
+ ✓ tests/integration/false-positive-matrix.test.ts (6 tests) 21ms
+ ✓ tests/unit/tls/tunnel.test.ts (5 tests) 16ms
+ ✓ tests/unit/gateway/timeout-confirm.test.ts (16 tests) 17ms
+ ✓ tests/unit/checkers/tool-call-shape.test.ts (19 tests) 18ms
+ ✓ tests/unit/gateway/rejection-diagnostics.test.ts (13 tests) 27ms
+ ✓ tests/unit/scripts/changelog-section.test.ts (14 tests) 23ms
+ ✓ tests/managed-write-confirm.test.ts (3 tests) 15ms
+ ✓ tests/tls-host-validation.test.ts (13 tests) 25ms
+ ✓ tests/request-instruction-spans.test.ts (6 tests) 14ms
+ ✓ tests/rule-hit-reason.test.ts (8 tests) 18ms
+ ✓ tests/unit/escape-docs.test.ts (4 tests) 24ms
+ ✓ tests/canary-stream-overlap.test.ts (8 tests) 16ms
+ ✓ tests/egress-placeholder.test.ts (8 tests) 18ms
+ ✓ tests/utils/yaml-subset.test.ts (5 tests) 19ms
+ ✓ tests/dsh-detect-drift.test.ts (8 tests) 17ms
+ ✓ tests/tool-call-shape-stream-cap.test.ts (7 tests) 15ms
+ ✓ tests/unit/fingerprint/features.test.ts (15 tests) 22ms
+ ✓ tests/unit/gateway/protocols/anthropic.test.ts (8 tests) 16ms
+ ✓ tests/unit/evidence/escape.test.ts (3 tests) 18ms
+ ✓ tests/unit/shared/private-address.test.ts (23 tests) 15ms
+ ✓ tests/unit/gateway/escape-gate.test.ts (4 tests) 107ms
+ ✓ tests/unit/shared/registry-file-schema.test.ts (8 tests) 20ms
+ ✓ tests/inject-skip-fidelity.test.ts (8 tests) 15ms
+ ✓ tests/unit/checkers/blocking-hit-guard.test.ts (3 tests) 30ms
+ ✓ tests/private-address-v6.test.ts (18 tests) 18ms
+ ✓ bench/repeat.test.ts (9 tests) 17ms
+ ✓ tests/fingerprint-baseline-kinds.test.ts (5 tests) 9ms
+ ✓ tests/dangerous-download-target.test.ts (5 tests) 18ms
+ ✓ tests/http-status.test.ts (2 tests) 7ms
+ ✓ tests/unit/fingerprint/absolute-baseline.test.ts (5 tests) 12ms
+ ✓ tests/unit/gateway/protocols/coverage.test.ts (11 tests) 18ms
+ ✓ tests/budget-tiers.test.ts (6 tests) 17ms
+ ✓ tests/unit/checkers/model-label-consistency.test.ts (6 tests) 24ms
+ ✓ tests/unit/shared/client-wire-format.test.ts (5 tests) 20ms
+ ✓ bench/runner-format.test.ts (6 tests) 36ms
+ ✓ tests/unit/shared/hit-digest.test.ts (4 tests) 13ms
+ ✓ tests/unit/gateway/block-history.test.ts (4 tests) 95ms
+ ✓ tests/unit/gateway/protocols/types.test.ts (3 tests) 11ms
+ ✓ tests/unit/gateway/dedupe-invariants.test.ts (2 tests) 6ms
+ ✓ tests/time-constants.test.ts (2 tests) 4ms
+ ↓ tests/integration/relay-detection.test.ts (49 tests | 49 skipped)
+
+ Test Files  176 passed | 1 skipped (177)
+      Tests  1782 passed | 60 skipped (1842)
+   Start at  10:31:43
+   Duration  46.46s (tests 79%, import 13%, transform 7%, worker 1%)
+
+    Isolate  177 workers spawned · ~410ms startup each (spawn + environment, per file)
+             at least ~9.96s faster with isolate: false — reuses workers across files instead of one per file
+
+EXIT:0

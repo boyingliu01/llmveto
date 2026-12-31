@@ -1,0 +1,5 @@
+{
+  "decision": "recorded",
+  "adr": "docs/adr/0006-opt-in-rotating-redacted-coverage-diagnostics.md",
+  "reason": "新增诊断日志模块与持久化格式（每进程轮转 JSONL、字段/脱敏/轮转/熔断语义），并选定同步写与每进程独立文件而非共享文件、异步队列、去重或复用 evidence；属于难以回退的存储格式与模块边界决策，ADR 记录了被否备选及理由。"
+}

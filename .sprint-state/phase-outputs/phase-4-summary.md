@@ -1,34 +1,35 @@
-# Phase 4/6 VERIFY — Summary
+# Phase 4/6 VERIFY — Summary (sprint-20261222-85)
 
-## 代码走查（5 轮，3 席一致 REQUEST_CHANGES）
-评审有效——抓到 3 个真实缺陷，均已修复：
+## Review
+- Blind review: 8/8 findings fixed and test-covered (details in `review-report.md` §1.1).
+- Delphi code-walkthrough: rounds 1–2 on packet v1/v2 (2/2 valid seats, 67% — technical seat hit the
+  plugin's 180 s per-request timeout). All findings dispositioned: A1 (Medium, eager body hash on
+  non-coverage shape blocks) fixed in `src/gateway/core.ts` + new laziness test; A2/A3/F-3/F-4
+  accepted; F-1/F-2 refuted as factually wrong; round-1 A-F1..A-F4 and C-F1..C-F3 dispositioned in
+  `feedback-log.md`.
+- Final confirmation at commit `8066700e`: bounded 8,011-byte subject, scanned clean; 3/3 APPROVED,
+  consensus 100% after 2 rounds (round 1: technical seat ERROR at 180 s; round 2: architecture 8,
+  technical 8, feasibility 9). Evidence `.code-walkthrough-result.json` written (valid
+  2026-12-22T13:06:36Z → 14:06:36Z, 27 reviewed paths, Gate MW validator exit 0).
+- Test–spec alignment: `test-alignment-report.json` PASS; `head_commit` `8066700e`;
+  `spec_hash` `c3ecb9787843891061329a4470488bf10467d735be98d119987bdb47fb8c2d0e`; 44 ACs
+  (43 test-covered + `AC-DIAG-004k` docs-only).
 
-| 问题 | 修复 |
-|---|---|
-| `scanDelivered` 返回 `true` 混用"安全拦截"与"预算耗尽" | 改为 `continue \| block \| budget_exhausted` 显式枚举 |
-| 预算耗尽对只读 findings 的消费方完全不可见 | 信号落到三个面：evidence `reason`、`response_delivered.partial`、veto 事件 `error.reason` |
-| 边界帧未扫描却未交付 | 保留该行为，并在代码与文档中说明理由 |
+## Gates
+- `npx xp-gate check --all`: 11 passed / 3 not-applicable / 14 total (exit 0).
+- Gate 4 principles: 21 violations, 0 errors / 13 warnings / 8 info, non-blocking. 4 info are from
+  untracked `var/sprint85/precheck2.cjs` / `precheck3.cjs`; one new warning is `src/gateway/core.ts`
+  at 1153 lines (limit 1150) after the change's ~30 added lines. New files are clean.
+- Typecheck clean; Biome clean (3 pre-existing infos); orphan exports OK; README parity PASS;
+  `check-secrets` OK; `detect-secrets` passes with `.secrets.baseline` line-number refresh only.
+- Complexity ratchet: 4 functions that grew were refactored back to baseline, not re-baselined.
+- Tests: 1704 passed | 60 skipped (164 files; solo coverage run 91.64%). `release-gate.mjs` PASS
+  12/12 on main `8066700e` (tarball + 8 smoke lines).
+- Browser verification: SKIP (no browser tool).
 
-## 评审中的一处误判（已核查）
-FC-03 称 `scannedMs` 只计外壳、漏掉 checker 内部开销。
-**实际不成立**：`scanResponseStreamChunk` 经 `scanResponseStreamUnit` 跑完所有 checker，
-测量覆盖完整判定。已核查而非接受。
-
-## 契约变更
-`encodeVetoEvent` 新增必填 `reason` 参数 → 逐字节契约测试同步更新（附理由，未放宽断言）。
-
-## 测试
-- 新增 `tests/stream-budget.test.ts`：6 个测试
-- 全量 1304 通过 / 52 skipped
-- 覆盖率 89.32%
-
-## 门禁
-Gate 0 / 3 / 4 / 6 / 8 全过；Gate 4 与 Gate 6 零违规。
-
-## 途中发现的工具陷阱
-worktree 中 `bun install` 会用 glibc 版覆盖已修补的 musl archlint，
-Gate 6 报 "JSON output could not be parsed"——**GLIBC 错误穿着解析错误的外衣**。
-按 AGENTS.md 既有做法从主仓库拷回二进制。已写进提交信息。
-
-## 状态
-status: completed
+## Residual risks
+Documented in `docs/KNOWN-ISSUES.md`, ADR-0006 and `review-report.md` §6 (unkeyed hit hash,
+duplicate-key blind spot, same-PID torn write, stale files, sync I/O, no wall-clock timeout,
+response side not diagnosed, redaction ambiguities, 0600 not enforced on Windows, request-direction
+only, diagnostics not in evidence). Machine-load flakiness in TLS tests is unrelated to this change
+(both files pass in isolation and in solo runs).

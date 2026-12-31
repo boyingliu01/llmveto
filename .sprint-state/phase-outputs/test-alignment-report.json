@@ -1,809 +1,140 @@
 {
   "alignment_status": "PASS",
   "phase": 4,
-  "sprint_id": "sprint-v2bc",
-  "head_commit": "597e3b3dade846b0239fe8c7e5c314d31db55935",
+  "sprint_id": "sprint-20261222-85",
+  "head_commit": "8066700ee7a6e829a58932cb2068f640937f43a9",
   "specification_path": "specification.yaml",
-  "spec_hash": "153078ac219390700bf2898b14ab65f678027347c4dda641fa3fe93c72a3c2f5",
-  "generated_at": "2026-11-26T06:35:31Z",
-  "generated_by": "manual sweep for v2b-C",
-  "score": 100,
-  "requirements_total": 15,
-  "requirements_covered": 15,
-  "acceptance_criteria_total": 38,
+  "spec_hash": "c3ecb9787843891061329a4470488bf10467d735be98d119987bdb47fb8c2d0e",
+  "generated_at": "2026-12-22T13:07:03.655Z",
+  "generated_by": "manual sweep for sprint-20261222-85 (current-sprint REQ-DIAG-001..006; historical REQs not re-swept)",
+  "score": 97.7,
+  "requirements_total": 6,
+  "requirements_covered": 6,
+  "acceptance_criteria_total": 44,
+  "acceptance_criteria_test_covered": 43,
+  "docs_only_acs": [
+    "AC-DIAG-004k"
+  ],
   "misaligned": [],
-  "historical_requirements": 53,
+  "historical_requirements": 73,
+  "notes": "AC-DIAG-004k is a reader-guidance AC (the requirement explicitly does not implement a reader); it is covered by docs/QUICKSTART.md view/filter commands and the boundary note in docs/KNOWN-ISSUES.md, not by an automated test. AC-DIAG-004e mode 0600 is asserted on POSIX and skipped on win32 (statSync().mode unreliable on Windows). 73 historical requirements were not re-swept this sprint (baseline from previous sprint).",
   "requirements": [
     {
-      "id": "REQ-V2bA-00",
-      "title": "入口到投影全链",
+      "id": "REQ-DIAG-001",
+      "title": "诊断开关与默认安全",
       "test_files": [
-        "tests/integration/protocol-fullchain.test.ts"
+        "tests/unit/gateway/coverage-diagnostics-off.test.ts",
+        "tests/unit/gateway/coverage-diagnostic-laziness.test.ts",
+        "tests/integration/coverage-diagnostic-log.test.ts",
+        "tests/unit/gateway/diagnostic-log.test.ts"
       ],
-      "acceptance_criteria": [
-        "AC-V2bA-00a",
-        "AC-V2bA-00b"
+      "acs": [
+        "AC-DIAG-001a",
+        "AC-DIAG-001b"
       ],
       "status": "covered"
     },
     {
-      "id": "REQ-V2bA-01",
-      "title": "Responses 协议线覆盖（非流式 + 流式）",
+      "id": "REQ-DIAG-002",
+      "title": "结构化记录字段（脱敏）",
       "test_files": [
-        "tests/integration/response-projection.test.ts",
-        "tests/unit/gateway/protocols/responses.test.ts"
+        "tests/unit/gateway/coverage-diagnostics.test.ts",
+        "tests/unit/gateway/coverage-diagnostics-off.test.ts",
+        "tests/integration/coverage-diagnostic-log.test.ts",
+        "tests/unit/gateway/coverage-diagnostic-laziness.test.ts",
+        "tests/e2e/daemon-lifecycle.test.ts"
       ],
-      "acceptance_criteria": [
-        "AC-V2bA-01a",
-        "AC-V2bA-01b",
-        "AC-V2bA-01c"
+      "acs": [
+        "AC-DIAG-002a",
+        "AC-DIAG-002b",
+        "AC-DIAG-002c",
+        "AC-DIAG-002d",
+        "AC-DIAG-002e",
+        "AC-DIAG-002f",
+        "AC-DIAG-002g",
+        "AC-DIAG-002h",
+        "AC-DIAG-002i"
       ],
       "status": "covered"
     },
     {
-      "id": "REQ-V2bA-02",
-      "title": "Anthropic Messages 协议线覆盖（非流式 + 流式）",
+      "id": "REQ-DIAG-003",
+      "title": "json_path 映射",
       "test_files": [
-        "tests/integration/response-projection.test.ts",
-        "tests/unit/gateway/protocols/anthropic.test.ts"
+        "tests/unit/gateway/diagnostic-path.test.ts"
       ],
-      "acceptance_criteria": [
-        "AC-V2bA-02a",
-        "AC-V2bA-02b",
-        "AC-V2bA-02c",
-        "AC-V2bA-02d"
+      "acs": [
+        "AC-DIAG-003a",
+        "AC-DIAG-003b",
+        "AC-DIAG-003c",
+        "AC-DIAG-003d",
+        "AC-DIAG-003e",
+        "AC-DIAG-003f",
+        "AC-DIAG-003g",
+        "AC-DIAG-003h",
+        "AC-DIAG-003i",
+        "AC-DIAG-003j",
+        "AC-DIAG-003k",
+        "AC-DIAG-003l",
+        "AC-DIAG-003m",
+        "AC-DIAG-003n"
       ],
       "status": "covered"
     },
     {
-      "id": "REQ-V2bA-03",
-      "title": "协议形态识别与三态结果",
+      "id": "REQ-DIAG-004",
+      "title": "轮转 JSONL writer",
       "test_files": [
-        "tests/unit/gateway/protocols/registry.test.ts"
+        "tests/unit/gateway/diagnostic-log.test.ts",
+        "tests/integration/coverage-diagnostic-log.test.ts",
+        "tests/e2e/daemon-lifecycle.test.ts"
       ],
-      "acceptance_criteria": [
-        "AC-V2bA-03a",
-        "AC-V2bA-03b",
-        "AC-V2bA-03c"
+      "acs": [
+        "AC-DIAG-004a",
+        "AC-DIAG-004b",
+        "AC-DIAG-004c",
+        "AC-DIAG-004d",
+        "AC-DIAG-004e",
+        "AC-DIAG-004f",
+        "AC-DIAG-004g",
+        "AC-DIAG-004h",
+        "AC-DIAG-004i",
+        "AC-DIAG-004j",
+        "AC-DIAG-004k"
       ],
       "status": "covered"
     },
     {
-      "id": "REQ-V2bA-04",
-      "title": "协议抽象（数据驱动）",
+      "id": "REQ-DIAG-005",
+      "title": "接线",
       "test_files": [
-        "tests/integration/route-passthrough.test.ts",
-        "tests/unit/gateway/protocols/__snapshots__/chat.test.ts.snap",
-        "tests/unit/gateway/protocols/chat.test.ts"
+        "tests/integration/coverage-diagnostic-log.test.ts",
+        "tests/unit/gateway/coverage-diagnostics-off.test.ts",
+        "tests/unit/gateway/coverage-diagnostics.test.ts",
+        "tests/unit/gateway/diagnostic-log.test.ts",
+        "tests/unit/gateway/coverage-diagnostic-laziness.test.ts",
+        "tests/e2e/daemon-lifecycle.test.ts"
       ],
-      "acceptance_criteria": [
-        "AC-V2bA-04a",
-        "AC-V2bA-04b"
+      "acs": [
+        "AC-DIAG-005a",
+        "AC-DIAG-005b",
+        "AC-DIAG-005c",
+        "AC-DIAG-005d",
+        "AC-DIAG-005e",
+        "AC-DIAG-005f"
       ],
       "status": "covered"
     },
     {
-      "id": "REQ-V2bA-04b",
-      "title": "路由前缀归属与透传",
+      "id": "REQ-DIAG-006",
+      "title": "文档同批",
       "test_files": [
-        "tests/integration/route-passthrough.test.ts"
+        "tests/unit/release-docs.test.ts"
       ],
-      "acceptance_criteria": [
-        "AC-V2bA-04b1",
-        "AC-V2bA-04b2"
+      "acs": [
+        "AC-DIAG-006a",
+        "AC-DIAG-006b"
       ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-05",
-      "title": "offsets 口径",
-      "test_files": [
-        "tests/unit/gateway/protocols/anthropic.test.ts",
-        "tests/unit/gateway/protocols/responses.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-05a",
-        "AC-V2bA-05b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-06",
-      "title": "Claude Code 适配器",
-      "test_files": [
-        "tests/unit/adapters/claude-code.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-06a",
-        "AC-V2bA-06b",
-        "AC-V2bA-06c"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-07",
-      "title": "Codex 适配器（TOML 定点编辑）",
-      "test_files": [
-        "tests/unit/adapters/codex.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-07a",
-        "AC-V2bA-07b",
-        "AC-V2bA-07c"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-08a",
-      "title": "写盘原语复用与备份",
-      "test_files": [
-        "tests/unit/adapters/codex.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-08a1",
-        "AC-V2bA-08a2"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-08",
-      "title": "promptfoo 适配器",
-      "test_files": [
-        "tests/unit/adapters/promptfoo.test.ts",
-        "tests/unit/adapters/codex.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-08a",
-        "AC-V2bA-08b",
-        "AC-V2bA-08c"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-09",
-      "title": "doctor 封闭枚举扩展与六态报告",
-      "test_files": [
-        "tests/unit/cli/doctor-v2b.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-09a",
-        "AC-V2bA-09b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-10",
-      "title": "线格式覆盖判定",
-      "test_files": [
-        "tests/unit/shared/client-wire-format.test.ts",
-        "tests/unit/cli/doctor-v2b.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-10a",
-        "AC-V2bA-10b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-11",
-      "title": "存量受管路由覆盖审计",
-      "test_files": [
-        "tests/unit/protocol-coverage.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-11a"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-12",
-      "title": "字段来源可追溯表",
-      "test_files": [
-        "tests/unit/doc-consistency.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-12a",
-        "AC-V2bA-12b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-13",
-      "title": "金丝雀边界",
-      "test_files": [
-        "tests/integration/canary-boundary.test.ts",
-        "tests/unit/doc-consistency.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-13a",
-        "AC-V2bA-13b",
-        "AC-V2bA-13c"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-14",
-      "title": "可观测码与完成投影判据",
-      "test_files": [
-        "tests/integration/protocol-outcome.test.ts",
-        "tests/unit/gateway/protocols/types.test.ts",
-        "tests/unit/gateway/protocols/coverage.test.ts",
-        "tests/unit/evidence/reason.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-14a",
-        "AC-V2bA-14b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-15",
-      "title": "未识别与零文本的处置",
-      "test_files": [
-        "tests/integration/route-passthrough.test.ts",
-        "tests/integration/protocol-outcome.test.ts",
-        "tests/unit/gateway/protocols/coverage.test.ts",
-        "tests/unit/route-keys.test.ts",
-        "tests/unit/protocol-coverage.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-15a",
-        "AC-V2bA-15b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-15a",
-      "title": "部分覆盖的显式化",
-      "test_files": [
-        "tests/integration/protocol-outcome.test.ts",
-        "tests/unit/gateway/protocols/coverage.test.ts",
-        "tests/unit/protocol-coverage.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-15a1",
-        "AC-V2bA-15a2"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-16",
-      "title": "端到端验收判据升级",
-      "test_files": [
-        "tests/integration/protocol-fullchain.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-16a",
-        "AC-V2bA-16b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-17",
-      "title": "文档与登记表同批订正",
-      "test_files": [
-        "tests/unit/doc-consistency.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-V2bA-17a",
-        "AC-V2bA-17b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-01",
-      "title": "探针载荷与会话无关且不含部署标识",
-      "test_files": [
-        "tests/unit/fingerprint/probe.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-01a",
-        "AC-01b",
-        "AC-01c"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-02",
-      "title": "四项特征分四次轮转采集",
-      "test_files": [
-        "tests/unit/fingerprint/probe.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-02a",
-        "AC-02b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-03",
-      "title": "每维独立基线（K=10 中位数）",
-      "test_files": [
-        "tests/unit/fingerprint/baseline.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-03a",
-        "AC-03b",
-        "AC-03c"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-04",
-      "title": "特征提取有确定规则",
-      "test_files": [
-        "tests/unit/fingerprint/features.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-04a",
-        "AC-04b",
-        "AC-04c",
-        "AC-04d"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-05",
-      "title": "版本变更按方向判定",
-      "test_files": [
-        "tests/unit/fingerprint/baseline.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-05a",
-        "AC-05b",
-        "AC-05c"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-06",
-      "title": "辅判据提供归因",
-      "test_files": [
-        "tests/unit/fingerprint/baseline.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-06a",
-        "AC-06b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-07",
-      "title": "补齐探针封口退避交互",
-      "test_files": [
-        "tests/unit/fingerprint/catchup.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-07a",
-        "AC-07b",
-        "AC-07c"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-08",
-      "title": "周期与频率约束",
-      "test_files": [
-        "tests/unit/fingerprint/patrol.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-08a",
-        "AC-08b",
-        "AC-08c"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-09",
-      "title": "熔断与持久化",
-      "test_files": [
-        "tests/unit/fingerprint/patrol.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-09a",
-        "AC-09b",
-        "AC-09c"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-10",
-      "title": "信任分只展示不进策略",
-      "test_files": [
-        "tests/unit/fingerprint/trust.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-10a",
-        "AC-10b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-11",
-      "title": "三类 evidence 事件",
-      "test_files": [
-        "tests/unit/fingerprint/store.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-11a",
-        "AC-11b",
-        "AC-11c"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-12",
-      "title": "网络层形态伪装",
-      "test_files": [
-        "tests/unit/fingerprint/http.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-12a",
-        "AC-12b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-13",
-      "title": "独立 agent 不占主流量连接",
-      "test_files": [
-        "tests/unit/fingerprint/http.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-13a",
-        "AC-13b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-14",
-      "title": "CLI 入口",
-      "test_files": [
-        "tests/unit/fingerprint/cli.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-14a",
-        "AC-14b"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bC-15",
-      "title": "分片对抗识别",
-      "test_files": [
-        "tests/unit/fingerprint/catchup.test.ts"
-      ],
-      "acceptance_criteria": [
-        "AC-15a"
-      ],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-POST-01",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/checkers/dangerous-command-scan.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-01",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/fixtures/threats/T2c/tool-call-arguments.yaml",
-        "tests/unit/gateway/scan-unit.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-02",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/checkers/tool-call-shape.test.ts",
-        "tests/unit/checkers/scan-texts-contract.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-03",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/integration/detection-matrix.test.ts",
-        "tests/fixtures/threats/T3a/thinking-mismatch.yaml",
-        "tests/unit/checkers/thinking-signature-presence.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-04",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/checkers/usage-reconcile.test.ts",
-        "tests/unit/checkers/scan-texts-contract.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-05",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/integration/canary-origin-attribution.test.ts",
-        "tests/integration/canary-detection.test.ts",
-        "tests/unit/checkers/canary-return-scan.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-06",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/evidence/aggregate.test.ts",
-        "tests/unit/cli/doctor-v2a.test.ts",
-        "tests/unit/cli/canary-rotate.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-07",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/shared/registry-file-schema.test.ts",
-        "tests/unit/architecture-boundaries.test.ts",
-        "tests/unit/canary/store.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-08",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/integration/relay-detection.test.ts",
-        "tests/unit/evil-relay.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-09",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/ci-workflows.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-10",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/doc-consistency.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-11",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/integration/canary-inject.test.ts",
-        "tests/integration/registry-degraded.test.ts",
-        "tests/unit/policy/degraded.test.ts",
-        "tests/unit/canary/session-key.test.ts",
-        "tests/unit/canary/inject.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-12",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/integration/budget-gate.test.ts",
-        "tests/unit/gateway/budget.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-13",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/policy/degraded.test.ts",
-        "tests/unit/evidence/reason.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-14",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/evidence/reason.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2a-15",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/integration/stream-windows.test.ts",
-        "tests/fixtures/stream-window-overflow.ts",
-        "tests/unit/gateway/window-store.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-04a",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/gateway/protocols/__snapshots__/chat.test.ts.snap",
-        "tests/unit/gateway/protocols/chat.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-V2bA-08a2",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [],
-      "acceptance_criteria": [],
-      "status": "uncovered"
-    },
-    {
-      "id": "REQ-V2bA-13b",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/doc-consistency.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-002",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/integration/gateway-mock.test.ts",
-        "tests/unit/gateway/scan-unit.test.ts",
-        "tests/unit/gateway/server-binding.test.ts",
-        "tests/e2e/upstream-failure-resilience.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-003",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/architecture-boundaries.test.ts",
-        "tests/unit/checkers/egress-secret-scan.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-004",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/checkers/invisible-unicode-scan.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-005",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/checkers/model-label-consistency.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-006",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/policy/engine.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-007",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/evidence/writer.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-008",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/cli/cli.test.ts",
-        "tests/e2e/daemon-lifecycle.test.ts",
-        "tests/e2e/cli-smoke.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-009",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/config-io.test.ts",
-        "tests/unit/gateway/router.test.ts",
-        "tests/unit/adapters/adapters.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-010",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/unit/evidence/verify.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-011",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/utils/mock-upstream.ts",
-        "tests/unit/utils/mock-upstream.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-012",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/integration/detection-matrix.test.ts",
-        "tests/integration/false-positive-matrix.test.ts",
-        "tests/utils/yaml-subset.ts",
-        "tests/utils/yaml-subset.test.ts",
-        "tests/fixtures/threats/T3a/label.yaml",
-        "tests/fixtures/threats/T1b/secrets.yaml",
-        "tests/fixtures/threats/T2c/unicode.yaml"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-013",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/integration/dangerous-command-scan.test.ts"
-      ],
-      "acceptance_criteria": [],
-      "status": "covered"
-    },
-    {
-      "id": "REQ-VETO-014",
-      "title": "（历史 REQ，定义见来源文档）",
-      "test_files": [
-        "tests/e2e/fail-closed-request.test.ts",
-        "tests/e2e/managed-path-probe.test.ts",
-        "tests/e2e/delphi-path.test.ts",
-        "tests/e2e/fail-closed-stream-scenario4.test.ts",
-        "tests/e2e/fail-closed-stream-scenario3.test.ts",
-        "tests/e2e/verify-chain.test.ts",
-        "tests/e2e/doctor-drift.test.ts"
-      ],
-      "acceptance_criteria": [],
       "status": "covered"
     }
   ]

@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "source": ".sprint-state/phase-outputs/specification.yaml",
+  "slices": [
+    {
+      "id": "slice-1",
+      "title": "诊断记录与比例前缀/脱敏字段（纯函数）",
+      "type": "AFK",
+      "blocked_by": [],
+      "parent_story": "REQ-DIAG-001/002",
+      "what_it_delivers": "buildDiagnosticRecord + renderDiagnosticJsonLine + 按码点比例前缀（改 clip）+ hit_sha256；关闭态不构造不 hash；15 字段/前缀/hit_sha256/非 BMP 单测",
+      "requirements": [
+        "REQ-DIAG-001",
+        "REQ-DIAG-002"
+      ],
+      "acceptance_criteria": [
+        "AC-DIAG-001a",
+        "AC-DIAG-001b",
+        "AC-DIAG-002a",
+        "AC-DIAG-002b",
+        "AC-DIAG-002c",
+        "AC-DIAG-002d",
+        "AC-DIAG-002e",
+        "AC-DIAG-002f",
+        "AC-DIAG-002g",
+        "AC-DIAG-002h",
+        "AC-DIAG-002i"
+      ],
+      "effort": "M",
+      "loc_budget": 200,
+      "file_budget": 20,
+      "status": "completed"
+    },
+    {
+      "id": "slice-2",
+      "title": "json_path 确定性映射与键段脱敏（纯函数）",
+      "type": "AFK",
+      "blocked_by": [
+        "slice-1"
+      ],
+      "parent_story": "REQ-DIAG-003",
+      "what_it_delivers": "mapJsonPath(rawText, hit, scanIndex)：size 闸门 → parse → 排序/数组升序遍历字符串值；SKIPPED_* 优先级；键段脱敏；AC-003a..n 单测",
+      "requirements": [
+        "REQ-DIAG-003"
+      ],
+      "acceptance_criteria": [
+        "AC-DIAG-003a",
+        "AC-DIAG-003b",
+        "AC-DIAG-003c",
+        "AC-DIAG-003d",
+        "AC-DIAG-003e",
+        "AC-DIAG-003f",
+        "AC-DIAG-003g",
+        "AC-DIAG-003h",
+        "AC-DIAG-003i",
+        "AC-DIAG-003j",
+        "AC-DIAG-003k",
+        "AC-DIAG-003l",
+        "AC-DIAG-003m",
+        "AC-DIAG-003n"
+      ],
+      "effort": "M",
+      "loc_budget": 200,
+      "file_budget": 20,
+      "status": "completed"
+    },
+    {
+      "id": "slice-3",
+      "title": "每进程轮转 JSONL writer + 失败降级/熔断",
+      "type": "AFK",
+      "blocked_by": [
+        "slice-1"
+      ],
+      "parent_story": "REQ-DIAG-004",
+      "what_it_delivers": "createDiagnosticLog(dir)：懒创建/pid-tag/轮转 KEEP=3/5MB/2048B 上限/0600/同步写/失败诊断行/3 次熔断；AC-004a..k 单测",
+      "requirements": [
+        "REQ-DIAG-004"
+      ],
+      "acceptance_criteria": [
+        "AC-DIAG-004a",
+        "AC-DIAG-004b",
+        "AC-DIAG-004c",
+        "AC-DIAG-004d",
+        "AC-DIAG-004e",
+        "AC-DIAG-004f",
+        "AC-DIAG-004g",
+        "AC-DIAG-004h",
+        "AC-DIAG-004i",
+        "AC-DIAG-004j",
+        "AC-DIAG-004k"
+      ],
+      "effort": "L",
+      "loc_budget": 200,
+      "file_budget": 20,
+      "status": "completed"
+    },
+    {
+      "id": "slice-4",
+      "title": "接线：sink 从 CLI → core → outcome → diagnostic + rule_id",
+      "type": "AFK",
+      "blocked_by": [
+        "slice-1",
+        "slice-2",
+        "slice-3"
+      ],
+      "parent_story": "REQ-DIAG-005",
+      "what_it_delivers": "UnseenFinding 增加 rule_id；diagnostic() 必填 sink；outcome/core/CLI 透传 sink 与 request_body_sha256；替换 console.error；集成/真实 shape 路径测试；502 响应体不含 rule_id",
+      "requirements": [
+        "REQ-DIAG-005"
+      ],
+      "acceptance_criteria": [
+        "AC-DIAG-005a",
+        "AC-DIAG-005b",
+        "AC-DIAG-005c",
+        "AC-DIAG-005d",
+        "AC-DIAG-005e",
+        "AC-DIAG-005f"
+      ],
+      "effort": "M",
+      "loc_budget": 200,
+      "file_budget": 20,
+      "status": "completed"
+    },
+    {
+      "id": "slice-5",
+      "title": "文档与版本同批",
+      "type": "AFK",
+      "blocked_by": [
+        "slice-4"
+      ],
+      "parent_story": "REQ-DIAG-006",
+      "what_it_delivers": "README 能力表、KNOWN-ISSUES 边界与接受风险、QUICKSTART 开启/查看、CHANGELOG、VERSION 同批；check-readme-parity 通过",
+      "requirements": [
+        "REQ-DIAG-006"
+      ],
+      "acceptance_criteria": [
+        "AC-DIAG-006a",
+        "AC-DIAG-006b"
+      ],
+      "effort": "S",
+      "loc_budget": 100,
+      "file_budget": 10,
+      "status": "completed"
+    }
+  ],
+  "execution_order": [
+    "slice-1",
+    "slice-2",
+    "slice-3",
+    "slice-4",
+    "slice-5"
+  ],
+  "dependency_graph": {
+    "slice-1": [],
+    "slice-2": [
+      "slice-1"
+    ],
+    "slice-3": [
+      "slice-1"
+    ],
+    "slice-4": [
+      "slice-1",
+      "slice-2",
+      "slice-3"
+    ],
+    "slice-5": [
+      "slice-4"
+    ]
+  }
+}

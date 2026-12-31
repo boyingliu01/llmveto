@@ -1,0 +1,332 @@
+→ Project gate: secrets...
+[secrets] OK — 未发现泄漏
+→ Project gate: readme parity...
+[readme-parity] PASS：16 标题逐对相等；7 张表行数序列相等 [11,12,12,7,14,7,6]
+→ Project gate: orphan exports...
+[orphan-exports] OK — 111 个源文件，无零引用导出
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   QUALITY GATES - PRE-COMMIT CHECK
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Refactored Structure: 6 Type-Based Gates
+
+✅ PASSED - Gate 0: Version Consistency Check (VERSION/CHANGELOG staged, versions consistent)
+
+→ Gate 11: Sprint Flow Enforcement...
+✅ PASSED - Gate 11: Sprint Flow (delphi-review APPROVED, sprint phase 6 validated (sprint open 5 day(s), staleness threshold 14))
+   Gate 11 (PASS) completed in 3s
+
+
+→ Gate 12: File hygiene check...
+     ⚠️  Trailing whitespace detected in:
+        - docs/plans/2026-12-24-block-explainability-escape-design.md
+     ✅ YAML/JSON syntax OK (2 file(s) checked)
+
+     ⚠️  WARNINGS - 1 file hygiene issue(s) found.
+     Fix recommended but not blocking (no conflict markers or syntax errors).
+     Issues: trailing-whitespace
+⚙️  Gate 13: Compiler Strictness Check...
+XP_G13_REASON: Gate 13: no staged C/C++ source files -- nothing to compile
+     ℹ️  No staged C/C++ source files — nothing to compile
+     -> declared compile-time checker: node_modules/.bin/tsc --noEmit --skipLibCheck
+     OK Declared compile-time check passed (node_modules/.bin/tsc --noEmit --skipLibCheck)
+   Gate 13 (PASS) completed in 2s
+
+
+→ Gate 9: Build integrity... 
+     ✅ Build integrity check passed.
+✅ Gate 9 completed in 5s
+
+
+→ Gate 1: Code Quality (static analysis + linting)...
+   ── Checking typescript ──
+Running project typecheck (npm run typecheck)...
+npm warn Unknown user config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> llmveto@0.21.0 typecheck
+> tsc --noEmit
+
+✅ PASSED - project typecheck.
+ℹ️  No ESLint configuration found - Skipping
+Running Biome lint/format check...
+✅ PASSED - Biome check.
+
+→ Gate 2: Duplicate code detection...
+   ── Checking typescript ──
+Running jscpd for duplicate code detection...
+ℹ️  No jscpd.conf.json found - using the xp-gate default ignore set
+   jscpd default ignore (no jscpd.conf.json): build output (node_modules, dist, build, target, coverage, out, vendor), *.log, *.txt, *.yaml/*.yml, *golden*, *baseline.json, *evidence*
+Clone found (typescript)
+ - src\gateway\core.ts [401:3 - 410:43] (10 lines, 73 tokens)
+   src\gateway\stream-delivery.ts [33:3 - 39:115]
+Clone found (typescript)
+ - src\gateway\core.ts [570:30 - 591:11] (22 lines, 71 tokens)
+   src\gateway\stream-delivery.ts [53:32 - 67:11]
+Clone found (typescript)
+ - src\gateway\core.ts [849:44 - 857:2] (9 lines, 61 tokens)
+   src\gateway\stream-delivery.ts [93:96 - 104:2]
+Clone found (typescript)
+ - src\gateway\core.ts [853:19 - 857:2] (5 lines, 57 tokens)
+   src\gateway\request-verdict.ts [75:19 - 79:2]
+Clone found (typescript)
+ - src\gateway\core.ts [1127:26 - 1137:24] (11 lines, 50 tokens)
+   src\gateway\stream-delivery.ts [111:21 - 121:24]
+Clone found (typescript)
+ - src\gateway\rejection-diagnostics.ts [72:47 - 76:18] (5 lines, 70 tokens)
+   src\gateway\rejection-diagnostics.ts [89:48 - 93:19]
+Clone found (typescript)
+ - src\gateway\stream-delivery.ts [214:29 - 220:11] (7 lines, 65 tokens)
+   src\gateway\stream-delivery.ts [282:85 - 288:11]
+Clone found (typescript)
+ - tests\integration\coverage-diagnostic-log.test.ts [26:20 - 34:4] (9 lines, 81 tokens)
+   tests\integration\rejection-diagnostics.test.ts [16:36 - 23:4]
+Clone found (typescript)
+ - tests\integration\coverage-diagnostic-log.test.ts [28:39 - 34:4] (7 lines, 50 tokens)
+   tests\integration\escape-flow.test.ts [31:21 - 37:4]
+Clone found (typescript)
+ - tests\integration\coverage-diagnostic-log.test.ts [44:94 - 48:10] (5 lines, 55 tokens)
+   tests\integration\coverage-diagnostic-log.test.ts [185:71 - 189:10]
+ℹ️  jscpd found duplicated code (warning, not blocking by default)
+   Consider refactoring duplicate code blocks.
+
+→ Gate 3: Cyclomatic complexity...
+Checking complexity for source files...
+LOWER scanDownloadThenExecute CCN=4 baseline=6 (improved — refresh baseline when convenient)
+LOWER structuredSpansOf CCN=2 baseline=9 (improved — refresh baseline when convenient)
+LOWER isProseQuote CCN=2 baseline=6 (improved — refresh baseline when convenient)
+LOWER findingFor CCN=2 baseline=3 (improved — refresh baseline when convenient)
+WARN parseEvidenceLine CCN=9 (src/cli/allow-once.ts new/over warn threshold)
+WARN findBlockedRecord CCN=9 (src/cli/allow-once.ts new/over warn threshold)
+WARN blockingFindingsOf CCN=6 (src/cli/allow-once.ts new/over warn threshold)
+WARN candidateOf CCN=7 (src/cli/allow-once.ts new/over warn threshold)
+WARN cmdAllowOnce CCN=9 (src/cli/allow-once.ts new/over warn threshold)
+WARN escapeFieldErrors CCN=8 (src/evidence/schema.ts new/over warn threshold)
+WARN checkEscape CCN=6 (src/evidence/schema.ts new/over warn threshold)
+WARN blockingCauseOf CCN=7 (src/gateway/blocking-cause.ts new/over warn threshold)
+WARN collectBlockingHit CCN=7 (src/gateway/blocking-cause.ts new/over warn threshold)
+LOWER scanRequest CCN=3 baseline=6 (improved — refresh baseline when convenient)
+LOWER orchestrateCanary CCN=2 baseline=7 (improved — refresh baseline when convenient)
+WARN attributionFields CCN=6 (src/gateway/core.ts new/over warn threshold)
+WARN makeBlockDetail CCN=6 (src/gateway/core.ts new/over warn threshold)
+LOWER handleNonStreamResponse CCN=3 baseline=6 (improved — refresh baseline when convenient)
+WARN attemptEscape CCN=10 (src/gateway/escape-gate.ts new/over warn threshold)
+WARN createGrant CCN=6 (src/gateway/escape-grants.ts new/over warn threshold)
+WARN grantFieldsOk CCN=6 (src/gateway/escape-grants.ts new/over warn threshold)
+WARN parseGrant CCN=6 (src/gateway/escape-grants.ts new/over warn threshold)
+WARN scanGrants CCN=6 (src/gateway/escape-grants.ts new/over warn threshold)
+LOWER shapeVerdict CCN=4 baseline=5 (improved — refresh baseline when convenient)
+LOWER unseenSecret CCN=5 baseline=7 (improved — refresh baseline when convenient)
+WARN unseenDetail CCN=6 (src/gateway/protocols/outcome.ts new/over warn threshold)
+LOWER tokenedAt CCN=3 baseline=6 (improved — refresh baseline when convenient)
+WARN renderRejectionBody CCN=6 (src/gateway/rejection-diagnostics.ts new/over warn threshold)
+WARN renderError CCN=7 (src/gateway/rejection-diagnostics.ts new/over warn threshold)
+WARN whereOf CCN=6 (src/gateway/rejection-guidance.ts new/over warn threshold)
+WARN baseRemediation CCN=6 (src/gateway/rejection-guidance.ts new/over warn threshold)
+LOWER startGateway CCN=4 baseline=7 (improved — refresh baseline when convenient)
+LOWER handleAdminRoute CCN=5 baseline=6 (improved — refresh baseline when convenient)
+LOWER parseRoute CCN=3 baseline=7 (improved — refresh baseline when convenient)
+LOWER resolveUpstream CCN=4 baseline=7 (improved — refresh baseline when convenient)
+LOWER joinUpstream CCN=4 baseline=7 (improved — refresh baseline when convenient)
+LOWER recordOutcomeEvidence CCN=1 baseline=2 (improved — refresh baseline when convenient)
+LOWER maybeServeModelsSnapshot CCN=3 baseline=7 (improved — refresh baseline when convenient)
+LOWER resolveIdentity CCN=2 baseline=6 (improved — refresh baseline when convenient)
+LOWER toFrame CCN=4 baseline=7 (improved — refresh baseline when convenient)
+LOWER scanMergedArgs CCN=2 baseline=4 (improved — refresh baseline when convenient)
+LOWER stepForFrame CCN=5 baseline=6 (improved — refresh baseline when convenient)
+LOWER takeFrames CCN=3 baseline=4 (improved — refresh baseline when convenient)
+LOWER emptyStreamOutcome CCN=1 baseline=2 (improved — refresh baseline when convenient)
+ℹ️  23 function(s) improved below baseline — refresh with: node scripts/ccn-report.cjs --write-baseline
+✅ PASSED - Complexity within ratchet baseline.
+
+→ Gate 8: Secret scanning (gitleaks + detect-secrets)...
+     ✅ PASSED - No secrets detected.
+     ⚠️  baseline normalizer not found (looked next to the hook, in
+         ../scripts and $XP_GATE_HOME/scripts) — comparing with the
+         committed separators; Windows/Linux baselines may disagree.
+     ✅ detect-secrets PASSED - no new secrets beyond baseline.
+
+→ Gate 10: Semgrep SAST Security Scan...
+
+     ✅ PASSED - No blocking vulnerabilities (files scanned: 42)
+
+→ Gate 7: IaC Security Scanning (Terraform, Kubernetes, Docker)...
+   IaC adapter resolved from: /c/Users/think/.config/xp-gate/adapters/iac.sh
+
+✅ PASSED - IaC security scan.
+
+→ Gate 5: Tests & coverage...
+⚠️  TEST PAIRING WARNING: Source file without corresponding test: src/checkers/egress-secret-scan.ts
+   Expected patterns for .ts: src/checkers/egress-secret-scan.test.ts, src/checkers/egress-secret-scan.spec.ts
+   Or: Add '// @no-test-required: <reason>' annotation if this file doesn't need tests
+⚠️  TEST PAIRING WARNING: Source file without corresponding test: src/checkers/invisible-unicode-scan.ts
+   Expected patterns for .ts: src/checkers/invisible-unicode-scan.test.ts, src/checkers/invisible-unicode-scan.spec.ts
+   Or: Add '// @no-test-required: <reason>' annotation if this file doesn't need tests
+⚠️  TEST PAIRING WARNING: Source file without corresponding test: src/evidence/schema.ts
+   Expected patterns for .ts: src/evidence/schema.test.ts, src/evidence/schema.spec.ts
+   Or: Add '// @no-test-required: <reason>' annotation if this file doesn't need tests
+⚠️  TEST PAIRING WARNING: Source file without corresponding test: src/evidence/writer.ts
+   Expected patterns for .ts: src/evidence/writer.test.ts, src/evidence/writer.spec.ts
+   Or: Add '// @no-test-required: <reason>' annotation if this file doesn't need tests
+⚠️  TEST PAIRING WARNING: Source file without corresponding test: src/gateway/core.ts
+   Expected patterns for .ts: src/gateway/core.test.ts, src/gateway/core.spec.ts
+   Or: Add '// @no-test-required: <reason>' annotation if this file doesn't need tests
+⚠️  TEST PAIRING WARNING: Source file without corresponding test: src/gateway/server.ts
+   Expected patterns for .ts: src/gateway/server.test.ts, src/gateway/server.spec.ts
+   Or: Add '// @no-test-required: <reason>' annotation if this file doesn't need tests
+⚠️  TEST PAIRING WARNING: Source file without corresponding test: src/gateway/sse-tee.ts
+   Expected patterns for .ts: src/gateway/sse-tee.test.ts, src/gateway/sse-tee.spec.ts
+   Or: Add '// @no-test-required: <reason>' annotation if this file doesn't need tests
+⚠️  TEST PAIRING WARNING: Source file without corresponding test: src/policy/engine.ts
+   Expected patterns for .ts: src/policy/engine.test.ts, src/policy/engine.spec.ts
+   Or: Add '// @no-test-required: <reason>' annotation if this file doesn't need tests
+
+⚠️  8 source file(s) without corresponding tests
+   This is a WARNING — commit proceeds. TDD order enforced by Agent skills.
+   To suppress for specific files, add '// @no-test-required: <reason>' at the top.
+Checking mock density in test files...
+  → Checking @test REQ-XXX annotations...
+  ⚠️  [FAIL] Gate 5c: 86 REQ(s) in specification.yaml have no annotated tests
+     This is non-blocking. Run 'xp-gate check-alignment' for the full report.
+  ✅ @test annotation check complete.
+Running tests...
+Running 18 changed test file(s) (no coverage instrumentation, #907)...
+   Target(s): tests/e2e/allow-once-cli.test.ts tests/integration/coverage-diagnostic-log.test.ts tests/integration/escape-flow.test.ts tests/integration/rejection-diagnostics.test.ts tests/unit/checkers/blocking-hit-guard.test.ts tests/unit/cli/allow-once.test.ts tests/unit/cli/canary-rotate.test.ts tests/unit/cli/cli.test.ts tests/unit/escape-docs.test.ts tests/unit/evidence/escape.test.ts tests/unit/gateway/block-history.test.ts tests/unit/gateway/blocking-cause.test.ts tests/unit/gateway/coverage-diagnostic-laziness.test.ts tests/unit/gateway/coverage-diagnostics-off.test.ts tests/unit/gateway/escape-gate.test.ts tests/unit/gateway/escape-grants.test.ts tests/unit/gateway/rejection-detail.test.ts tests/unit/shared/hit-digest.test.ts 
+
+ RUN  v5.0.0 D:/projects/llmveto
+
+ ✓ tests/unit/gateway/escape-grants.test.ts (7 tests) 149ms
+ ✓ tests/unit/gateway/escape-gate.test.ts (4 tests) 143ms
+ ✓ tests/unit/cli/allow-once.test.ts (10 tests) 471ms
+ ✓ tests/unit/gateway/block-history.test.ts (4 tests) 87ms
+ ✓ tests/integration/rejection-diagnostics.test.ts (6 tests) 451ms
+ ✓ tests/integration/coverage-diagnostic-log.test.ts (4 tests) 482ms
+ ✓ tests/unit/gateway/coverage-diagnostics-off.test.ts (6 tests) 68ms
+ ✓ tests/unit/cli/canary-rotate.test.ts (6 tests) 139ms
+ ✓ tests/integration/escape-flow.test.ts (13 tests) 1196ms
+ ✓ tests/unit/checkers/blocking-hit-guard.test.ts (3 tests) 41ms
+ ✓ tests/unit/gateway/coverage-diagnostic-laziness.test.ts (3 tests) 55ms
+ ✓ tests/unit/cli/cli.test.ts (38 tests | 1 skipped) 770ms
+ ✓ tests/unit/escape-docs.test.ts (4 tests) 33ms
+ ✓ tests/unit/gateway/rejection-detail.test.ts (8 tests) 18ms
+ ✓ tests/unit/gateway/blocking-cause.test.ts (7 tests) 17ms
+ ✓ tests/unit/evidence/escape.test.ts (3 tests) 15ms
+ ✓ tests/unit/shared/hit-digest.test.ts (4 tests) 9ms
+ ✓ tests/e2e/allow-once-cli.test.ts (2 tests) 13214ms
+   ✓ allow-once 黑盒 CLI (2)
+     ✓ 非 TTY 真实进程：exit 1、说明需要交互终端、不创建 escape-grants 519ms
+     ✓ 真实 start 守护进程接线 escapeGrantDir：内容阻断 502 的 escape.available=true 且给出命令 12693ms
+
+ Test Files  18 passed (18)
+      Tests  131 passed | 1 skipped (132)
+   Start at  10:47:55
+   Duration  14.09s (tests 60%, transform 28%, import 11%, worker 1%)
+
+  Transform  transforming modules took 8.11s · 28% of tracked time, re-done on every run
+             persist transforms across runs with fsModuleCache: true
+             learn more: https://vitest.dev/guide/improving-performance#caching-between-reruns
+✅ PASSED - Changed test files passed (coverage judged at push, #907).
+Running coverage check...
+ℹ️  No coverage data produced — test run was skipped (no TS changes).
+⚠️  coverage/coverage-summary.json not found (subset test run) — not blocking.
+✅ PASSED - Coverage check completed.
+
+→ Gate 6: Architecture & tech debt...
+       ✅ Layer boundaries verified (9 layers, 86 file(s) classified, 0 violations).
+              reason: layers_checked
+     Running archlint for TypeScript...
+│ 🟡 MEDIUM ┆ Long Parameter List                   ┆ src\gateway\diagnostic-path.ts:56:10 (Function 'visit' has 6 parameters)                                                                           ┆ 20    │
+│           ┆ (visit: 6 params)                     ┆                                                                                                                                                    ┆       │
+├╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌┤
+│ 🟡 MEDIUM ┆ Long Parameter List                   ┆ src\gateway\diagnostic-path.ts:78:10 (Function 'visitArray' has 6 parameters)                                                                      ┆ 20    │
+│           ┆ (visitArray: 6 params)                ┆                                                                                                                                                    ┆       │
+├╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌┤
+│ 🟡 MEDIUM ┆ Long Parameter List                   ┆ src\gateway\diagnostic-path.ts:67:10 (Function 'visitObject' has 6 parameters)                                                                     ┆ 20    │
+│           ┆ (visitObject: 6 params)               ┆                                                                                                                                                    ┆       │
+├╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌┤
+│ 🟡 MEDIUM ┆ Long Parameter List                   ┆ src\gateway\diagnostic-path.ts:88:10 (Function 'descend' has 7 parameters)                                                                         ┆ 20    │
+│           ┆ (descend: 7 params)                   ┆                                                                                                                                                    ┆       │
+├╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌┤
+│ 🟡 MEDIUM ┆ Long Parameter List                   ┆ src\gateway\protocols\outcome.ts:114:10 (Function 'judged' has 7 parameters)                                                                       ┆ 20    │
+│           ┆ (judged: 7 params)                    ┆                                                                                                                                                    ┆       │
+├╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌┤
+│ 🟡 MEDIUM ┆ Long Parameter List                   ┆ src\gateway\protocols\outcome.ts:105:10 (Function 'judgedShape' has 7 parameters)                                                                  ┆ 20    │
+│           ┆ (judgedShape: 7 params)               ┆                                                                                                                                                    ┆       │
+├╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌┤
+│ 🟡 MEDIUM ┆ Orphan Type                           ┆ src\shared\types.ts (Type 'SignedEnvelopeReservation' is never used)                                                                               ┆ 20    │
+│           ┆ (SignedEnvelopeReservation)           ┆                                                                                                                                                    ┆       │
+├╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌┤
+│ 🟡 MEDIUM ┆ Orphan Type                           ┆ src\gateway\stream-delivery.ts (Type 'ThreatOf' is never used)                                                                                     ┆ 20    │
+│           ┆ (ThreatOf)                            ┆                                                                                                                                                    ┆       │
+├╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌┤
+│ 🟡 MEDIUM ┆ Code Clone                            ┆ src\gateway\protocols\anthropic.ts:114-126 (Duplicated code (61 tokens, lines 114-126). Also found in: src\gateway\protocols\responses.ts:143-155) ┆ 20    │
+│           ┆                                       ┆ src\gateway\protocols\responses.ts:143-155 (Duplicated code (61 tokens, lines 143-155). Also found in: src\gateway\protocols\anthropic.ts:114-126) ┆       │
+├╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌┼╌╌╌╌╌╌╌┤
+│ 🟡 MEDIUM ┆ Code Clone                            ┆ scripts\verify-evidence-standalone.mjs:32-41 (Duplicated code (60 tokens, lines 32-41). Also found in: src\evidence\chain.ts:23-37)                ┆ 20    │
+│           ┆                                       ┆ src\evidence\chain.ts:23-37 (Duplicated code (60 tokens, lines 23-37). Also found in: scripts\verify-evidence-standalone.mjs:32-41)                ┆       │
+╰───────────┴───────────────────────────────────────┴────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┴───────╯
+     ✅ TypeScript architecture validation completed (zero-tolerance mode). no baseline found.
+   └─ Boy Scout Rule enforcement:
+     ℹ️  Boy scout rule not available in project - skipping
+     ⏭️  SKIPPED - Boy Scout Rule (not available in project)
+
+→ Gate 4: Principles checker (Clean Code + SOLID)...
+Checking Clean Code + SOLID principles...
+     npm warn Unknown user config "store-dir". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+✅ PASSED - Principles checker (no errors found).
+ℹ️  92 warnings found (will be handled by Boy Scout Rule).
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  📊 Quality Report — 2026-12-28T02:48:26Z
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Gate 1: Code Quality                          PASS
+  Gate 2: Duplicate Code                        PASS
+  Gate 3: Complexity                            PASS (warnings: 0)
+  Gate 4: Principles                            PASS (warnings: 92)
+  Gate 5: Tests + Coverage                      SKIP (coverage: N/A%, subset run -- global floor not checked)
+  Gate 6: Architecture + Boy Scout              SKIP
+  Gate 7: IaC Security                          PASS
+  Gate 8: Secret Scanning                       PASS
+  Gate 9: Build Integrity                       PASS
+  Gate 10: SAST Security                        PASS
+  Gate 11: Sprint Flow                          PASS
+  Gate 12: File Hygiene                         WARN
+  Gate 13: Compiler Strictness                  PASS
+
+  Overall Score: 9.1/10 effective | 7.7/10 of all gates (11/13 ran, 2 skipped, verdict: WARN)
+  Branch status: .xp-gate/quality-status/main.json
+  Run report: D:/projects/llmveto/.xp-gate/reports/pre-commit/2026-12-28-024828.json
+  History saved: .quality-history.jsonl
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ── AI AGENT DIRECTIVE ──
+  If any gate FAILED above:
+    - Each error includes a file path and rule identifier
+    - Fix each issue, then re-run: git commit
+    - Do NOT use --no-verify — bypassed commits block sprint progression
+  ─────────────────────────
+
+[main 4ae21cb] feat(gateway): explain every pre-forward block and allow a one-time escape
+ 55 files changed, 3866 insertions(+), 160 deletions(-)
+ create mode 100644 docs/adr/0007-single-use-escape-grants.md
+ create mode 100644 docs/plans/2026-12-24-502-contract.md
+ create mode 100644 docs/plans/2026-12-24-block-explainability-escape-design.md
+ create mode 100644 src/cli/allow-once.ts
+ create mode 100644 src/gateway/block-history.ts
+ create mode 100644 src/gateway/blocking-cause.ts
+ create mode 100644 src/gateway/escape-gate.ts
+ create mode 100644 src/gateway/escape-grants.ts
+ create mode 100644 src/gateway/rejection-guidance.ts
+ create mode 100644 src/shared/hit-digest.ts
+ create mode 100644 tests/e2e/allow-once-cli.test.ts
+ create mode 100644 tests/integration/escape-flow.test.ts
+ create mode 100644 tests/unit/checkers/blocking-hit-guard.test.ts
+ create mode 100644 tests/unit/cli/allow-once.test.ts
+ create mode 100644 tests/unit/escape-docs.test.ts
+ create mode 100644 tests/unit/evidence/escape.test.ts
+ create mode 100644 tests/unit/gateway/block-history.test.ts
+ create mode 100644 tests/unit/gateway/blocking-cause.test.ts
+ create mode 100644 tests/unit/gateway/escape-gate.test.ts
+ create mode 100644 tests/unit/gateway/escape-grants.test.ts
+ create mode 100644 tests/unit/gateway/rejection-detail.test.ts
+ create mode 100644 tests/unit/shared/hit-digest.test.ts
+EXIT:0

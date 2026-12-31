@@ -1,0 +1,122 @@
+→ Project gate: secrets...
+[secrets] OK — 未发现泄漏
+→ Project gate: readme parity...
+[readme-parity] PASS：16 标题逐对相等；7 张表行数序列相等 [11,12,12,7,14,7,6]
+→ Project gate: orphan exports...
+[orphan-exports] OK — 111 个源文件，无零引用导出
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   QUALITY GATES - PRE-COMMIT CHECK
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Refactored Structure: 6 Type-Based Gates
+
+✅ PASSED - Gate 0: Version Consistency Check (doc-only changes)
+
+→ Gate 11: Sprint Flow Enforcement...
+✅ PASSED - Gate 11: Sprint Flow (delphi-review APPROVED, sprint phase 6 validated (sprint open 5 day(s), staleness threshold 14))
+   Gate 11 (PASS) completed in 3s
+
+
+→ Gate 12: File hygiene check...
+     ✅ PASSED - No file hygiene issues detected.
+⚙️  Gate 13: Compiler Strictness Check...
+XP_G13_REASON: Gate 13: no staged C/C++ source files -- nothing to compile
+     ℹ️  No staged C/C++ source files — nothing to compile
+XP_G13_REASON: Gate 13: declared compile-time checker has no input in this change set
+     i  No changed file that a declared compile-time checker reads -- nothing to compile.
+   Gate 13 (SKIP) completed in 0s
+
+
+→ Gate 9: Build integrity... 
+     ℹ️  No TypeScript/JavaScript file in this change set - build integrity not needed
+     ⏭️  SKIPPED - Build integrity (no TS/JS file to check)
+⏭️  Gate 9 skipped in 0s — no build-integrity half for: typescript:no_ts_in_change_set
+
+
+→ Gate 1: Code Quality (static analysis + linting)...
+⏭️  SKIPPED - Code quality: no changed code files in this run (scope: diff).
+
+→ Gate 2: Duplicate code detection...
+   ── Checking typescript ──
+Running jscpd for duplicate code detection...
+ℹ️  No jscpd.conf.json found - using the xp-gate default ignore set
+   jscpd default ignore (no jscpd.conf.json): build output (node_modules, dist, build, target, coverage, out, vendor), *.log, *.txt, *.yaml/*.yml, *golden*, *baseline.json, *evidence*
+No duplicates found.
+┌────────┬────────────────┬─────────────┬──────────────┬──────────────┬──────────────────┬───────────────────┐
+│ Format │ Files analyzed │ Total lines │ Total tokens │ Clones found │ Duplicated lines │ Duplicated tokens │
+├────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤
+│ toml   │ 1              │ 70          │ 115          │ 0            │ 0 (0.00%)        │ 0 (0.00%)         │
+├────────┼────────────────┼─────────────┼──────────────┼──────────────┼──────────────────┼───────────────────┤
+│ Total: │ 1              │ 70          │ 115          │ 0            │ 0 (0.00%)        │ 0 (0.00%)         │
+└────────┴────────────────┴─────────────┴──────────────┴──────────────┴──────────────────┴───────────────────┘
+Found 0 clones.
+time: 4.140ms
+✅ PASSED - jscpd duplicate code check completed.
+
+→ Gate 3: Cyclomatic complexity...
+⏭️  SKIPPED - Complexity: no changed source files in this run (scope: diff).
+   Run 'xp-gate check . --all' to scan the whole tree.
+
+→ Gate 8: Secret scanning (gitleaks + detect-secrets)...
+     ✅ PASSED - No secrets detected.
+     ⚠️  baseline normalizer not found (looked next to the hook, in
+         ../scripts and $XP_GATE_HOME/scripts) — comparing with the
+         committed separators; Windows/Linux baselines may disagree.
+     ✅ detect-secrets PASSED - no new secrets beyond baseline.
+⏭️  SKIPPED - No code files changed, skipping SAST scan.
+⏭️  SKIPPED - No IaC files changed, skipping Gate 7.
+
+→ Gate 5: Tests & coverage...
+  ℹ️  Gate 5c: no test files among the staged changes — nothing to align.
+⏭️  SKIPPED - No code files changed (only docs/config/VERSION) — test run not needed.
+   Changed files: .gitleaks.toml .secrets.baseline 
+   ⏱️  Gate 5: 3445ms (skipped — no code changes)
+ℹ️  Test run was skipped — skipping coverage check.
+
+→ Gate 6: Architecture & tech debt...
+       ✅ Layer boundaries verified (9 layers, 86 file(s) classified, 0 violations).
+              reason: layers_checked
+     Running archlint for TypeScript...
+     ⏭️  SKIPPED - Architecture validation (no source files changed)
+
+     ✅ TypeScript architecture validation completed (zero-tolerance mode). no baseline found.
+   └─ Boy Scout Rule enforcement:
+     ℹ️  Boy scout rule not available in project - skipping
+     ⏭️  SKIPPED - Boy Scout Rule (not available in project)
+
+→ Gate 4: Principles checker (Clean Code + SOLID)...
+⏭️  SKIPPED - Principles check (no matching source files changed)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  📊 Quality Report — 2026-12-28T02:52:29Z
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Gate 1: Code Quality                          SKIP
+  Gate 2: Duplicate Code                        PASS
+  Gate 3: Complexity                            SKIP (warnings: 0)
+  Gate 4: Principles                            SKIP (warnings: 0)
+  Gate 5: Tests + Coverage                      SKIP (coverage: N/A%)
+  Gate 6: Architecture + Boy Scout              SKIP
+  Gate 7: IaC Security                          SKIP
+  Gate 8: Secret Scanning                       PASS
+  Gate 9: Build Integrity                       SKIP
+  Gate 10: SAST Security                        SKIP
+  Gate 11: Sprint Flow                          PASS
+  Gate 12: File Hygiene                         PASS
+  Gate 13: Compiler Strictness                  SKIP
+
+  Overall Score: 10.0/10 effective | 3.1/10 of all gates (4/13 ran, 9 skipped, verdict: PARTIAL)
+  Branch status: .xp-gate/quality-status/main.json
+  Run report: D:/projects/llmveto/.xp-gate/reports/pre-commit/2026-12-28-025231.json
+  History saved: .quality-history.jsonl
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ── AI AGENT DIRECTIVE ──
+  If any gate FAILED above:
+    - Each error includes a file path and rule identifier
+    - Fix each issue, then re-run: git commit
+    - Do NOT use --no-verify — bypassed commits block sprint progression
+  ─────────────────────────
+
+[main 3afb6ce] chore(gitleaks): ignore temporary sprint worktrees
+ 2 files changed, 8 insertions(+), 4 deletions(-)
+EXIT:0

@@ -1,46 +1,32 @@
 # Phase 1/6 PREP — Summary
 
-## 任务
-补充三项安全能力（按用户指定顺序）：
-1. T2b 响应夹带注入检测
-2. 流式字节不可撤回的缓解
-3. 流式请求级扫描预算
+- sprint_id: sprint-20261222-85
+- task: 滚动详细诊断日志（coverage_gap 拦截的结构化脱敏可轮转日志）
+- branch: sprint/2026-12-21-19-stream-toolcall（非保护分支）
+- isolation: 沿用当前分支（sprint-init 未新建 worktree）；工作树仅有 1 个未跟踪文件 docs/REPORT-relay-poisoning-2026-12.md，不属于本 sprint。
+- prior sprint: sprint-20261216-15（已完成）已备份至 .sprint-history/sprint-state-sprint-20261216-15-2026-12-22T05-46-41.json
 
 ## AUTO-ESTIMATE
 
 | 项 | 分类 | 依据 |
 |---|---|---|
-| T2b 检测器 | **complex** | 新增检测面 + 需先回答"能否达到可接受的 FP 率"；REQ 记载 v1 明确拒绝过无 FP 门槛的文本规则 |
-| 流式字节不可撤回 | **standard** | 属架构取舍（缓冲换覆盖），有明确的两个选项，无需新检测逻辑 |
-| 请求级扫描预算 | **lightweight** | 已有 per-frame 分档（G3）可复用，缺的是请求级累计器 + 超限语义 |
+| 结构化诊断记录 | standard | 需在 coverage-diagnostics.ts 增加字段化渲染与 hashing；不碰判定逻辑 |
+| json_path 映射 | standard | 需从 scan#0 偏移映射回 body JSON 路径，轻量 tokenizer，其余 scan 降级 |
+| 轮转 JSONL writer | standard | 新增有界轮转写入，沿用 node:fs，无新依赖 |
+| 接线（cli/outcome/config） | standard | 参数透传，需逐处 grep 确认；AGENTS.md 反复踩的"桥接半途而废" |
+| 文档同批 | standard | README/KNOWN-ISSUES/QUICKSTART 中英同批 + VERSION/CHANGELOG |
 
-**整体分类：complex**（由 T2b 决定）。
+**整体分类：standard**
 
-## 关键前置发现（写入 DESIGN 的输入）
-
-1. **T2b 不是"漏做的功能"，而是被有理由地拒绝过的**：
-   `docs/issues/1-req-threat-model.md:117` 记载 v1 拒绝引入它的理由是
-   「无 FP 门槛的文本规则（大面积误报会摧毁"告警可信"）」。
-   → DESIGN 必须先回答 **FP 门槛怎么定**，否则重蹈覆辙。
-   → 若无法给出可证伪的 FP 判据，正确结论是"继续不做"，而非硬上。
-
-2. **T2b 目前无任何检测面**：8 个 checker 中无响应内容语义检查。
-
-3. **流式不可撤回与 T2b 相互放大**：即使 T2b 能检出，流式下已交付的帧收不回。
-   两者合并考虑时，T2b 的流式覆盖必须与交付模型一起设计。
-
-4. **请求级预算缺的是语义而非机制**：`budget.ts` 已有 G3 三档 + G1 每帧门，
-   缺的是"累计耗费超限时怎么办"（中止 / 降级 / 拒绝）的决定。
-
-## 隔离
-- Worktree: `.agents/worktrees/security-gaps-t2b-stream`
-- Branch: `security-gaps-t2b-stream`（基线 `87be85e`）
-- 依赖已安装（bun install）
+## 边界确认（不触发"停下问"清单）
+- 不削弱任何安全保证：只新增诊断输出，判定逻辑不动
+- 不改默认值：保持 opt-in（LLMVETO_COVERAGE_DIAGNOSTICS=1）
+- 不引新运行时依赖：node:node:fs + node:crypto 已在用
+- 不收窄/扩大能力边界：仅扩充可诊断性，边界文档同批更新
 
 ## 输出
-- `.sprint-state/phase-outputs/phase-1-summary.md`（本文）
-- `.sprint-state/sprint-state.json`（已初始化）
+- sprint state: .sprint-state/sprint-state.json
+- this summary: .sprint-state/phase-outputs/phase-1-summary.md
 
-## 状态
 status: completed
-next_phase_context: DESIGN 必须先解决 T2b 的 FP 门槛问题；若不可证伪则建议缩减范围
+next_phase_context: 进入 DESIGN；CONTEXT.md 预检 → 需求评审 → 设计文档 + delphi R1/R2 → to-issues → specification.yaml。

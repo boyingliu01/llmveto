@@ -1,81 +1,65 @@
-# Sprint Close Report — v2a Detection Core (sprint-20260927-46)
+# Sprint Close Report — coverage_gap 滚动诊断日志 (sprint-20261222-85)
 
-**Sprint ID**: sprint-20260927-46
-**Specification**: SPEC-V2A-001 (15 REQ / 27 AC)
+**Sprint ID**: sprint-20261222-85
+**Specification**: `specification.yaml`（REQ-DIAG-001..006，44 AC）
 **Status**: CLOSED
-**Final release**: v0.3.1 (supersedes v0.3.0)
-**Final main**: d4e1632
-**Date**: 2026-11-02
-
-> This report replaces the 2026-10-15 draft, which recorded SHIP as skipped and CLOSE as done
-> while UAT was still pending. The sprint was actually landed through PR #13 (v2a → v0.3.0)
-> and PR #14 (Linux CLI fix → v0.3.1), and UAT was performed on v0.3.1 on 2026-11-02.
-
----
+**Final release**: v0.20.0（npm `llmveto@0.20.0`）
+**Final main**: `8066700ee7a6e829a58932cb2068f640937f43a9`
+**Date**: 2026-12-22
 
 ## Phase Summary
 
 | Phase | Status | Key Outputs |
-|-------|--------|-------------|
-| 1/6 PREP | ✅ | isolated worktree, auto-estimate: complex |
-| 2/6 DESIGN | ✅ | R1 requirements Round 5 (100% consensus), R2 design Round 3 (100% consensus), 15 slices frozen |
-| 3/6 BUILD | ✅ | 15/15 slices via ralph-loop TDD, 666 tests, coverage ≥80%, xp-gate 12/12 per slice |
-| 4/6 VERIFY | ✅ | code-walkthrough 5 rounds → 3/3 APPROVED; alignment 96 (15/15 REQ, 25/25 AC); xp-gate 10/10 |
-| 5/6 SHIP | ✅ | PR #13 → main → v0.3.0; PR #14 (0.3.1 CLI fix) → v0.3.1 release |
-| 6/6 CLOSE | ✅ | human UAT passed (0 emergent issues), state backed up, worktree removed, metrics recorded |
-
----
+|---|---|---|
+| 1/6 PREP | ✅ | 需求确认、范围界定（opt-in、只做请求侧覆盖缺口诊断） |
+| 2/6 DESIGN | ✅ | ADR-0006、设计文档（用户 override DR-033/DR-034） |
+| 3/6 BUILD | ✅ | 3 个新源文件 + 5 个既有文件接线 + 8 个测试文件（27 文件，+1790/−57） |
+| 4/6 VERIFY | ✅ | 1704 passed / 60 skipped；覆盖率 91.64%；`check --all` 11 passed / 3 n/a；Delphi 3/3 APPROVED（100%，2 轮）；alignment PASS（44 AC） |
+| 5/6 SHIP | ✅ | 分支 → ff main → tag `v0.20.0`；npm + GitHub Release；release-gate 12/12；release workflow `51069124413` success |
+| 6/6 CLOSE | ✅ | 用户以安装部署作为验收；全局安装 0.20.0；网关 pid 7524 运行安装包；实测覆盖缺口诊断；状态归档 |
 
 ## Deliverables
 
-- **Four v2a checkers**: canary-return-scan (T1a, block), tool-call-shape (T2a, block),
-  thinking-signature-presence (T3a, warn), usage-reconcile (T4a, warn).
-- **Canary engine**: managed-route injection, single-writer registry (TTL 24 h / LRU 64),
-  `canary rotate` online/offline channel, metrics counters.
-- **Streaming correctness and budgets**: per-checker windows, 256 KiB hard bound, G1/G3 budgets.
-- **Evil-relay testkit + dual CI matrices** (`test.yml`, `relay-nightly.yml`).
-- **Releases**: v0.3.0 (v2a core), v0.3.1 (POSIX bin symlink fix).
-
----
+- Opt-in 滚动诊断：`LLMVETO_COVERAGE_DIAGNOSTICS=1|true` 时，每个覆盖缺口（`shape_partial_coverage`）
+  在 stderr 输出一行，并向 `<state-dir>/gateway.diagnostics.<pid>.jsonl` 追加一条脱敏 JSONL
+  （每进程文件、归档 `.1`–`.3`、单文件 5 MB、单条上限 2048 B、0600、连续 3 次写失败后禁用）。
+- 记录字段（15 个）：`ts`、`request_id`、`session_id`、`route`、`reason`、`rule_id`、`hit_prefix`
+  （最多 8 码点）、`hit_len`、`hit_sha256`、`scan_index`、`offset`、`json_path`、`projection_status`、
+  `projection_chars`、`request_body_sha256`。
+- 脱敏：命中前缀截断；`json_path` 含完整命中时整段替换为 `["<redacted>"]`；不记录完整凭据。
+- 文档：ADR-0006、`docs/KNOWN-ISSUES.md`、`docs/QUICKSTART.md`、README/README.zh-CN、CHANGELOG、VERSION 0.20.0。
+- 默认行为、fail-closed 语义、安全边界未改；无新增运行时依赖。
 
 ## Verification
 
 | Evidence | Result |
 |---|---|
-| Tests | 642 passed / 51 conditional skipped, 59 files |
-| Coverage | statements 91.11 · branches 88.13 · functions 91.74 · lines 92.94 |
-| Alignment | PASS, score 96 (15/15 REQ, 25/25 AC) |
-| Gate MW (v2a body) | 5 rounds → 3/3 APPROVED |
-| Gate MW (0.3.1) | 3/3 APPROVED at 60c3733 (deepseek-v4.1-flash / qwen3.8-flash / glm-5.3-flashx) |
-| release gate | 10/10 locally and on Linux CI (v0.3.1 tag) |
-| CI | PR #14 Tests + bench green; main Tests green, bench green after one rerun |
+| Tests | 1704 passed / 60 skipped（163 passed / 1 skipped files） |
+| Coverage | 91.64%（Gate T；下限 80%） |
+| Alignment | PASS；`head_commit` 8066700e；44 AC（43 test-covered，AC-DIAG-004k docs-only） |
+| Gate MW | 3/3 APPROVED，100%，2 轮；证据 `.code-walkthrough-result.json` |
+| `xp-gate check --all` | 11 passed / 3 not-applicable / 14 |
+| Release gate | 12/12 PASS（tarball + 8 行 smoke） |
+| CI | release workflow `51069124413` success；npm `llmveto@0.20.0` 已发布 |
+| Deployment | 全局安装 `llmveto@0.20.0`；网关 pid 7524 @ `127.0.0.1:8787`（node 运行安装包）；实测覆盖缺口写出 `gateway.diagnostics.7524.jsonl` |
 
----
+## Residuals
 
-## Release-surface residuals
-
-1. **npm publish pending**: no `NPM_TOKEN` secret in the repository, so the tag workflow
-   fail-closes at publish. Release gate and version consistency pass; GitHub Release v0.3.1
-   was created manually. Add the secret and re-run the tag workflow (or publish manually).
-2. **v0.3.0 tag run failed** on the Linux bin symlink smoke — that is the defect fixed by 0.3.1.
-   The v0.3.0 release page remains; v0.3.1 is the recommended version.
-3. **G-CANARY replay criteria** remain an accepted residual (original recordings overwritten),
-   recorded in `docs/KNOWN-ISSUES.md`.
-
----
+- 已知限制见 `docs/KNOWN-ISSUES.md` / ADR-0006（未加盐 `hit_sha256`、重复 JSON 键盲区、同 PID 撕裂写、
+  同步 I/O 无超时、仅请求侧、`["<redacted>"]` 歧义、Windows 0600 不强制等）。
+- 既有文档偏差：QUICKSTART 的 `curl /health` 没有对应路由（部署验证时发现，非本 Sprint 引入；已登记为 issue #31）。
+- 本机高负载下 TLS 测试偶发超时/失败（`ca`/`state`/`cert-cache`）；单独运行与最终 release gate 均通过。
 
 ## Metrics
 
 | Metric | Value |
 |---|---|
-| Sprint commits (merge-base d5b9be8 → d4e1632) | 83 |
-| Slices | 15/15 |
-| Reopen/emergent issues | 0 |
-| Worktree | `.worktrees/v2a-build` removed (clean); branch `sprint/v2a-build` kept |
-| Backup | `.sprint-history/sprint-20260927-46/` |
-| UAT | 2026-11-02, passed |
-
----
+| Sprint commits | 1（`8066700e`）；状态/归档未提交 |
+| Slices | 6 REQ / 44 AC |
+| Reopen/emergent issues | 0（本 Sprint 范围） |
+| Worktree | 主工作树；无独立 worktree 需移除 |
+| Backup | `.sprint-history/sprint-20261222-85/` |
+| UAT | 2026-12-22，通过（安装部署验证） |
 
 **Closed by**: sprint-flow Phase 6 CLOSE
-**UAT**: performed by the user on v0.3.1 — passed, no emergent issues.
+**UAT**: 用户授权安装部署 v0.20.0 作为验收；已实测诊断记录与网关状态。

@@ -381,3 +381,19 @@
 - **Choice**: (1) 按评审结论调整顺序
 - **Rationale**: 交付"观测"而称之为"缓解"会重蹈 REQ 记载的 v1 错误（用无法证明的规则换取虚假安全感）。请求级预算可彻底闭合，优先交付。
 - **Timestamp**: 2026-12-09T04:10:00Z
+
+## Decision DR-033
+- **Phase**: 2/6 DESIGN
+- **Question**: R2 delphi 设计评审未达 90% 共识（最后一轮 67%），剩余分歧是否阻塞进入 BUILD？
+- **Options**: (1) 继续修改设计并重跑 delphi； (2) 判定剩余分歧为实现级（编译器/代码检查/单元测试可拦截），按用户规则放行进入 BUILD
+- **Choice**: **(2) 放行进入 BUILD**
+- **Rationale**: 用户规则（2026-12-22）：「分歧点是架构方面的问题，还是实现方面的？如果是低层级实现方面的问题，可以由编译器或者代码检查工具检测并拦截的，可以放行进入BUILD阶段，否则需要修改后继续评审。」架构级分歧（跨进程共享文件写入竞争）已通过「每进程独立文件」设计消除；最后一轮剩余项均为实现级规格精度：崩溃恢复幂等、丢失上界、归档 pid-tag、逐次 append 校验、SKIPPED 时 offset 取值、fstatSync 开销。这些由单元测试/架构边界测试固定，不涉及模块边界、依赖方向或安全默认值变更。记录为 DELPHI-GATE 的用户覆盖（sprint-flow skill 失败处理允许「用户覆盖（记录原因）」）。
+- **Timestamp**: 2026-12-22T08:20:55.295Z
+
+## Decision DR-034
+- **Phase**: 2/6 DESIGN
+- **Question**: R1 需求评审 10 次尝试后仍无 3/3 共识（最后一轮 technical APPROVED，architecture/feasibility REQUEST_CHANGES），是否继续评审或进入 BUILD？
+- **Options**: (1) 继续逐轮修改并重跑 R1； (2) 应用用户规则与 sprint-flow 5 轮上限，完成精度修订后经审计的 `--skip-evidence` 进入 BUILD； (3) 停下等待用户
+- **Choice**: **(2) 经 `--skip-evidence` 进入 BUILD，并如实披露**
+- **Rationale**: R1 已远超 sprint-flow 的 5 轮上限（10 次尝试）。最后几轮的架构/可行性阻塞项为精度问题（前向兼容类型联合与运行期契约、键段脱敏范围、非 BMP AC、字段计数、route 派生、运行期不变量），均已在文本中修复；唯一无法在需求层闭环的是 FC-01「同步 I/O 无墙钟超时」——这是设计 §10.3/§11 已声明的取舍，硬超时需改异步 writer（超出本 sprint 范围），残余风险登记 KNOWN-ISSUES；FC-02 同 PID torn-write 为已声明接受风险。按用户 2026-12-22 规则与 DR-033，剩余分歧不再阻塞，且不削弱安全、不改默认、不引新依赖。`requirements-reviewed.json` 如实记录 GAPS_FOUND；不伪造 3/3 APPROVED。
+- **Timestamp**: 2026-12-22T09:42:16.310Z

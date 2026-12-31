@@ -1,35 +1,30 @@
-# Phase 2/6 DESIGN — Summary
+# Phase 2/6 DESIGN 摘要 — sprint-20261222-85
 
-## 评审结果
-| 轮次 | 主题 | 结果 |
-|---|---|---|
-| R1 | T2b 范围拆分 | **3/3 REQUEST_CHANGES**（3 轮无共识） |
-| R2 | 请求级预算设计 | 2/3 → 1/3 → 0/3（阈值依据与流式语义） |
-| R2 修正 | 预算最小可用版 | 按用户决策 DR-001 执行 |
+## 需求
+REQ-DIAG-001..006（见 `requirements-statement.md` §4，已同步到 `specification.yaml` 与 `req-ids.json`）：
+1. 诊断开关与默认安全（off 四条可证伪判据）
+2. 15 字段结构化脱敏记录（按码点比例前缀 + 无盐 hit_sha256）
+3. json_path 确定性映射与键段脱敏（SKIPPED_* 哨兵）
+4. 每进程轮转 JSONL writer（KEEP=3 / 5MB / 2048B / 0600 / 熔断）
+5. 接线（CLI 配置 → core → outcome → diagnostic，sink 必填，rule_id 仅内部）
+6. 文档与 VERSION/CHANGELOG 同批
 
-## 关键结论（R1）
-三席一致否决 T2b 原始方案，核心：
-- A 类"复用请求侧危险命令规则"不成立——响应里的命令可能是引用/解释/代码
-- B 类靠 `system:` 字面匹配会误伤普通文本
-- 响应侧危险命令默认阻断正是两次事故的场景
-- **T2b 无法在"确定性验证"定位内被缓解**，与 `LANDSCAPE-2026-12.md:102` 既有判断一致
+## 设计
+`design.md`（§10/§11 为规范性终稿；§9 为历史决议）。
 
-## 关键结论（R2）
-- AR-05(critical)：混淆"内容不安全"与"检查没做完" → 用 `reason` 区分（沿用 `checker_timeout` 先例）
-- FC-02：不用墙钟，用 `performance.now()` 单调时钟累计 checker 实际耗时
-- B（降级）被排除：耗尽后继续转发 = 确定性未扫描区间
+## 决策记录
+- ADR：`docs/adr/0006-opt-in-rotating-redacted-coverage-diagnostics.md`（`phase-2-adr.json` = recorded）
+- DR-033：R2 设计评审未达 90% 共识，按用户 2026-12-22 的「实现级分歧可放行」规则覆盖进入 BUILD。
+- DR-034：R1 需求评审 10 次尝试仍无 3/3 共识；精度项已修，FC-01（同步 I/O 无墙钟超时）为设计已声明取舍，经审计的 `--skip-evidence` 进入 BUILD；`requirements-reviewed.json` 如实记录 GAPS_FOUND。
 
-## 未解决的评审关切（记录而非隐藏）
-三席反复要求"保证已交付内容安全"，这与流式不可撤回**直接矛盾**，不是预算项能解决的。
-按 DR-001 交付最小可用版，并把该边界写进 KNOWN-ISSUES。
+## 门禁状态
+- ADR 门：recorded（文件存在）
+- R1：GAPS_FOUND（10 轮，未伪造 APPROVED；已用审计跳过）
+- R2：用户覆盖（DR-033），`delphi-reviewed.json` 记录 APPROVED + override 元数据
+- R1 残余风险：同步 I/O 延迟、同 PID torn-write、hit_sha256 可离线猜测、陈旧文件手动清理 —— 均进入 KNOWN-ISSUES
 
-## 产出
-- `src/gateway/budget-tiers.ts` — `STREAM_BUDGET` 常量（带实测依据）
-- `src/gateway/stream-delivery.ts` — 累计器 + 终止 + `reason: scan_budget_exhausted`
-- `tests/stream-budget.test.ts` — 4 个测试（含"不产生 finding"与"阈值有依据"）
-- `docs/KNOWN-ISSUES.md` — 边界声明
-- VERSION 0.17.0 + CHANGELOG
+## 切片
+`slices-manifest.json`：slice-1（记录/前缀）→ slice-2（json_path）+ slice-3（writer）→ slice-4（接线）→ slice-5（文档）；execution_order 同。
 
-## 状态
-status: completed
-next_phase_context: BUILD 已完成（TDD 先行，1301 测试全绿）；VERIFY 需跑 code-walkthrough
+## 下一步
+Phase 3/6 BUILD：按 slice-1..5 以 TDD 实现，先写测试与 @test REQ-DIAG-xxx 注解（REQ 已在 specification.yaml 登记）。

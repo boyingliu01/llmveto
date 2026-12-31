@@ -71,5 +71,19 @@
   "REQ-V3-02",
   "REQ-V3-03",
   "REQ-V3-04",
-  "REQ-V3-05"
+  "REQ-V3-05",
+  "REQ-DIAG-001",
+  "REQ-DIAG-002",
+  "REQ-DIAG-003",
+  "REQ-DIAG-004",
+  "REQ-DIAG-005",
+  "REQ-DIAG-006",
+  "REQ-ESC-001",
+  "REQ-ESC-002",
+  "REQ-ESC-003",
+  "REQ-ESC-004",
+  "REQ-ESC-005",
+  "REQ-ESC-006",
+  "REQ-ESC-007",
+  "REQ-ESC-008"
 ]

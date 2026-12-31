@@ -32,6 +32,10 @@ useDefault = true
     # test fixtures are not new secrets. Scanning them only re-reports the main
     # tree's allowlisted material under a different path.
     '''^\.worktrees/''',
+    # Archived sprint worktrees are gitignored copies of the same tree; their
+    # baseline is the same allowlisted file under another path. Scanning the
+    # archive only re-reports the main tree's registered material.
+    '''^\.sprint-history/''',
   ]
 
   # ── 0.6.1：PEM 测试样例（逐字豁免，不放行目录）──

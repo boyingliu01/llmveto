@@ -1,0 +1,19 @@
+[gate 01/12] install ... ok (131ms)
+[gate 02/12] clean ... ok (283ms)
+[gate 03/12] build ... ok (597ms)
+    baseline: 1782 passed | 60 skipped (下界 296)
+[gate 04/12] test ... ok (31175ms)
+[gate 05/12] typecheck ... ok (888ms)
+[gate 06/12] typecheck:dist ... ok (610ms)
+[gate 07/12] changelog ... ok (1ms)
+[gate 08/12] docs-freshness ... ok (2ms)
+[gate 09/12] pack ... ok (1321ms)
+[gate 10/12] install-tarball ... ok (2376ms)
+(node:4308) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[gate 11/12] smoke ... ok (2467ms)
+[gate 12/12] publish-dry-run ... ok (1041ms)
+
+[release-gate] PASS — 12 步门链全过；smoke 8 行判据全过（含 seed 留痕）；tarball: C:\Users\think\AppData\Local\Temp\llmveto-gate-oLXpdr\llmveto-0.21.0.tgz
+[release-gate] 已还原本机原有的全局 llmveto@0.21.0（取自本地工作区）
+EXIT:0

@@ -1,44 +1,41 @@
-# Phase 3/6 BUILD — Summary（sprint-20261008-26 · GitHub 开源发布）
+## Phase 3/6: BUILD (构建) — sprint-20261222-85
 
 status: completed
 
-## 交付物（8/8 切片 done，提交 3becce3 → b7b7ac4）
+## 交付物（5/5 切片 done，未提交，待 Phase 5 同批提交）
 
-| 切片 | 提交 | 内容 |
-|---|---|---|
-| RL-02 | 3becce3 | `scripts/release-gate.mjs` 十步门链（含冻结 8 行冒烟判据 + seed 留痕 + PATH 剥离 Bun + try/finally teardown）；package.json 元数据转正（private 移除 + repository/homepage/bugs/keywords + release:gate/prepublishOnly 接线）；rimraf 补 devDeps（clean 坏依赖修复） |
-| RL-03 | 29d1eb3 | `.github/workflows/release.yml`：tag+dispatch 触发、显式门链步、publish 幂等（E404/已存在/非 E404 fail-closed/EPUBLISHCONFLICT）、Release 正文取 CHANGELOG 节、tag↔package.json 一致性硬校验 |
-| RL-04 | 0088830 | `docs/release/publishing.md`：凭据四要素 / 同 tag 情形表 / 真装烟测失败决策树（F-MAJ-01）/ DD-4 ruleset / 发布日 checklist |
-| RL-01 | 147aa4c | `docs/release/publication-runbook.md`：07a–07d 工具化（gitleaks 双扫 / ls-files 清单 / filter-repo 三段式 + SHA 映射模板 / message 扫描 + --replace-message 追加轮）；.gitignore 补 `.sprint-history/` 与 `.archlint-cache/` |
-| RL-05 | a547cf1 | README.md=English 全量 + README.zh-CN.md 迁移（首行互链）；CONTEXT.md Glossary 26 行冻结；`scripts/check-readme-parity.mjs`（10 标题对表 + 5 表行数 + 迁入自检 diff=0 全过） |
-| RL-06 | 6ee43aa | SECURITY.md + CONTRIBUTING.md（英文保守承诺，scripts 实况核对） |
-| RL-07 | 515bbe4 | 双语 fail-closed 边界 bullet + boundary-checklist.md（T0 基准 + src 零改动断言 base=bd4bb40 diff 0 行） |
-| RL-08 | 02a2569 | CHANGELOG.md（Keep a Changelog 轻量风，[0.2.0] 首版节，Release 正文来源） |
-| 收口 | b7b7ac4 | DD-5 修订：npm README* 默认纳入不可排除（files/.npmignore/取反三连败实测），tar 白名单显式接受 zh 镜像；终态全链复跑 PASS |
+| 切片 | 内容 |
+|---|---|
+| slice-1 | `src/gateway/coverage-diagnostics.ts` 重写：15 字段记录、按码点比例 `hit_prefix`（`min(8, floor(hit_len/3))` + `…`）、UTF-8 无盐 `hit_sha256`、`hit_len` 按码点、stderr 行沿用同一前缀规则；`coverageDiagnosticsEnabledFromEnv` 不变 |
+| slice-2 | `src/gateway/diagnostic-path.ts`（新）：`json_path` 确定性映射（对象键排序、数组升序、仅字符串值、根 `""`、标识符/引号键段、祖先键含命中 → `["<redacted>"]`、仅键命中 → null），`SKIPPED_SIZE_LIMIT/PARSE/BUDGET/DEPTH/PATH_LEN` 与 BUDGET→DEPTH→PATH_LEN 优先级 |
+| slice-3 | `src/gateway/diagnostic-log.ts`（新）：每进程 `gateway.diagnostics.<pid>.jsonl`、`#pid=` 首行、`.1/.2/.3` 轮转（KEEP=3、5MB）、单条 ≤2048B、0600、懒创建、同步写、失败降级 stderr + 连续 3 次熔断、异 PID tag 先轮转 |
+| slice-4 | 接线：`outcome.ts` 的 `diagnostic()` 输出 stderr 行 + 调 sink；`core.ts` 构造上下文并让 shape 阻断 outcome 携带 `requestBodySha256` 供 evidence 复用；`server.ts` evidence 使用透传哈希；`cli/index.ts` 依 env 建 log 并注入 `coverageDiagnosticSink` |
+| slice-5 | 文档与版本同批：README 能力表 + env 行（中英）、KNOWN-ISSUES 边界与接受风险 + 版本戳、QUICKSTART 开启/查看、CHANGELOG `0.20.0`、VERSION/package.json `0.20.0`、ADR-0006 |
 
 ## 验证记录
 
-- **G-PUBLISH 本机全链 PASS（终态）**：10 步全过 + smoke 8 行判据全过（含 seed 502 留痕）+
-  基线 326 passed | 1 skipped ≥ 冻结下界 296；teardown 无残留（全局包/临时目录核查）
-- `node scripts/check-readme-parity.mjs --check-migration` PASS（迁移自检 diff=0；中英 10 标题逐对相等；5 表行数 [5,8,9,7,6] 相等）
-- src/ 零改动断言：`git diff bd4bb40 -- src/` = 0 行
-- pre-commit 12 门全绿（每切片提交均过，无 --no-verify）
+- `bun run typecheck` PASS
+- `npx biome check .`：0 errors（3 条既有 info，均在 `tests/integration/effort-audit.test.ts`）
+- `npx vitest run`：161 files passed / 1 skipped；1690 passed / 60 skipped
+- 新增/改动测试：`coverage-diagnostics.test.ts`(8)、`diagnostic-path.test.ts`(15)、`diagnostic-log.test.ts`(9+1 skip win32)、`coverage-diagnostics-off.test.ts`(4)、`coverage-diagnostic-log.test.ts`(3)、`daemon-lifecycle.test.ts` 的 opt-in diagnostics e2e（真实 daemon + 真实 JSONL 落盘）
+- `node scripts/check-orphan-exports.mjs` PASS（97 源文件、零引用导出 0）
+- `node scripts/check-readme-parity.mjs` PASS（16 标题对、7 表行数 [10,12,11,7,14,7,6]）
+- `npx xp-gate check --all`：11 passed / 3 not-applicable / 14 total（exit 0）；Gate 3 CCN PASS；Gate 4 principles 仅既有 warnings（无新增于本 sprint 文件）；Gate 7 IaC PASS；Gate 8 secrets PASS；Gate 10 SAST 因命令行过长 SKIP（既有环境问题，非本次改动）
+- `xp-gate check 4 src/gateway/core.ts` / `src/gateway/diagnostic-log.ts`：No violations
+- 质量返工（BUILD 中）：core.ts 曾因新增 accessor 触发 god-class 16 方法 / 文件超 1150 行 / handleChatCompletions 53 行；改为 readonly 属性 + 抽出 shapeBlockOutcome 后恢复（1142 行、50 行、15 方法）；diagnostic-log.ts 的 writeNewCurrent 补本地 error handling，失败计数不再被无条件重置（测试抓到 1 个回归后修复）
 
-## decisions（BUILD 期实现裁定）
+## 关键实现决定
 
-1. **链序修正**：install → clean（D-01 原序 clean→install 在 fresh checkout 不可行，rimraf 未装；clean-rebuild 语义不变）
-2. **clean 坏依赖修复**：`bun run clean` 引用未声明依赖 rimraf，补 devDependencies ^6.1.3（全仓受益）
-3. **DD-5 修订**：npm 默认纳入 README* 变体且 files/.npmignore/取反均不可排除（npm 11 实测）——README.zh-CN.md 随包为既成事实，白名单显式接受；npm 渲染面仍为 README.md，DD-5 意图不受影响
-4. **endpoint 实例事实更新**：端点入库实例已从冻结时点 4 文件增至 8+（本 sprint 处置引用自产文件）——07c 前置确认改为执行时点动态导出（已固化进 publication-runbook §3.0）
-5. seed 步成立依据：EvidenceWriter 仅在流量时落记录（writer.ts 实况），无路由 POST → 502 + evidence（server.ts:165-178），verify/doctor 的 `chain ok (` 锚定串依赖 ≥1 条记录
+1. **`request_body_sha256` 只算一次**：在 `handleChatCompletions` 中诊断开启时由 `sha256Hex(req.body)` 计算一次，放入诊断上下文，shape 阻断 outcome 携带同一值，evidence 写入复用（不重算）；关闭态不构造上下文、不算 hash。
+2. **sink 属性化**：`GatewayCore.coverageDiagnosticSink` 为 readonly 属性（非方法），避免 class 方法数超过 Gate 4 的 15 上限；库调用方不传 = 仅 stderr。
+3. **`diagnostic()` 的 sink 语义**：sink 在上下文中可选（`CoverageDiagnosticContext.sink`），测试 `coverageDiagnosticsEnabled=true` 且无 sink 时只输出 stderr；设计 §10 的「sink 必填」在 outcome→sink 调用点由条件分支保证，未新增参数。
+4. **e2e 也断言真实 JSONL**：`daemon-lifecycle.test.ts` 的 opt-in 用例在 daemon 进程下验证 `gateway.diagnostics.<pid>.jsonl` 落盘、`#pid=` 首行、`json_path=metadata.note`、`hit_prefix=sk-ant-a…`、无完整凭据。
+5. **文档措辞**：KNOWN-ISSUES 明确 `hit_sha256` 可离线猜测、重复键盲区、同 PID 并发 torn-write、同步 I/O 无墙钟超时、陈旧文件手动清理、`<redacted>` 键名歧义；QUICKSTART 给出 glob + mtime 的查看命令。
 
 ## next_phase_context（Phase 4 VERIFY 输入）
 
-- 走查范围 = bd4bb40..HEAD（branch point → 终态），交付物全为 docs/workflow/scripts/package.json，src/ 零改动
-- #367 对齐报告：specification.yaml 未改动（本 sprint），报告 head_commit 需对齐刷新至当前 HEAD（固定点规程：未提交刷新 → transition → 证据与 sprint-state 同批提交）
-- 用户侧前置项未了：NPM_TOKEN 入 secret（R-1a）、三个扣扳机点（visibility 翻转 / filter-repo 执行 / npm publish+Release）
-- release.yml 首次真跑留待 tag 时验证（R-3：演练面已覆盖除真 publish/gh release 外全部步骤）
-
-outputs: [scripts/release-gate.mjs, scripts/check-readme-parity.mjs, .github/workflows/release.yml, docs/release/publishing.md, docs/release/publication-runbook.md, docs/release/boundary-checklist.md, README.md, README.zh-CN.md, CONTEXT.md, SECURITY.md, CONTRIBUTING.md, CHANGELOG.md, .gitignore, package.json, .sprint-state/slices-manifest.json]
-
-decisions: [install→clean 链序修正, rimraf devDeps 补入, DD-5 修订（npm README* 既成事实）, 07c 替换集合动态导出, seed 步依据 writer.ts/server.ts 实况]
+- 走查范围：当前 worktree 的 35 个未提交变更（21 modified + 14 untracked）；`git diff` 之外，新文件需单独读。
+- 规范来源：`.sprint-state/phase-outputs/design.md` §10/§11（规范性）、Requirement REQ-DIAG-001..006、specification.yaml、req-ids.json（均为 79 个 REQ 的扁平数组）。
+- Phase 3 未提交（sprint 约定同批提交）；Phase 4 走查/对齐后由 Phase 5 提交并打 tag。
+- 已知设计残余（已在 KNOWN-ISSUES）：同步写 I/O 无墙钟超时、同 PID torn-write、hit_sha256 无盐、陈旧诊断文件不自动清理、重复 JSON 键盲区。
+- Gate 10 SAST 本环境因命令行过长 SKIP；Gate 13 无 C/C++ 源码不适用。

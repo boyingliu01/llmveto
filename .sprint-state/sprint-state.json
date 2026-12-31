@@ -1,61 +1,113 @@
 {
   "_schema_version": 1,
   "evidence_schema_version": 2,
-  "id": "sprint-20261216-15",
-  "task_description": "v0.18.0 pre-forward rejection static category and message",
+  "id": "sprint-20261222-85",
+  "task_description": "滚动详细诊断日志：为 shape_partial_coverage 等拦截事件输出结构化、脱敏、可轮转的诊断日志（含 json_path/rule_id/命中前缀与哈希/投影状态），使下一次 coverage_gap 可直接定位根因",
   "phase": 6,
   "status": "completed",
-  "started_at": "2026-12-16T04:28:00.133508Z",
+  "started_at": "2026-12-22T05:46:41.374Z",
   "phase_history": [
     {
       "phase": 1,
-      "phase_name": "PREP",
+      "name": "PREP",
       "status": "completed",
-      "started_at": "2026-12-16T04:28:00.133508Z",
-      "completed_at": "2026-12-16T04:45:33.412228Z"
+      "started_at": "2026-12-22T05:46:41.374Z",
+      "completed_at": "2026-12-22T05:47:01.934Z",
+      "duration_seconds": 21
     },
     {
       "phase": 2,
       "phase_name": "DESIGN",
       "status": "completed",
-      "started_at": "2026-12-16T04:45:33.412228Z",
-      "completed_at": "2026-12-16T11:58:03.292172+00:00"
+      "started_at": "2026-12-22T09:42:37.826Z",
+      "completed_at": "2026-12-22T09:42:37.826Z",
+      "duration_seconds": 0
     },
     {
       "phase": 3,
       "phase_name": "BUILD",
       "status": "completed",
-      "started_at": "2026-12-16T11:58:03.292172+00:00",
-      "completed_at": "2026-12-16T17:12:32.663835+00:00"
+      "started_at": "2026-12-22T09:42:49.826Z",
+      "completed_at": "2026-12-22T10:15:18.647Z",
+      "duration_seconds": 1949
     },
     {
       "phase": 4,
       "phase_name": "VERIFY",
       "status": "completed",
-      "completed_at": "2026-12-16T17:12:32.663835+00:00"
+      "started_at": "2026-12-22T10:15:36.094Z",
+      "completed_at": "2026-12-22T13:22:02.099Z",
+      "duration_seconds": 11186
     },
     {
       "phase": 5,
       "phase_name": "SHIP",
       "status": "completed",
-      "started_at": "2026-12-16T17:26:23.953598+00:00",
-      "completed_at": "2026-12-16T17:26:23.953598+00:00"
+      "started_at": "2026-12-22T13:31:22.630Z",
+      "completed_at": "2026-12-22T13:31:24.491Z",
+      "duration_seconds": 2
     },
     {
       "phase": 6,
       "phase_name": "CLOSE",
       "status": "completed",
-      "started_at": "2026-12-16T17:33:09.524Z",
-      "completed_at": "2026-12-16T17:35:22Z"
+      "started_at": "2026-12-22T13:32:01.037Z",
+      "completed_at": "2026-12-22T13:43:48.636Z",
+      "duration_seconds": 708
     }
   ],
   "isolation": {
-    "worktree_path": "/home/bull/projects/llmveto",
-    "branch": "main"
+    "worktree_path": "D:\\projects\\llmveto",
+    "branch": "sprint/2026-12-22-85-coverage-diagnostics"
   },
   "outputs": {
-    "design": ".sprint-state/phase-outputs/design.md",
-    "verification": ".sprint-state/phase-outputs/verify-report.md"
+    "deliverables": [
+      "src/gateway/coverage-diagnostics.ts",
+      "src/gateway/diagnostic-path.ts",
+      "src/gateway/diagnostic-log.ts",
+      "src/gateway/core.ts",
+      "src/gateway/protocols/outcome.ts",
+      "src/gateway/server.ts",
+      "src/cli/index.ts",
+      "tests/unit/gateway/coverage-diagnostics.test.ts",
+      "tests/unit/gateway/diagnostic-path.test.ts",
+      "tests/unit/gateway/diagnostic-log.test.ts",
+      "tests/unit/gateway/coverage-diagnostics-off.test.ts",
+      "tests/integration/coverage-diagnostic-log.test.ts",
+      "tests/e2e/daemon-lifecycle.test.ts",
+      "docs/KNOWN-ISSUES.md",
+      "docs/QUICKSTART.md",
+      "README.md",
+      "README.zh-CN.md",
+      "CHANGELOG.md",
+      "VERSION",
+      "docs/adr/0006-opt-in-rotating-redacted-coverage-diagnostics.md"
+    ],
+    "tests": "1690 passed / 60 skipped; typecheck/biome/orphan/readme-parity pass",
+    "gates": "xp-gate check --all: 11 passed / 3 not-applicable",
+    "review_report": ".sprint-state/phase-outputs/review-report.md",
+    "feedback_log": ".sprint-state/phase-outputs/feedback-log.md",
+    "test_alignment_report": ".sprint-state/phase-outputs/test-alignment-report.json",
+    "delphi_evidence": ".code-walkthrough-result.json",
+    "gate_all": "var/sprint85/gate-all3.log",
+    "learnings": ".sprint-history/learnings.md",
+    "release": "v0.20.0",
+    "npm": "llmveto@0.20.0",
+    "commit": "8066700ee7a6e829a58932cb2068f640937f43a9",
+    "tag": "v0.20.0",
+    "release_url": "https://github.com/boyingliu01/llmveto/releases/tag/v0.20.0",
+    "release_gate": "var/sprint85/release-gate6.log",
+    "workflow_run": "51069124413",
+    "branch": "sprint/2026-12-22-85-coverage-diagnostics",
+    "acceptance": "passed (user authorized installation/deployment of v0.20.0 as acceptance)",
+    "deployment": "llmveto@0.20.0 installed globally; gateway pid 7524 on http://127.0.0.1:8787 running installed dist/cli/index.js; coverage-gap diagnostics verified live (502 -> gateway.diagnostics.7524.jsonl)",
+    "emergent_issues": "0 (one pre-existing docs observation: QUICKSTART /health route mismatch)",
+    "archive": ".sprint-history/sprint-20261222-85/",
+    "close_report": ".sprint-state/phase-outputs/sprint-close-report.md",
+    "emergent_report": ".sprint-state/phase-outputs/emergent-issues.md"
   },
-  "metrics": {}
+  "metrics": {
+    "completed_at": "2026-12-22T13:44:00.735Z",
+    "total_sprint_commits": 1
+  }
 }

@@ -1,6 +1,6 @@
 {
-  "sprint_id": "sprint-20261124-54",
-  "branch": "sprint/2026-11-24-01",
+  "sprint_id": "sprint-20261222-85",
+  "branch": "sprint/2026-12-22-85-coverage-diagnostics",
   "coverage": {
     "completed": 6,
     "total": 6,
@@ -9,8 +9,7 @@
   "missing_phases": [],
   "incomplete_phases": [],
   "warnings": [
-    "Phase 5 (SHIP) completed but has no duration recorded",
-    "Phase 6 (CLOSE) completed but has no duration recorded"
+    "Phase 2 (DESIGN) completed but has no duration recorded"
   ],
   "errors": [],
   "verdict": "PASS"

@@ -1,42 +1,18 @@
 {
-  "_schema_version": 1,
-  "artifact": "design-reviewed",
-  "mode": "design",
-  "sprint_id": "sprint-20261216-15",
-  "phase": 2,
-  "gate": "R57 final candidate code walkthrough",
-  "review_target": ".sprint-state/phase-outputs/design.md",
+  "sprint_id": "sprint-20261222-85",
   "verdict": "APPROVED",
-  "timestamp": "2026-12-16T17:12:32.663084+00:00",
-  "consensus_ratio": 1.0,
-  "consensus_percent": 100,
-  "threshold_percent": 90,
-  "rounds_used": 3,
-  "round_budget": 5,
-  "reviewed_head_commit": "8298ee122004c6874f0d004103ef5286900c0e06",
-  "reviewed_design_sha256": "38ede924dc056238a8293baf5944c09e05d8e7b3ae8f436960bdb9245b96933d",
-  "review_note": "Final exact candidate walkthrough approved all three seats; URL mapping intentionally generic content_rule_hit; lookup/CLI/seq intentionally deferred.",
-  "panel": {
-    "executor": "delphi-review MCP tool",
-    "experts": [
-      {
-        "role": "architecture",
-        "model": "g-deepseek-v4-flash",
-        "verdict": "APPROVED",
-        "confidence": 8
-      },
-      {
-        "role": "technical",
-        "model": "g-qwen3.8-max",
-        "verdict": "APPROVED",
-        "confidence": 9
-      },
-      {
-        "role": "feasibility",
-        "model": "g-glm-5.3",
-        "verdict": "APPROVED",
-        "confidence": 8
-      }
-    ]
-  }
+  "timestamp": "2026-12-22T09:42:16.310Z",
+  "approval_is_current": true,
+  "approval_source": "user_override",
+  "override_decision": "DR-033",
+  "override_note": "R2 delphi design review did not reach 3/3 consensus (last measured 67%); the user rule of 2026-12-22 allowed implementation-level remaining items to proceed to BUILD, and DR-033 records the override. APPROVED here is the user gate decision, not a claim of 3/3 expert consensus.",
+  "consensus_ratio": 0.67,
+  "rounds": 5,
+  "reviewed_head_commit": "ddeba573aaa90672c5486a4e0324d125f1fe15b2",
+  "reviewed_design_sha256": "cf263f2134bc81c322d7aa36ea10a3a67a54caa58b4804061148dce6c092265e",
+  "panel": [
+    "s-deepseek-v4.1-flash",
+    "s-glm-5.3-flash",
+    "s-qwen3.8-flash"
+  ]
 }

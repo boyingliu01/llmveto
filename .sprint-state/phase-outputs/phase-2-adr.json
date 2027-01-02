@@ -1,5 +1,5 @@
 {
   "decision": "recorded",
-  "adr": "docs/adr/0006-opt-in-rotating-redacted-coverage-diagnostics.md",
-  "reason": "新增诊断日志模块与持久化格式（每进程轮转 JSONL、字段/脱敏/轮转/熔断语义），并选定同步写与每进程独立文件而非共享文件、异步队列、去重或复用 evidence；属于难以回退的存储格式与模块边界决策，ADR 记录了被否备选及理由。"
+  "adr": "docs/adr/0007-single-use-escape-grants.md",
+  "reason": "新增单次/短TTL/burn-on-attempt 的逃生授权存储格式（escape-grants 目录、10 字段 grant、唯一 .used* 消费裁决）、evidence 可选 escape 字段与 502 公开错误契约（命中摘要/escape 状态空间），属于难以回退的存储格式与公开 API 形状决策；ADR 记录了被否决方案（放宽 placeholder/关闭网关、头或环境变量触发、HTTP 逃生 API、长期/多次 grant、按 body hash 匹配、响应侧逃生、摘要写 evidence、存在性预检 rename）及理由。"
 }

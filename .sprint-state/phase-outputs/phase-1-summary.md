@@ -1,32 +1,15 @@
-# Phase 1/6 PREP — Summary
-
-- sprint_id: sprint-20261222-85
-- task: 滚动详细诊断日志（coverage_gap 拦截的结构化脱敏可轮转日志）
-- branch: sprint/2026-12-21-19-stream-toolcall（非保护分支）
-- isolation: 沿用当前分支（sprint-init 未新建 worktree）；工作树仅有 1 个未跟踪文件 docs/REPORT-relay-poisoning-2026-12.md，不属于本 sprint。
-- prior sprint: sprint-20261216-15（已完成）已备份至 .sprint-history/sprint-state-sprint-20261216-15-2026-12-22T05-46-41.json
-
-## AUTO-ESTIMATE
-
-| 项 | 分类 | 依据 |
-|---|---|---|
-| 结构化诊断记录 | standard | 需在 coverage-diagnostics.ts 增加字段化渲染与 hashing；不碰判定逻辑 |
-| json_path 映射 | standard | 需从 scan#0 偏移映射回 body JSON 路径，轻量 tokenizer，其余 scan 降级 |
-| 轮转 JSONL writer | standard | 新增有界轮转写入，沿用 node:fs，无新依赖 |
-| 接线（cli/outcome/config） | standard | 参数透传，需逐处 grep 确认；AGENTS.md 反复踩的"桥接半途而废" |
-| 文档同批 | standard | README/KNOWN-ISSUES/QUICKSTART 中英同批 + VERSION/CHANGELOG |
-
-**整体分类：standard**
-
-## 边界确认（不触发"停下问"清单）
-- 不削弱任何安全保证：只新增诊断输出，判定逻辑不动
-- 不改默认值：保持 opt-in（LLMVETO_COVERAGE_DIAGNOSTICS=1）
-- 不引新运行时依赖：node:node:fs + node:crypto 已在用
-- 不收窄/扩大能力边界：仅扩充可诊断性，边界文档同批更新
-
-## 输出
-- sprint state: .sprint-state/sprint-state.json
-- this summary: .sprint-state/phase-outputs/phase-1-summary.md
+# Phase 1/6: PREP (准备工作)
 
 status: completed
-next_phase_context: 进入 DESIGN；CONTEXT.md 预检 → 需求评审 → 设计文档 + delphi R1/R2 → to-issues → specification.yaml。
+outputs:
+- `.worktrees/sprint/sprint-2026-12-24-01`（worktree，分支 `sprint/2026-12-24-01`，基线 `2c180d4`）
+- `.sprint-state/sprint-state.json`（sprint-20261224-19）
+- `.sprint-state/sprint.lock`（主仓库）
+decisions:
+- 需求为「新增能力」（结构化拒绝诊断 + 人机确认的单请求逃生通道），按 phase-1-prep.md Part B 规则，AUTO-ESTIMATE 延后到 DESIGN 的 brainstorming 之后，以设计文档为输入重估。
+- 旧 sprint 状态由 `sprint-init --force` 备份到 `.sprint-history/`。
+- `.gitignore` 已包含 `.worktrees/`（第 27 行），无需改动。
+next_phase_context:
+- 设计输入：上一轮头脑风暴结论（A1 归因+结构化 502、A2 脱敏命中摘要、B1 处置建议、B2 同 body 重试提示、C1/C2 人机确认单请求单规则放行+留痕、D3 查看命令、DSH 侧渲染）。
+- 依赖已在 worktree 内 `bun install`（69 packages）。
+- 关键约束：逃生通道触发点必须在人机交互层，不得是模型可写入的普通请求头；报文脱敏摘要不得回显完整命中文本；默认防护不得削弱。

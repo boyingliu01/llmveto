@@ -397,3 +397,11 @@
 - **Choice**: **(2) 经 `--skip-evidence` 进入 BUILD，并如实披露**
 - **Rationale**: R1 已远超 sprint-flow 的 5 轮上限（10 次尝试）。最后几轮的架构/可行性阻塞项为精度问题（前向兼容类型联合与运行期契约、键段脱敏范围、非 BMP AC、字段计数、route 派生、运行期不变量），均已在文本中修复；唯一无法在需求层闭环的是 FC-01「同步 I/O 无墙钟超时」——这是设计 §10.3/§11 已声明的取舍，硬超时需改异步 writer（超出本 sprint 范围），残余风险登记 KNOWN-ISSUES；FC-02 同 PID torn-write 为已声明接受风险。按用户 2026-12-22 规则与 DR-033，剩余分歧不再阻塞，且不削弱安全、不改默认、不引新依赖。`requirements-reviewed.json` 如实记录 GAPS_FOUND；不伪造 3/3 APPROVED。
 - **Timestamp**: 2026-12-22T09:42:16.310Z
+
+## Decision DR-035
+- **Phase**: 2/6 DESIGN
+- **Question**: 设计文档（含 502 结构化字段、同 body 重试窗口、allow-once 单次逃生与 evidence 留痕）是否获得用户批准？
+- **Options**: (1) 按已批准的分析结论与计划实现；(2) 停下等待用户逐条审阅设计文档
+- **Choice**: **(1) 按计划实现**
+- **Rationale**: 用户已明确批准头脑风暴结论与计划（"好的，我同意你的分析结论和计划，现在启动一个sprint-flow，完成这些功能开发"）。R1/R2 评审新增项属于错误分类/状态空间细化（expired/claim_failed notes、rename 错误分类、对齐全回退），未改变默认策略、placeholder 规则、安全边界或引入新依赖。
+- **Timestamp**: 2026-12-24T08:07:00Z

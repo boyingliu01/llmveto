@@ -1,170 +1,140 @@
 {
-  "version": 1,
-  "source": ".sprint-state/phase-outputs/specification.yaml",
+  "sprint_id": "sprint-20261224-19",
+  "specification": "SPEC-ESC-001",
+  "design": "docs/plans/2026-12-24-block-explainability-escape-design.md",
+  "execution_order": ["SL-01", "SL-02", "SL-03", "SL-04", "SL-06", "SL-05", "SL-07"],
   "slices": [
     {
-      "id": "slice-1",
-      "title": "诊断记录与比例前缀/脱敏字段（纯函数）",
-      "type": "AFK",
-      "blocked_by": [],
-      "parent_story": "REQ-DIAG-001/002",
-      "what_it_delivers": "buildDiagnosticRecord + renderDiagnosticJsonLine + 按码点比例前缀（改 clip）+ hit_sha256；关闭态不构造不 hash；15 字段/前缀/hit_sha256/非 BMP 单测",
-      "requirements": [
-        "REQ-DIAG-001",
-        "REQ-DIAG-002"
+      "id": "SL-01",
+      "title": "真实归因与命中摘要（policy helper + checker hit + blockingCauseOf + SSE rule_id）",
+      "requirements": ["REQ-ESC-001", "REQ-ESC-002"],
+      "primary_file": "src/policy/engine.ts",
+      "write_scope": [
+        "src/shared/hit-digest.ts",
+        "src/shared/vocab.ts",
+        "src/policy/engine.ts",
+        "src/gateway/blocking-cause.ts",
+        "src/gateway/request-verdict.ts",
+        "src/checkers/egress-secret-scan.ts",
+        "src/checkers/dangerous-command-scan.ts",
+        "src/checkers/invisible-unicode-scan.ts",
+        "src/gateway/coverage-diagnostics.ts",
+        "src/gateway/sse-tee.ts",
+        "src/gateway/stream-delivery.ts",
+        "src/gateway/protocols/outcome.ts"
       ],
-      "acceptance_criteria": [
-        "AC-DIAG-001a",
-        "AC-DIAG-001b",
-        "AC-DIAG-002a",
-        "AC-DIAG-002b",
-        "AC-DIAG-002c",
-        "AC-DIAG-002d",
-        "AC-DIAG-002e",
-        "AC-DIAG-002f",
-        "AC-DIAG-002g",
-        "AC-DIAG-002h",
-        "AC-DIAG-002i"
+      "test_files": [
+        "tests/unit/shared/hit-digest.test.ts",
+        "tests/unit/policy/blocking-cause.test.ts",
+        "tests/unit/checkers/blocking-hit-digest.test.ts",
+        "tests/integration/rejection-diagnostics.test.ts"
       ],
-      "effort": "M",
-      "loc_budget": 200,
-      "file_budget": 20,
-      "status": "completed"
+      "status": "pending",
+      "blocked_by": []
     },
     {
-      "id": "slice-2",
-      "title": "json_path 确定性映射与键段脱敏（纯函数）",
-      "type": "AFK",
-      "blocked_by": [
-        "slice-1"
+      "id": "SL-02",
+      "title": "结构化 502 详情与 guidance（BlockDetail/render/message/remediation/escape advertised）",
+      "requirements": ["REQ-ESC-002", "REQ-ESC-004"],
+      "primary_file": "src/gateway/rejection-diagnostics.ts",
+      "write_scope": [
+        "src/gateway/rejection-diagnostics.ts",
+        "src/gateway/rejection-guidance.ts",
+        "src/gateway/core.ts",
+        "src/gateway/server.ts"
       ],
-      "parent_story": "REQ-DIAG-003",
-      "what_it_delivers": "mapJsonPath(rawText, hit, scanIndex)：size 闸门 → parse → 排序/数组升序遍历字符串值；SKIPPED_* 优先级；键段脱敏；AC-003a..n 单测",
-      "requirements": [
-        "REQ-DIAG-003"
+      "test_files": [
+        "tests/unit/gateway/rejection-diagnostics.test.ts",
+        "tests/unit/gateway/rejection-guidance.test.ts",
+        "tests/integration/rejection-diagnostics.test.ts"
       ],
-      "acceptance_criteria": [
-        "AC-DIAG-003a",
-        "AC-DIAG-003b",
-        "AC-DIAG-003c",
-        "AC-DIAG-003d",
-        "AC-DIAG-003e",
-        "AC-DIAG-003f",
-        "AC-DIAG-003g",
-        "AC-DIAG-003h",
-        "AC-DIAG-003i",
-        "AC-DIAG-003j",
-        "AC-DIAG-003k",
-        "AC-DIAG-003l",
-        "AC-DIAG-003m",
-        "AC-DIAG-003n"
-      ],
-      "effort": "M",
-      "loc_budget": 200,
-      "file_budget": 20,
-      "status": "completed"
+      "status": "pending",
+      "blocked_by": ["SL-01"]
     },
     {
-      "id": "slice-3",
-      "title": "每进程轮转 JSONL writer + 失败降级/熔断",
-      "type": "AFK",
-      "blocked_by": [
-        "slice-1"
+      "id": "SL-03",
+      "title": "同 body 重试窗口（BlockHistory LRU/TTL + 502 retry.same_body）",
+      "requirements": ["REQ-ESC-003"],
+      "primary_file": "src/gateway/block-history.ts",
+      "write_scope": [
+        "src/gateway/block-history.ts",
+        "src/gateway/core.ts",
+        "src/gateway/rejection-guidance.ts"
       ],
-      "parent_story": "REQ-DIAG-004",
-      "what_it_delivers": "createDiagnosticLog(dir)：懒创建/pid-tag/轮转 KEEP=3/5MB/2048B 上限/0600/同步写/失败诊断行/3 次熔断；AC-004a..k 单测",
-      "requirements": [
-        "REQ-DIAG-004"
-      ],
-      "acceptance_criteria": [
-        "AC-DIAG-004a",
-        "AC-DIAG-004b",
-        "AC-DIAG-004c",
-        "AC-DIAG-004d",
-        "AC-DIAG-004e",
-        "AC-DIAG-004f",
-        "AC-DIAG-004g",
-        "AC-DIAG-004h",
-        "AC-DIAG-004i",
-        "AC-DIAG-004j",
-        "AC-DIAG-004k"
-      ],
-      "effort": "L",
-      "loc_budget": 200,
-      "file_budget": 20,
-      "status": "completed"
+      "test_files": ["tests/unit/gateway/block-history.test.ts"],
+      "status": "pending",
+      "blocked_by": ["SL-02"]
     },
     {
-      "id": "slice-4",
-      "title": "接线：sink 从 CLI → core → outcome → diagnostic + rule_id",
-      "type": "AFK",
-      "blocked_by": [
-        "slice-1",
-        "slice-2",
-        "slice-3"
+      "id": "SL-04",
+      "title": "grant 存储 + llmveto allow-once CLI（TTY/CI/yes、原子写、--ttl/--seq、流式读）",
+      "requirements": ["REQ-ESC-005"],
+      "primary_file": "src/gateway/escape-grants.ts",
+      "write_scope": [
+        "src/gateway/escape-grants.ts",
+        "src/cli/allow-once.ts",
+        "src/cli/index.ts",
+        "src/cli/types.ts"
       ],
-      "parent_story": "REQ-DIAG-005",
-      "what_it_delivers": "UnseenFinding 增加 rule_id；diagnostic() 必填 sink；outcome/core/CLI 透传 sink 与 request_body_sha256；替换 console.error；集成/真实 shape 路径测试；502 响应体不含 rule_id",
-      "requirements": [
-        "REQ-DIAG-005"
+      "test_files": [
+        "tests/unit/gateway/escape-grants.test.ts",
+        "tests/unit/cli/allow-once.test.ts"
       ],
-      "acceptance_criteria": [
-        "AC-DIAG-005a",
-        "AC-DIAG-005b",
-        "AC-DIAG-005c",
-        "AC-DIAG-005d",
-        "AC-DIAG-005e",
-        "AC-DIAG-005f"
-      ],
-      "effort": "M",
-      "loc_budget": 200,
-      "file_budget": 20,
-      "status": "completed"
+      "status": "pending",
+      "blocked_by": ["SL-01"]
     },
     {
-      "id": "slice-5",
-      "title": "文档与版本同批",
-      "type": "AFK",
-      "blocked_by": [
-        "slice-4"
+      "id": "SL-06",
+      "title": "evidence 可选 escape 字段（schema/validator/canonical hash/verify）",
+      "requirements": ["REQ-ESC-007"],
+      "primary_file": "src/evidence/schema.ts",
+      "write_scope": [
+        "src/evidence/schema.ts",
+        "src/gateway/server.ts"
       ],
-      "parent_story": "REQ-DIAG-006",
-      "what_it_delivers": "README 能力表、KNOWN-ISSUES 边界与接受风险、QUICKSTART 开启/查看、CHANGELOG、VERSION 同批；check-readme-parity 通过",
-      "requirements": [
-        "REQ-DIAG-006"
+      "test_files": ["tests/unit/evidence/escape-field.test.ts"],
+      "status": "pending",
+      "blocked_by": []
+    },
+    {
+      "id": "SL-05",
+      "title": "网关逃生匹配/消费/留痕（escape-gate、escapeGrantDir、notes、burn-on-attempt、上游失败）",
+      "requirements": ["REQ-ESC-006"],
+      "primary_file": "src/gateway/escape-gate.ts",
+      "write_scope": [
+        "src/gateway/escape-gate.ts",
+        "src/gateway/escape-grants.ts",
+        "src/gateway/core.ts",
+        "src/gateway/server.ts",
+        "src/gateway/request-verdict.ts",
+        "src/gateway/protocols/outcome.ts",
+        "src/gateway/stream-delivery.ts"
       ],
-      "acceptance_criteria": [
-        "AC-DIAG-006a",
-        "AC-DIAG-006b"
+      "test_files": [
+        "tests/integration/escape-flow.test.ts",
+        "tests/unit/gateway/escape-gate.test.ts"
       ],
-      "effort": "S",
-      "loc_budget": 100,
-      "file_budget": 10,
-      "status": "completed"
+      "status": "pending",
+      "blocked_by": ["SL-04", "SL-06", "SL-02"]
+    },
+    {
+      "id": "SL-07",
+      "title": "文档同批与 DSH 契约（README 中英/QUICKSTART/KNOWN-ISSUES/CHANGELOG/VERSION/502 contract）",
+      "requirements": ["REQ-ESC-008"],
+      "primary_file": "README.md",
+      "write_scope": [
+        "README.md",
+        "README.zh-CN.md",
+        "QUICKSTART.md",
+        "docs/KNOWN-ISSUES.md",
+        "docs/plans/2026-12-24-502-contract.md",
+        "CHANGELOG.md",
+        "VERSION",
+        "package.json"
+      ],
+      "test_files": ["tests/e2e/readme-parity.test.ts", "tests/e2e/allow-once.test.ts"],
+      "status": "pending",
+      "blocked_by": ["SL-02", "SL-03", "SL-04", "SL-05", "SL-06"]
     }
-  ],
-  "execution_order": [
-    "slice-1",
-    "slice-2",
-    "slice-3",
-    "slice-4",
-    "slice-5"
-  ],
-  "dependency_graph": {
-    "slice-1": [],
-    "slice-2": [
-      "slice-1"
-    ],
-    "slice-3": [
-      "slice-1"
-    ],
-    "slice-4": [
-      "slice-1",
-      "slice-2",
-      "slice-3"
-    ],
-    "slice-5": [
-      "slice-4"
-    ]
-  }
+  ]
 }

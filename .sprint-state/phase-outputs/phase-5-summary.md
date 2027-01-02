@@ -1,26 +1,18 @@
-# Phase 5/6 SHIP — Summary (sprint-20261222-85)
+# Phase 5/6: SHIP (发布)
+
+status: completed (recorded retroactively 2027-01-01; releases published 2026-12-29)
+sprint: sprint-20261224-19
 
 ## Delivery
-- Feature commit `8066700ee7a6e829a58932cb2068f640937f43a9`; branch
-  `sprint/2026-12-22-85-coverage-diagnostics` pushed, then fast-forwarded to `main` and pushed.
-- Version `0.20.0` (`VERSION`, `package.json`, `CHANGELOG.md`).
-- Tag `v0.20.0` → `8066700e`; GitHub release
-  https://github.com/boyingliu01/llmveto/releases/tag/v0.20.0 ; npm `llmveto@0.20.0`.
-- Release workflow run `51069124413`: **success** (publish + propagation re-check).
-- Release gate `node scripts/release-gate.mjs`: **PASS 12/12** (`var/sprint85/release-gate6.log`;
-  tarball + 8 smoke lines; 1704 passed | 60 skipped).
 
-## Push gates
-- Feature branch push: Gate MW APPROVED (evidence commit `8066700e`, 3/3, 100%, valid
-  13:06:36Z → 14:06:36Z, 27 reviewed paths, validator exit 0); Gate T PASS (coverage 91.64%).
-- Main push: Gate MW skipped by design (main); Gate T PASS with `VITEST_MAX_WORKERS=1` after two
-  load-related TLS flakes; no `--no-verify`.
-- Tag push: no new code content; walkthrough skipped, tag accepted.
+- Delivered directly to `main` (this repo's practice — no PR): `5b2cff9` = **v0.21.0** (feature), `cce5969` = **v0.21.1** (secret-scan false-positive fix), `67c99e4` (sprint-state bookkeeping + gitleaks archive allowlist).
+- Versions `0.21.0` / `0.21.1` synced across `VERSION`, `package.json`, `CHANGELOG.md`.
+- Tags `v0.21.0`, `v0.21.1` pushed to origin; GitHub releases published; npm `llmveto@0.21.1` = current dist-tag (verified via `npm view`).
+- Release workflow run `52750783148`: **success** (publish + propagation re-check).
+- Release gate `node scripts/release-gate.mjs`: **PASS 12/12** at v0.21.0 (`.sprint-state/release-gate.log`; tarball install + 8-line smoke incl. seed evidence).
+- Runtime: installed CLI 0.21.1, daemon pid 28576 on `127.0.0.1:8787`, `/v1/models` → 200.
 
 ## Notes
-- The host runs at ~90–100% CPU; local suites occasionally flake in TLS tests
-  (`ca`/`state`/`cert-cache`). Each passes in isolation and the final release-gate run passed.
-- `.sprint-state` / `.xp-gate` are not committed; archived to `.sprint-history/sprint-20261222-85/`
-  before CLOSE cleanup (210 files).
-- No security weakening, no default change, no new runtime dependency; diagnostics remain opt-in
-  (`LLMVETO_COVERAGE_DIAGNOSTICS=1|true`).
+
+- The worktree branch `sprint/2026-12-24-01` was never PR-merged: its delivered content shipped via the main commits above; the stale draft (HEAD `2c180d4`) was archived to `.sprint-history/sprint-20261224-19/` and the branch + worktree removed. No open PR and no remote branch remain (`git ls-remote` empty).
+- Post-release bookkeeping commit `67c99e4` changed no production code; no empty version was cut for it.

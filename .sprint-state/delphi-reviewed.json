@@ -1,18 +1,104 @@
 {
-  "sprint_id": "sprint-20261222-85",
+  "_schema_version": 2,
+  "artifact": "design-reviewed",
+  "mode": "design",
+  "sprint_id": "sprint-20261224-19",
+  "phase": 2,
+  "gate": "R2 design review",
+  "review_target": "docs/plans/2026-12-24-block-explainability-escape-design.md",
   "verdict": "APPROVED",
-  "timestamp": "2026-12-22T09:42:16.310Z",
-  "approval_is_current": true,
-  "approval_source": "user_override",
-  "override_decision": "DR-033",
-  "override_note": "R2 delphi design review did not reach 3/3 consensus (last measured 67%); the user rule of 2026-12-22 allowed implementation-level remaining items to proceed to BUILD, and DR-033 records the override. APPROVED here is the user gate decision, not a claim of 3/3 expert consensus.",
-  "consensus_ratio": 0.67,
-  "rounds": 5,
-  "reviewed_head_commit": "ddeba573aaa90672c5486a4e0324d125f1fe15b2",
-  "reviewed_design_sha256": "cf263f2134bc81c322d7aa36ea10a3a67a54caa58b4804061148dce6c092265e",
-  "panel": [
-    "s-deepseek-v4.1-flash",
-    "s-glm-5.3-flash",
-    "s-qwen3.8-flash"
-  ]
+  "timestamp": "2026-12-24T08:06:00Z",
+  "consensus_ratio": 1.0,
+  "consensus_percent": 100,
+  "threshold_percent": 90,
+  "rounds_used": 4,
+  "rounds_completed": 4,
+  "requirements_statement": ".sprint-state/phase-outputs/requirements-statement.md",
+  "head_commit": "2c180d4657fc84aa10cf234b25ef4e97fb83790b",
+  "expert_verdicts": [
+    {
+      "role": "architecture",
+      "result_type": "delphi_expert_result",
+      "requested_model": "s-deepseek-v4.1-flash",
+      "executed_model": "deepseek-v4-1-flash-261214",
+      "channel": "external",
+      "verdict": "APPROVED",
+      "confidence": 8,
+      "critical_issues": [],
+      "round_history": ["REQUEST_CHANGES", "REQUEST_CHANGES", "REQUEST_CHANGES", "APPROVED"]
+    },
+    {
+      "role": "technical",
+      "result_type": "delphi_expert_result",
+      "requested_model": "s-glm-5.3-flash",
+      "executed_model": "glm-5.3-flash",
+      "channel": "external",
+      "verdict": "APPROVED",
+      "confidence": 8,
+      "critical_issues": [],
+      "round_history": ["APPROVED", "ERROR", "APPROVED", "APPROVED"]
+    },
+    {
+      "role": "feasibility",
+      "result_type": "delphi_expert_result",
+      "requested_model": "s-qwen3.8-flash",
+      "executed_model": "qwen3.8-flash",
+      "channel": "external",
+      "verdict": "APPROVED",
+      "confidence": 9,
+      "critical_issues": [],
+      "round_history": ["REQUEST_CHANGES", "APPROVED", "APPROVED", "APPROVED"]
+    }
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "verdicts": { "architecture": "REQUEST_CHANGES", "technical": "APPROVED", "feasibility": "REQUEST_CHANGES" },
+      "blocking_issues": [
+        "grant consumption TOCTOU (existence pre-check / overwrite race)",
+        "reasons/inputs positional alignment not pinned",
+        "escaped path discards outcome findings ambiguity",
+        "escape.note/available semantics",
+        "short hit prefix empty in guidance",
+        "Windows EPERM vs no-match",
+        "CCN ratchet / helper extraction"
+      ]
+    },
+    {
+      "round": 2,
+      "verdicts": { "architecture": "REQUEST_CHANGES", "technical": "ERROR (aborted)", "feasibility": "APPROVED" },
+      "blocking_issues": [
+        "expired grant not distinguishable from no grant",
+        "EPERM/EACCES silently treated as no-match",
+        "blockingCauseOf throw on misalignment would 500"
+      ]
+    },
+    {
+      "round": 3,
+      "verdicts": { "architecture": "REQUEST_CHANGES", "technical": "APPROVED", "feasibility": "APPROVED" },
+      "blocking_issues": [
+        "rename error taxonomy: non-ENOENT/EEXIST errnos silently reclassified as no-match"
+      ]
+    },
+    {
+      "round": 4,
+      "verdicts": { "architecture": "APPROVED", "technical": "APPROVED", "feasibility": "APPROVED" },
+      "blocking_issues": [],
+      "residual_non_blocking": [
+        "claim_failed note does not echo error code (stderr does); accepted",
+        "ENOENT ambiguity (never existed vs concurrent consume); accepted fail-closed silence",
+        "target-uniqueness invariant should be a code comment; adopted",
+        "EXDEV defensive in claim_failed set; harmless",
+        "stderr burst under persistent I/O failures; accepted for local single-user gateway",
+        "note selection aggregates all grant states before applying priority; implementation pins this in tests"
+      ]
+    }
+  ],
+  "panel": {
+    "provider": "whalecloud",
+    "tool": "dsh delphi-review plugin",
+    "seats": ["s-deepseek-v4.1-flash", "s-glm-5.3-flash", "s-qwen3.8-flash"],
+    "distinct_models": true
+  },
+  "note": "Four R2 rounds. Round 4: 3/3 APPROVED with only Low/Info observations; the tool's issue-based aggregator prints 'NO CONSENSUS: 100%' whenever any observation remains, but all three seat verdicts are APPROVED (consensus ratio 1.0). All blocking findings from rounds 1-3 were folded into the design document before round 4."
 }
